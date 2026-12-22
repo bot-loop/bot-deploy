@@ -437,9 +437,13 @@ remote_restore_recovers_latest() {
     docker network disconnect "$id-${p}_backup" "$id-s3"
     dc "$p" down -v >/dev/null 2>&1
   done
-  start c restore runtime-pg-backup || return 1
+  start c restore runtime-pg || return 1
   logs c runtime-pg | grep '복구 완료'
   echo "측정: 빈 서버에서 원격 복구를 마치고 접속을 받기까지 $((SECONDS - t0))초, DB $(sql c -c "SELECT pg_size_pretty(sum(pg_database_size(oid))) FROM pg_database")"
+  t0=$SECONDS
+  start c restore runtime-pg-backup || return 1
+  echo "측정: 백업 컨테이너가 정상이 되기까지 $((SECONDS - t0))초"
+  logs c runtime-pg-backup | grep -A1 '경보\|ERROR' | sed 's/^/측정: /'
   is c 'SELECT count(*) FROM acked' "$(cat "$work/rows")" || fail "행 수가 다름" || return 1
   is c "SELECT count(*) FROM points" 2 || fail "마지막 커밋이 없음" || return 1
   timeout 20 docker exec -u postgres "$(dc c ps -q runtime-pg)" psql -XAtq -d runtime -c 'INSERT INTO acked VALUES (600000)' ||
