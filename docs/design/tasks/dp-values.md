@@ -85,7 +85,8 @@ helm template bot-platform charts/bot-platform -n bot-platform \
 | `postgres.backup.endpointURL` | `https://postgres-backup-endpoint.invalid` | `http://bot-platform-s3-all-in-one:8333` | #20 |
 | `postgres.backup.bucket` | `postgres-backup-bucket.invalid` | `postgres-backup` | #20 |
 | `postgres.backup.retentionPolicy` | `35d` | `7d` | #20 |
-| `tls.clusterIssuer` | `tls-cluster-issuer.invalid` | `local-ca` | #9 |
+| `tls.clusterIssuer` | `tls-cluster-issuer.invalid` | `local-ca` | `Certificate`의 발급자 |
+| `tls.certificates.<이름>` | 공통 값. 오버레이에 두지 않음 | 공통 값 | `Certificate`와 Secret 이름, SAN(`dnsNames`), 용도(`usages`). `compose/tls/certs.sh`도 읽음([TLS 인증서](../tls.md)) |
 | `ingress.className` | `ingress-class.invalid` | `none` | #11 |
 | `ingress.hosts.webhook` | `webhook-host.invalid` | `webhook.localhost` | #11 |
 | `ingress.hosts.temporal` | `temporal-host.invalid` | `temporal.localhost` | #32 |
@@ -198,6 +199,7 @@ temporal:
 - 경로별 규칙
   - `postgres.backup.endpointURL`, `oidc.issuerURL`: `url`. `postgres.backup.retentionPolicy`: `^[1-9][0-9]*d$`
   - `egress.proxyURL`: `^(https?://[^@/ ]+)?$`. `egress.noProxy`: `name`의 배열
+  - `tls.certificates`: 인증서가 하나 이상. 항목마다 `dnsNames`(`name`의 배열)와 `usages`(`server auth`, `client auth`)가 비어 있지 않아야 하고 다른 키는 거부
   - `tls`, `ingress`, `oidc.groups`의 나머지와 `postgres.storageClass`, `postgres.backup.bucket`: `name`
   - `temporal.server.tls.{internode,frontend}`: `enabled`와 `requireClientAuth`가 `const: true`, `secretName`과 `serverName` 필수. `temporal.web.tls`: `enabled`와 `enableHostVerification`이 `const: true`, 나머지는 같음
   - `emptyPlaintext`를 쓰는 `langfuse` 아래 13곳: `langfuse.salt.value`, `langfuse.encryptionKey.value`, `langfuse.nextauth.secret.value`, `langfuse.licenseKey.value`, `langfuse.smtp.connectionUrl`, `postgresql.auth.password`, `postgresql.directUrl`, `postgresql.shadowDatabaseUrl`, `redis.auth.password`, `clickhouse.auth.password`, `s3.auth.rootPassword`, `s3.accessKeyId.value`, `s3.secretAccessKey.value`
@@ -230,12 +232,12 @@ rendered:
   - {resource: StatefulSet/opensearch-cluster-master, path: "spec/template/spec/containers/*/env/[cluster.initial_master_nodes]/value", why: 차트가 레플리카 수에서 계산}
   - {resource: "Deployment/bot-platform-langfuse-*", path: "spec/template/spec/containers/*/env/[NEXTAUTH_URL]/value", why: 도메인}
   - {resource: Secret/bot-platform-s3-sftp-secret, path: "stringData/*", why: 렌더링마다 무작위. 읽는 파드 없음}
+  - {resource: "Certificate/*", path: spec/issuerRef/name, why: 인증서 발급자}
 # 아직 읽는 템플릿이 없는 오버레이 키. 템플릿을 만드는 이슈가 지움
 pending:
   - {key: postgres.storageClass, issues: [19]}
   - {key: postgres.clusters, issues: [19]}
   - {key: postgres.backup, issues: [20]}
-  - {key: tls, issues: [9]}
   - {key: ingress, issues: [11, 32, 35]}
   - {key: egress, issues: [10]}
   - {key: oidc, issues: [13, 32]}
