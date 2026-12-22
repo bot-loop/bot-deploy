@@ -332,15 +332,15 @@ compose_worker_cannot_use_guard_proxy() {
   ip=$(compose_ip egress-guard egress-guard)
   blocked worker "$ip" 3128 && opens guard "$ip" api.github.com
 }
-# 닫힌 포트에서 refused가 오면 호스트에 닿은 것
+# 브리지에 호스트 주소가 있으면 컨테이너가 그 주소로 호스트의 서비스에 닿음. egress는 주소가 있어야 하는 대조
 compose_worker_cannot_reach_host() {
-  local net out
+  local net id out
   for net in egress app egress-worker; do
-    out=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "${project}_$net") || return 1
-    out=${out%.*}.1
+    id=$(docker network inspect -f '{{.Id}}' "${project}_$net") || return 1
+    out=$(docker run --rm --network host "$busybox" ip -4 addr show "br-${id:0:12}") || return 1
     case $net in
-      egress) out=$(at outside "wget -T 3 -O - http://$out:1/" 2>&1); grep -q refused <<<"$out" || { echo "대조 실패: $out"; return 1; } ;;
-      *) out=$(at worker "wget -T 3 -O - http://$out:1/" 2>&1); ! grep -q refused <<<"$out" || { echo "$net: $out"; return 1; } ;;
+      egress) grep -q 'inet ' <<<"$out" || { echo "대조 실패: $out"; return 1; } ;;
+      *) ! grep -q 'inet ' <<<"$out" || { echo "$net: $out"; return 1; } ;;
     esac
   done
 }

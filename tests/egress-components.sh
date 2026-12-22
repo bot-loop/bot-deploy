@@ -28,6 +28,10 @@ die() {
   echo "FAIL $*"
   k get pods -o wide
   k get events --field-selector type=Warning | tail -40
+  k get pods --no-headers | awk '$4 > 0 { print $1 }' | while read -r pod; do
+    echo "--- $pod"
+    k logs "$pod" --all-containers --previous --tail=20
+  done
   exit 1
 }
 
@@ -41,7 +45,9 @@ echo "ok 운영자와 프록시가 준비됨"
 
 # 시험용 비밀값, 인증서(#9), DB(#19). 이미 차트가 만들면 건너뜀
 yq '.secrets[].keys[].env | select(. != null)' secrets.schema.yaml | while read -r name; do
-  echo "$name=$(openssl rand -hex 32)"
+  # OpenSearch는 대소문자, 숫자, 기호가 섞인 비밀번호만 받음
+  case $name in OPENSEARCH_*) prefix=Aa1- ;; *) prefix='' ;; esac
+  echo "$name=$prefix$(openssl rand -hex 32)"
 done >"$tmp/env"
 chmod 600 "$tmp/env"
 local/secrets.sh k8s --context "kind-$cluster" --env "$tmp/env" >/dev/null || die "비밀값"

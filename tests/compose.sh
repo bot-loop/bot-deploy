@@ -487,7 +487,9 @@ company_without_site_rejected() {
     echo "렌더링이 성공함"
     return 1
   fi
-  grep -qF 'RUNTIME_PG_DATA is missing a value' "$tmp/err" || { cat "$tmp/err"; return 1; }
+  # 빈 키가 여럿이면 Compose가 먼저 알리는 키는 실행마다 다를 수 있음
+  sed -n 's/.*required variable \([A-Z0-9_]*\) is missing a value.*/\1/p' "$tmp/err" |
+    grep -qxF "$(pairs env/company.env | sed -n 's/=$//p')" || { cat "$tmp/err"; return 1; }
 }
 
 service_defined_once() {
