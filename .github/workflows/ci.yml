@@ -42,6 +42,15 @@ jobs:
       - run: shellcheck tests/argocd.sh
       - run: tests/argocd.sh
 
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: shellcheck compose/postgres/entrypoint.sh tests/compose.sh
+      - run: docker compose --env-file env/local.env -f compose/compose.yaml config -q
+      - run: tests/compose.sh
+
   secrets:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

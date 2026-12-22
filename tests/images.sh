@@ -147,10 +147,15 @@ setup() {
 repo_list_covers_versions_yaml() {
   local found want
   found=$("$root/tools/images.sh") || return 1
-  want=$(yq '[.images[], .prerequisites[].images[]] | length' versions.yaml)
+  want=$(yq '[.images[], .composeImages[], .prerequisites[].images[]] | length' versions.yaml)
   [ "$(printf '%s\n' "$found" | wc -l)" -eq "$want" ] || { echo "항목 수가 다름: ${want}"; return 1; }
   diff <(printf '%s\n' "$found" | sed 's/.*@//' | sort) \
-    <(yq '(.images[], .prerequisites[].images[]) | .digest' versions.yaml | sort)
+    <(yq '(.images[], .composeImages[], .prerequisites[].images[]) | .digest' versions.yaml | sort)
+}
+
+compose_image_is_listed() {
+  add_image only-compose .composeImages
+  diff <("$root/tools/images.sh" "$VERSIONS") <(printf '%s\n' "$APP" "$REF" "$PRE")
 }
 
 added_image_is_listed_and_loaded() {
@@ -267,7 +272,7 @@ run() {
   fi
 }
 
-for t in repo_list_covers_versions_yaml added_image_is_listed_and_loaded present_digest_is_not_fetched \
+for t in repo_list_covers_versions_yaml compose_image_is_listed added_image_is_listed_and_loaded present_digest_is_not_fetched \
   layout_keeps_index_and_one_platform never_pulls_with_docker single_manifest_digest_loads \
   rejects_tampered_on_kind rejects_missing_blob rejects_missing_platform rejects_empty_list \
   fails_without_digest_ref_after_load kind_loads_every_node_missing_the_image kind_without_nodes_fails; do

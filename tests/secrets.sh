@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# local/secrets.sh와 secrets.schema.yaml, 차트의 Secret 참조 대조. 값은 매번 만드는 가짜 값
+# local/secrets.sh와 secrets.schema.yaml, 차트와 Compose의 Secret 참조 대조. 값은 매번 만드는 가짜 값
 # 클러스터와 네트워크를 쓰지 않음. kubectl apply는 가로채고 create --dry-run=client는 실제 kubectl을 씀
 # 테스트 함수는 마지막 반복문에서 이름으로 부름
 # 작은따옴표 안의 $는 yq 변수이거나 글자 그대로 쓰는 값
@@ -182,9 +182,29 @@ all_refs() {
   chart_refs -f values-local.yaml && chart_refs -f values-company.yaml -f tests/fixtures/values/company-site.yaml
 }
 
+known_keys() {
+  schema_keys '.'
+  yq -r '.certificates[] | .name as $s | .keys[] | $s + "/" + .' secrets.schema.yaml
+}
+
+# Compose가 읽는 비밀값 파일의 "<Secret>/<키>"
+compose_refs() {
+  yq -N -r '.secrets // {} | .[].file' compose/*.yaml | sed -n 's|^${BOT_SECRETS_DIR:?}/||p' | sort -u
+}
+
+compose_refs_are_in_schema() {
+  compose_refs >"$tmp/compose"
+  [ -s "$tmp/compose" ] || { echo "참조를 하나도 찾지 못함"; return 1; }
+  [ "$(wc -l <"$tmp/compose")" -eq "$(yq -N -r '.secrets // {} | .[].file' compose/*.yaml | sort -u | wc -l)" ] ||
+    { echo "BOT_SECRETS_DIR 밖의 비밀값 파일이 있음"; return 1; }
+  known_keys | sort >"$tmp/known"
+  comm -23 "$tmp/compose" "$tmp/known" >"$tmp/unknown"
+  [ ! -s "$tmp/unknown" ] || { echo "스키마에 없는 키:"; cat "$tmp/unknown"; return 1; }
+}
+
 chart_refs_are_in_schema() {
   local s k n=0 known
-  known=$( (schema_keys '.'; yq -r '.certificates[] | .name as $s | .keys[] | $s + "/" + .' secrets.schema.yaml) )
+  known=$(known_keys)
   all_refs >"$tmp/all" || return 1
   while read -r s k; do
     n=$((n + 1))
@@ -205,6 +225,10 @@ schema_keys_are_read_by_chart() {
     # 볼륨으로 통째로만 읽는 Secret은 키를 대조할 수 없음. 키를 골라 읽는 곳이 있으면 모든 키가 거기 있어야 함
     # seaweedfs_s3_config만 SeaweedFS가 볼륨으로 읽음
     if grep -qxF "$s *" "$tmp/all" && { [ "$k" = seaweedfs_s3_config ] || ! grep "^$s " "$tmp/all" | grep -qv ' \*$'; }; then
+      continue
+    fi
+    # CNPG가 만드는 Secret은 서비스 템플릿이 들어오기 전까지 Compose만 읽음
+    if schema_keys 'select(.k8s == "cnpg")' | grep -qxF "$s/$k" && compose_refs | grep -qxF "$s/$k"; then
       continue
     fi
     echo "차트가 읽지 않음: $s/$k"
@@ -328,7 +352,8 @@ secret_files_are_ignored_by_git() {
 ran=0 failed=0
 for t in files_hold_every_schema_key files_hold_env_values seaweedfs_config_matches_keys \
   files_and_folders_are_private k8s_and_files_hold_same_keys external_and_k8s_hold_same_keys \
-  external_template_builds_same_s3_config external_options_apply chart_refs_are_in_schema schema_keys_are_read_by_chart \
+  external_template_builds_same_s3_config external_options_apply chart_refs_are_in_schema \
+  compose_refs_are_in_schema schema_keys_are_read_by_chart \
   missing_keys_are_rejected env_file_must_be_0600 check_rejects_bad_files \
   folder_in_place_of_file_is_rejected malformed_env_is_rejected output_never_contains_values \
   bad_arguments_are_rejected secret_files_are_ignored_by_git; do
