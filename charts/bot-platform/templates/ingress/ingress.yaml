@@ -1,0 +1,43 @@
+{{- if .Values.tags.services }}
+{{- $host := .Values.ingress.hosts.webhook }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: edge-tls
+spec:
+  secretName: edge-tls
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages: [server auth]
+  dnsNames: [{{ $host | quote }}]
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: {{ .Values.tls.clusterIssuer }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: webhook
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: edge-tls
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          {{- range list "/webhooks/github" "/webhooks/jira" }}
+          - path: {{ . }}
+            pathType: Exact
+            backend:
+              service:
+                name: edge-proxy
+                port: {name: http}
+          {{- end }}
+{{- end }}

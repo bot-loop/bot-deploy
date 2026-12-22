@@ -25,6 +25,8 @@
 - 키: ECDSA P-256. 갱신 때마다 새 키
 - 유효 90일, 만료 30일 전 갱신
 
+- 웹훅 도메인의 `edge-tls`는 이 목록 밖. 도메인이 대상마다 달라 `templates/ingress/ingress.yaml`과 `compose/proxy/cert.sh`가 만듦([웹훅 인바운드](ingress.md#인증서))
+
 ## 만료 경보
 
 - 쿠버네티스: ConfigMap `bot-platform-tls-alerts`의 `tls.rules.yaml`. cert-manager 지표로 만료 14일 미만이 1시간 이어지면 경보. 이 차트에는 Prometheus가 없어 지표 수집 쪽이 규칙 파일과 cert-manager 지표를 읽어야 동작

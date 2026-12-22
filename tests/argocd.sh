@@ -267,7 +267,8 @@ def service_bump_changes_only_services_app():
         before, after = bump("0.1.0"), bump("0.2.0")
         changed = [n for n in STAGES if before[n] != after[n]]
         check(changed == ["services"], f"바뀐 단계: {changed}")
-        check(list(after["services"]) == ["Deployment/sample-service"], "services 단계 내용")
+        check(sorted(after["services"]) == sorted([*stage("services"), "Deployment/sample-service"]),
+              "services 단계 내용")
 
 
 def no_auto_merge():

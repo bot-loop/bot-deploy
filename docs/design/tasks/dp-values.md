@@ -35,7 +35,7 @@
 
 ### 회사 값은 자리표시자와 git 밖 파일로
 
-- `values-company.yaml`에서 회사가 정하는 값 14개는 `<이름>.invalid` 형식. `.invalid`는 RFC 6761이 예약한 최상위 이름이라 실제 주소와 겹치지 않음
+- `values-company.yaml`에서 회사가 정하는 값 16개는 `<이름>.invalid` 형식. `.invalid`는 RFC 6761이 예약한 최상위 이름이라 실제 주소와 겹치지 않음
 - 실제 값은 `values-company.private.yaml`에 같은 키로 적고 마지막 `-f`로 줌. 여러 `-f` 가운데 뒤의 파일이 우선함
 - `.gitignore`에 `*.private.yaml`을 더함
 - `bot-platform.validate`가 값 전체에서 `.invalid`를 찾으면 렌더링을 실패시키고 남은 이름을 모두 출력. 스키마를 건너뛰어도 남는 검사
@@ -87,8 +87,12 @@ helm template bot-platform charts/bot-platform -n bot-platform \
 | `postgres.backup.retentionPolicy` | `35d` | `7d` | #20 |
 | `tls.clusterIssuer` | `tls-cluster-issuer.invalid` | `local-ca` | `Certificate`의 발급자 |
 | `tls.certificates.<이름>` | 공통 값. 오버레이에 두지 않음 | 공통 값 | `Certificate`와 Secret 이름, SAN(`dnsNames`), 용도(`usages`). `compose/tls/certs.sh`도 읽음([TLS 인증서](../tls.md)) |
-| `ingress.className` | `ingress-class.invalid` | `none` | #11 |
-| `ingress.hosts.webhook` | `webhook-host.invalid` | `webhook.localhost` | #11 |
+| `ingress.className` | `ingress-class.invalid` | `none` | `Ingress`의 컨트롤러([웹훅 인바운드](../ingress.md)) |
+| `ingress.hosts.webhook` | `webhook-host.invalid` | `webhook.localhost` | `Ingress`, 인증서, 프록시의 도메인 |
+| `ingress.image`, `ingress.allow.github` | 공통 값. 오버레이에 두지 않음 | 공통 값 | 웹훅 프록시의 이미지, GitHub 발신 대역 |
+| `ingress.replicas` | 2 | 1 | 웹훅 프록시의 레플리카 |
+| `ingress.trustedProxies` | `[ingress-trusted-proxy.invalid]` | `[127.0.0.1/32]` | `X-Forwarded-For`를 믿을 앞단 |
+| `ingress.allow.jira` | `[ingress-jira-address.invalid]` | `[127.0.0.1/32]` | Jira 웹훅을 보낼 수 있는 주소 |
 | `ingress.hosts.temporal` | `temporal-host.invalid` | `temporal.localhost` | #32 |
 | `ingress.hosts.codec` | `codec-host.invalid` | `codec.localhost` | #35 |
 | `egress.proxyURL` | `http://egress-proxy.invalid:3128` | `""`(직접 연결) | #10 |
@@ -200,6 +204,7 @@ temporal:
   - `postgres.backup.endpointURL`, `oidc.issuerURL`: `url`. `postgres.backup.retentionPolicy`: `^[1-9][0-9]*d$`
   - `egress.proxyURL`: `^(https?://[^@/ ]+)?$`. `egress.noProxy`: `name`의 배열
   - `tls.certificates`: 인증서가 하나 이상. 항목마다 `dnsNames`(`name`의 배열)와 `usages`(`server auth`, `client auth`)가 비어 있지 않아야 하고 다른 키는 거부
+  - `ingress.trustedProxies`, `ingress.allow.*`: `cidrs`. 하나 이상의 `<주소>/<1 이상의 길이>`나 `<이름>.invalid`. 전체를 여는 `/0`은 거부
   - `tls`, `ingress`, `oidc.groups`의 나머지와 `postgres.storageClass`, `postgres.backup.bucket`: `name`
   - `temporal.server.tls.{internode,frontend}`: `enabled`와 `requireClientAuth`가 `const: true`, `secretName`과 `serverName` 필수. `temporal.web.tls`: `enabled`와 `enableHostVerification`이 `const: true`, 나머지는 같음
   - `emptyPlaintext`를 쓰는 `langfuse` 아래 13곳: `langfuse.salt.value`, `langfuse.encryptionKey.value`, `langfuse.nextauth.secret.value`, `langfuse.licenseKey.value`, `langfuse.smtp.connectionUrl`, `postgresql.auth.password`, `postgresql.directUrl`, `postgresql.shadowDatabaseUrl`, `redis.auth.password`, `clickhouse.auth.password`, `s3.auth.rootPassword`, `s3.accessKeyId.value`, `s3.secretAccessKey.value`
@@ -233,12 +238,20 @@ rendered:
   - {resource: "Deployment/bot-platform-langfuse-*", path: "spec/template/spec/containers/*/env/[NEXTAUTH_URL]/value", why: 도메인}
   - {resource: Secret/bot-platform-s3-sftp-secret, path: "stringData/*", why: 렌더링마다 무작위. 읽는 파드 없음}
   - {resource: "Certificate/*", path: spec/issuerRef/name, why: 인증서 발급자}
+  - {resource: Certificate/edge-tls, path: "spec/dnsNames/*", why: 도메인}
+  - {resource: Ingress/webhook, path: spec/ingressClassName, why: 도메인을 받는 인그레스 컨트롤러}
+  - {resource: Ingress/webhook, path: "spec/rules/*/host", why: 도메인}
+  - {resource: Ingress/webhook, path: "spec/tls/*/hosts/*", why: 도메인}
+  - {resource: Deployment/edge-proxy, path: "spec/template/spec/containers/*/env/[WEBHOOK_HOST]/value", why: 도메인}
+  - {resource: Deployment/edge-proxy, path: "spec/template/spec/containers/*/env/[WEBHOOK_TRUSTED_PROXIES]/value", why: 앞단 주소}
+  - {resource: Deployment/edge-proxy, path: "spec/template/spec/containers/*/env/[WEBHOOK_JIRA_ALLOW]/value", why: Jira 주소}
 # 아직 읽는 템플릿이 없는 오버레이 키. 템플릿을 만드는 이슈가 지움
 pending:
   - {key: postgres.storageClass, issues: [19]}
   - {key: postgres.clusters, issues: [19]}
   - {key: postgres.backup, issues: [20]}
-  - {key: ingress, issues: [11, 32, 35]}
+  - {key: ingress.hosts.temporal, issues: [32]}
+  - {key: ingress.hosts.codec, issues: [35]}
   - {key: egress, issues: [10]}
   - {key: oidc, issues: [13, 32]}
 ```
@@ -293,7 +306,7 @@ pending:
 | `schema_rejects_proxy_credentials` | 프록시 URL의 `@` 거부 |
 | `schema_rejects_mtls_off` | 불리언 여섯 개를 `false`로 주면 모두 거부 |
 | `schema_rejects_two_instances` | `instances: 2` 거부 |
-| `schema_rejects_unknown_platform_key` | 새 객체 10곳(`postgres`, `postgres.clusters`, `postgres.clusters.runtime`, `postgres.backup`, `tls`, `ingress`, `ingress.hosts`, `egress`, `oidc`, `oidc.groups`)의 모르는 키 거부 |
+| `schema_rejects_unknown_platform_key` | 새 객체 11곳(`postgres`, `postgres.clusters`, `postgres.clusters.runtime`, `postgres.backup`, `tls`, `ingress`, `ingress.hosts`, `ingress.allow`, `egress`, `oidc`, `oidc.groups`)의 모르는 키 거부 |
 | `private_values_ignored` | `git check-ignore`가 `values-company.private.yaml`을 무시 대상으로 답함 |
 
 ### 안전장치마다 빼면 실패해야 하는 테스트
@@ -343,7 +356,7 @@ pending:
 | `charts/bot-platform/values.schema.json` | 위 스키마 |
 | `charts/bot-platform/templates/_helpers.tpl` | 자리표시자 검사 |
 | `tests/render-same.sh` | 위 테스트. 새 파일, 실행 권한 |
-| `tests/fixtures/values/company-site.yaml` | 자리표시자 키 14개의 `example.com` 예시. 새 파일 |
+| `tests/fixtures/values/company-site.yaml` | 자리표시자 키 16개의 `example.com` 예시. 새 파일 |
 | `.github/workflows/chart.yml` | `tests/schema.sh` 뒤에 `tests/render-same.sh` 단계 |
 | `.gitignore` | `*.private.yaml` |
 | `README.md` | 폴더 표의 상태, 「차트 검사」에 `tests/render-same.sh`, 회사 값 파일 만드는 법(예시 파일을 `values-company.private.yaml`로 복사해 채움) |

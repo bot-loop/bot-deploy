@@ -67,6 +67,10 @@ services:
     helm: [Deployment/bot-platform-s3-all-in-one/seaweedfs]
     compose: [seaweedfs]
     pending: {compose: 13}
+  - name: edge-proxy
+    image: envoy
+    helm: [Deployment/edge-proxy/envoy]
+    compose: [proxy]
 
 # 한 대상에만 있는 컨테이너. 이미지만 versions.yaml과 비교
 single:
