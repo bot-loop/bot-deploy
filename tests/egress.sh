@@ -257,7 +257,10 @@ plain_http_refused() {
   local out ok
   ok=$(hosts_of worker | head -1)
   out=$(at worker "{ printf 'GET http://$ok:443/ HTTP/1.1\r\nHost: $ok:443\r\n\r\n'; sleep 1; } | nc -w 5 egress-worker 3128" 2>&1)
-  head -1 <<<"$out" | grep -q '^HTTP/1.1 404' && ! grep -q "$marker" <<<"$out" || { echo "$out"; return 1; }
+  if ! head -1 <<<"$out" | grep -q '^HTTP/1.1 404' || grep -q "$marker" <<<"$out"; then
+    echo "$out"
+    return 1
+  fi
 }
 
 # wait_until <초> <설명> <명령>...
@@ -437,7 +440,7 @@ YAML
   target_ip=$(kubectl -n outside get pod target -o jsonpath='{.status.podIP}')
   # 허용 호스트와 사내 프록시 이름을 시험용 파드로 풀어 줌
   hosts="hosts {
-      $target_ip $(printf '%s ' $all_hosts "$stranger")
+      $target_ip $(tr '\n' ' ' <<<"$all_hosts") $stranger
       $(kubectl -n outside get pod upstream -o jsonpath='{.status.podIP}') proxy.example.com
       fallthrough
     }
