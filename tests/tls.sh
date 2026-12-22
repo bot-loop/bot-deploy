@@ -196,6 +196,63 @@ compose_uses_given_ca() {
   [ ! -e "$tmp/given/ca.key" ] || fail "받은 CA인데 CA 키를 새로 만듦"
 }
 
+# issue_fails_and_keeps <발급 스크립트> <디렉터리> <메시지> <CA 인자>...: 발급이 실패하고 폴더 안 파일이 그대로인지
+issue_fails_and_keeps() {
+  local script=$1 dir=$2 wanted=$3
+  shift 3
+  rm -rf "$tmp/kept"
+  cp -R "$dir" "$tmp/kept" || return 1
+  if "$script" issue "$dir" "$@" >"$tmp/issue" 2>&1; then
+    fail "발급이 성공함: $*" || return 1
+  fi
+  grep -qF -- "$wanted" "$tmp/issue" || { echo "메시지에 없음: $wanted"; cat "$tmp/issue"; return 1; }
+  diff -r "$tmp/kept" "$dir" && "$certs" check "$dir"
+}
+
+# certs_with_values <폴더> [<yq 식>]: 발급 스크립트 사본을 두고, 식을 주면 고친 values.yaml도 둠
+certs_with_values() {
+  mkdir -p "$1/compose/tls" "$1/$chart" && cp "$certs" "$1/compose/tls/" || return 1
+  [ $# -eq 1 ] || yq "$2" "$chart/values.yaml" >"$1/$chart/values.yaml"
+}
+
+compose_failed_ca_change_keeps_files() {
+  local dir=$tmp/ca-change leaf=$tmp/given/temporal-web-tls
+  "$certs" issue "$dir" >/dev/null || return 1
+  issue_fails_and_keeps "$certs" "$dir" "do not match" "$tmp/company-ca.crt" "$dir/ca.key" &&
+    issue_fails_and_keeps "$certs" "$dir" "$tmp/no.key" "$tmp/company-ca.crt" "$tmp/no.key" &&
+    issue_fails_and_keeps "$certs" "$dir" "$tmp/no.crt" "$tmp/no.crt" "$tmp/company-ca.key" &&
+    issue_fails_and_keeps "$certs" "$dir" "CA·용도" "$leaf/tls.crt" "$leaf/tls.key" || return 1
+  # 앞 인증서는 서명되고 마지막 하나만 실패하는 경우
+  certs_with_values "$tmp/bad-last" '.tls.certificates.zz-tls = {"dnsNames": ["zz"], "usages": ["bad"]}' &&
+    issue_fails_and_keeps "$tmp/bad-last/$certs" "$dir" "extendedKeyUsage" \
+      "$tmp/company-ca.crt" "$tmp/company-ca.key" || return 1
+  "$certs" issue "$dir" "$tmp/company-ca.crt" "$tmp/company-ca.key" >/dev/null &&
+    cmp "$tmp/company-ca.crt" "$dir/ca.crt" && "$certs" check "$dir"
+}
+
+compose_unreadable_certificate_list_fails() {
+  local command root
+  certs_with_values "$tmp/list-missing" &&
+    certs_with_values "$tmp/list-empty" '.tls.certificates = {}' &&
+    certs_with_values "$tmp/list-null" 'del(.tls.certificates)' || return 1
+  for root in "$tmp/list-missing" "$tmp/list-empty" "$tmp/list-null"; do
+    for command in issue check; do
+      if "$root/$certs" "$command" "$root/out" >"$tmp/list" 2>&1; then
+        fail "$command 종료 코드 0: $root" || return 1
+      fi
+      grep -qF "값이 비었거나 읽지 못함" "$tmp/list" || { cat "$tmp/list"; return 1; }
+    done
+    [ ! -e "$root/out" ] || fail "실패했는데 폴더를 만듦: $root" || return 1
+    issue_fails_and_keeps "$root/$certs" "$tmp/compose" "값이 비었거나 읽지 못함" || return 1
+  done
+  # 목록은 읽지만 용도가 없는 인증서는 만료 검사를 건너뛰지 않고 실패
+  certs_with_values "$tmp/no-usages" '.tls.certificates.temporal-web-tls.usages = []' || return 1
+  if "$tmp/no-usages/$certs" check "$tmp/compose" >"$tmp/list" 2>&1; then
+    fail "용도가 없는데 검사가 통과함" || return 1
+  fi
+  issue_fails_and_keeps "$tmp/no-usages/$certs" "$tmp/compose" "usages"
+}
+
 # connect <접속 이름> <CA> <s_client 추가 인자>...
 connect() {
   local host=$1 ca=$2
@@ -388,7 +445,7 @@ for t in renders_same_certificates issuer_follows_values lifetime_is_90_days_and
   certificates_match_consumers schema_rejects_bad_certificate compose_names_and_sans_match_chart \
   compose_keys_are_private compose_check_rejects_san_mismatch compose_check_rejects_expiring_and_expired \
   compose_check_rejects_broken_files compose_issue_replaces_only_failing compose_failed_issue_keeps_files \
-  compose_uses_given_ca; do
+  compose_uses_given_ca compose_failed_ca_change_keeps_files compose_unreadable_certificate_list_fails; do
   run "$t" "$t"
 done
 run tls_connection_compose tls_connection "$tmp/compose/runtime-pg-server-tls" runtime-pg-rw

@@ -25,86 +25,104 @@ quiet() {
   log=$("$@" 2>&1) || { echo "$log" >&2; return 1; }
 }
 
-names() { yq '.tls.certificates | keys | .[]' "$values"; }
+# list <yq 식>: 한 줄에 하나씩. 읽지 못하거나 비었으면 실패
+list() {
+  local out
+  out=$(yq "$1" "$values") && [ -n "$out" ] || { echo "값이 비었거나 읽지 못함: $1 (${values})" >&2; return 1; }
+  printf '%s\n' "$out"
+}
+
+names() { list '.tls.certificates | keys | .[]'; }
 
 # sans <이름>: 차트 템플릿과 같은 규칙으로 SAN을 한 줄에 하나씩
 sans() {
-  local host
-  for host in $(n=$1 yq '.tls.certificates[strenv(n)].dnsNames[]' "$values"); do
+  local host hosts
+  hosts=$(n=$1 list '.tls.certificates[strenv(n)].dnsNames[]') || return 1
+  for host in $hosts; do
     printf '%s\n' "$host" "$host.$ns" "$host.$ns.svc" "$host.$ns.svc.cluster.local"
   done
 }
 
-usages() { n=$1 yq '.tls.certificates[strenv(n)].usages[]' "$values"; }
+usages() { n=$1 list '.tls.certificates[strenv(n)].usages[]'; }
 
-# verify <디렉터리> <이름> <남아 있어야 하는 초>
+# verify <디렉터리> <이름> <남아 있어야 하는 초> <현재 CA 인증서>
 verify() {
-  local d=$1/$2 at usage want got
+  local d=$1/$2 at usage uses want got
   local file
   for file in tls.crt tls.key ca.crt; do
     [ -f "$d/$file" ] || { echo "$2: 파일 없음"; return 1; }
   done
-  cmp -s "$d/ca.crt" "$1/ca.crt" || { echo "$2: ca.crt가 현재 CA와 다름"; return 1; }
+  cmp -s "$d/ca.crt" "$4" || { echo "$2: ca.crt가 현재 CA와 다름"; return 1; }
   at=$(($(date +%s) + $3))
+  uses=$(usages "$2") || return 1
   while read -r usage; do
     openssl verify -attime "$at" -CAfile "$d/ca.crt" -purpose "ssl${usage% auth}" "$d/tls.crt" >/dev/null 2>&1 ||
       { echo "$2: 만료됐거나 ${3}초 안에 만료, 또는 CA·용도(${usage}) 불일치"; return 1; }
-  done < <(usages "$2")
-  want=$(sans "$2" | sort)
+  done <<<"$uses"
+  want=$(sans "$2" | sort) || return 1
   got=$(openssl x509 -in "$d/tls.crt" -noout -ext subjectAltName | grep -o 'DNS:[^, ]*' | cut -d: -f2 | sort)
   [ "$want" = "$got" ] || { echo "$2: SAN 불일치. 규칙과 인증서의 목록이 다름"; return 1; }
   [ "$(openssl x509 -in "$d/tls.crt" -noout -pubkey)" = "$(openssl pkey -in "$d/tls.key" -pubout)" ] ||
     { echo "$2: 키와 인증서가 짝이 아님"; return 1; }
 }
 
+# 새 파일은 모두 임시 폴더에서 만들고 검사함. 하나라도 실패하면 <디렉터리>를 바꾸지 않음
 issue() {
-  local out=$1 ca_crt=${2:-} ca_key=${3:-} name eku
-  mkdir -p "$out"
-  if [ -n "$ca_crt" ]; then
-    [ -n "$ca_key" ] || die "CA 키가 필요함"
-    cp "$ca_crt" "$out/ca.crt"
-  else
-    ca_key=$out/ca.key
-    if [ ! -f "$out/ca.crt" ]; then
-      quiet openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1825 \
-        -subj /CN=bot-platform-local-ca -keyout "$ca_key" -out "$out/ca.crt" \
-        -addext keyUsage=critical,keyCertSign,cRLSign
-    fi
-  fi
+  local out=$1 ca_crt=${2:-} ca_key=${3:-} list name san eku new issued=
+  list=$(names)
   tmp=$(mktemp -d)
   trap 'rm -rf "${tmp:?}"' EXIT
-  for name in $(names); do
-    if verify "$out" "$name" $((30 * 86400)) >/dev/null; then
+  new=$tmp/new
+  mkdir "$new"
+  if [ -n "$ca_crt" ]; then
+    [ -n "$ca_key" ] || die "CA 키가 필요함"
+    cp "$ca_crt" "$new/ca.crt"
+  elif [ -f "$out/ca.crt" ]; then
+    ca_key=$out/ca.key
+    cp "$out/ca.crt" "$new/ca.crt"
+  else
+    ca_key=$new/ca.key
+    quiet openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1825 \
+      -subj /CN=bot-platform-local-ca -keyout "$ca_key" -out "$new/ca.crt" \
+      -addext keyUsage=critical,keyCertSign,cRLSign
+  fi
+  for name in $list; do
+    if verify "$out" "$name" $((30 * 86400)) "$new/ca.crt" >/dev/null; then
       echo "유지 $name"
       continue
     fi
+    san=$(sans "$name")
     eku=$(usages "$name" | sed 's/^server auth$/serverAuth/; s/^client auth$/clientAuth/' | paste -sd, -)
     {
       echo "basicConstraints=critical,CA:FALSE"
       echo "keyUsage=critical,digitalSignature"
       echo "extendedKeyUsage=$eku"
-      echo "subjectAltName=$(sans "$name" | sed 's/^/DNS:/' | paste -sd, -)"
+      echo "subjectAltName=$(sed 's/^/DNS:/' <<<"$san" | paste -sd, -)"
       echo "authorityKeyIdentifier=keyid"
     } >"$tmp/ext"
-    # 서명까지 끝난 뒤에만 옮김. 서명이 실패하면 쓰던 인증서와 키가 그대로 남음
+    mkdir "$new/$name"
     quiet openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
-      -subj "/CN=$(n=$name yq '.tls.certificates[strenv(n)].dnsNames[0]' "$values")" \
-      -keyout "$tmp/tls.key" -out "$tmp/csr"
-    quiet openssl x509 -req -in "$tmp/csr" -CA "$out/ca.crt" -CAkey "$ca_key" -days "$days" \
-      -extfile "$tmp/ext" -out "$tmp/tls.crt"
-    mkdir -p "$out/$name"
-    cp "$tmp/tls.key" "$tmp/tls.crt" "$out/ca.crt" "$out/$name/"
+      -subj "/CN=${san%%$'\n'*}" -keyout "$new/$name/tls.key" -out "$tmp/csr"
+    quiet openssl x509 -req -in "$tmp/csr" -CA "$new/ca.crt" -CAkey "$ca_key" -days "$days" \
+      -extfile "$tmp/ext" -out "$new/$name/tls.crt"
+    cp "$new/ca.crt" "$new/$name/"
+    verify "$new" "$name" 0 "$new/ca.crt" >&2
+    issued="$issued $name"
+  done
+  mkdir -p "$out"
+  cp -R "$new/." "$out/"
+  for name in $issued; do
     echo "발급 $name"
   done
 }
 
 check() {
-  local name bad=0 count=0
-  for name in $(names); do
-    count=$((count + 1))
-    verify "$1" "$name" $((14 * 86400)) || bad=1
+  local list name bad=0
+  list=$(names)
+  for name in $list; do
+    verify "$1" "$name" $((14 * 86400)) "$1/ca.crt" || bad=1
   done
-  [ "$count" -gt 0 ] && [ "$bad" -eq 0 ]
+  [ "$bad" -eq 0 ]
 }
 
 umask 077
