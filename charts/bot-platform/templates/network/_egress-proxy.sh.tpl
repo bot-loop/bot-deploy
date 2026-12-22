@@ -63,7 +63,7 @@ if [ "$EGRESS_PROXY_URL" != none ]; then
               - endpoint: {address: {socket_address: {address: $proxy_host, port_value: $proxy_port}}}"
 fi
 
-direct= upstream=
+direct='' upstream=''
 for host in $EGRESS_ALLOW; do
   is_host "$host" || die "호스트 이름이 아님: $host"
   if [ -z "$upstream_cluster" ] || skips_proxy "$host"; then

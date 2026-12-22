@@ -1,6 +1,6 @@
 # 소유: #10. 구성요소마다 프록시 하나. 허용 목록과 이유는 egress-allow.yaml, 설명은 docs/design/egress.md
 x-egress-proxy: &egress-proxy
-  labels: {bot-platform.config: "f68a0d204361"}
+  labels: {bot-platform.config: "01bf9ccfe06e"}
   image: docker.io/envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
   user: "101:101"
   entrypoint: [sh, /etc/egress-proxy/egress-proxy.sh]
