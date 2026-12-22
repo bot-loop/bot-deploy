@@ -1,0 +1,49 @@
+# TLS 인증서
+
+## 발급자
+
+| 대상 | 발급자 | 적용 |
+|---|---|---|
+| 로컬 | 자체 서명 루트 CA로 서명하는 `ClusterIssuer` `local-ca` | `kubectl apply -f compose/tls/clusterissuer-local.yaml` |
+| 사내 | 사내 CA를 담은 `ClusterIssuer` | `compose/tls/clusterissuer-company.yaml` 머리의 명령 |
+| Compose | `compose/tls/certs.sh`가 직접 발급 | CA를 주지 않으면 자체 서명 CA 생성 |
+
+- `ClusterIssuer`는 cert-manager 설치 뒤, `bot-platform` 설치 전에 적용. 차트는 `tls.clusterIssuer` 이름만 참조([값 계약](tasks/dp-values.md))
+
+## 인증서
+
+이름과 Secret 이름이 같고, 목록은 `charts/bot-platform/values.yaml`의 `tls.certificates` 하나. Helm 템플릿과 `certs.sh`가 함께 읽음.
+
+| 이름 | 접속 이름 | 용도 | 읽는 쪽 |
+|---|---|---|---|
+| `temporal-internode-tls` | `temporal-internode` | 서버, 클라이언트 | Temporal 서버 |
+| `temporal-frontend-tls` | `temporal-frontend` | 서버, 클라이언트 | Temporal frontend, admin-tools |
+| `temporal-web-tls` | `temporal-web` | 클라이언트 | Temporal UI |
+| `<클러스터>-pg-server-tls` | `<클러스터>-pg-rw`, `-r`, `-ro` | 서버 | CNPG `Cluster` 넷(`runtime`, `ontology`, `temporal`, `langfuse`). `Cluster` 템플릿(#19)이 연결해야 적용됨 |
+
+- SAN: 접속 이름마다 `<이름>`, `<이름>.<네임스페이스>`, `.svc`, `.svc.cluster.local`
+- 키: ECDSA P-256. 갱신 때마다 새 키
+- 유효 90일, 만료 30일 전 갱신
+
+## 만료 경보
+
+- 쿠버네티스: ConfigMap `bot-platform-tls-alerts`의 `tls.rules.yaml`. cert-manager 지표로 만료 14일 미만이 1시간 이어지면 경보. 이 차트에는 Prometheus가 없어 지표 수집 쪽이 규칙 파일과 cert-manager 지표를 읽어야 동작
+- Compose: `compose/tls/certs.sh check <디렉터리>`가 14일 안 만료, SAN, CA, 키 짝이 어긋나면 종료 코드 1. 주기 실행과 알림 연결은 Compose 구성(#14)에서
+
+## Compose 발급
+
+```sh
+compose/tls/certs.sh issue <디렉터리>                      # 자체 서명
+compose/tls/certs.sh issue <디렉터리> <CA 인증서> <CA 키>  # 사내 CA
+compose/tls/certs.sh check <디렉터리>
+```
+
+- 디렉터리는 git 밖에 둠. 키 파일은 0600
+- `issue`를 다시 실행하면 남은 기간 30일 미만이거나 검사에 실패한 인증서만 발급. 서비스 재시작은 Compose 구성(#14)에서
+- CA 교체와 CA 만료(자체 서명 5년)는 자동이 아님
+
+## 남은 것
+
+- OpenSearch 데모 인증서 교체([우산 차트 계약](tasks/dp-umbrella.md))
+- Langfuse, ClickHouse, OTel Collector, OpenSearch 구간의 TLS
+- Temporal mTLS와 Postgres TLS의 실제 접속 확인
