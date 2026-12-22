@@ -3,7 +3,8 @@
 # 서버 두 대는 Compose 프로젝트 둘로 흉내 냄. 서로의 Docker 네트워크에는 닿지 못하고 호스트 주소에 연 포트로만 만남
 # docker, yq, openssl이 필요함. 만든 컨테이너·네트워크·볼륨은 끝날 때 지움. 앞 단계의 결과를 뒤에서 쓰므로 실패하면 멈춤
 # 테스트 함수는 마지막 반복문에서 이름으로 부름
-# shellcheck disable=SC2329
+# 작은따옴표 안의 $는 컨테이너의 셸이 풂. A && B || fail은 둘 중 하나라도 실패하면 fail
+# shellcheck disable=SC2015,SC2016,SC2329
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 

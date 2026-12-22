@@ -227,7 +227,7 @@ sync_off() {
 promote() {
   local host=$PG_ROLE-pg-r port rc=0
   [ "$PG_PEER" != none ] || die "상대 서버가 없는 구성"
-  [ "${1:-}" = --isolated ] && [ "${2:-}" = "$PG_PEER" ] ||
+  [ "${1:-} ${2:-}" = "--isolated $PG_PEER" ] ||
     die "승격 중단: 옛 주 서버의 격리를 확인한 뒤 --isolated <옛 주 서버 주소>를 줌"
   is_standby || die "이미 주 서버임"
   [ "$(sql -c "SELECT count(*) FROM pg_stat_wal_receiver WHERE status = 'streaming'")" = 0 ] ||

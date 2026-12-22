@@ -271,12 +271,10 @@ rules_pass_pair() {
 }
 # pair.yaml의 포트도 사설 주소에만
 rejects_replication_port_on_any_address() {
-  local port want=
-  for port in 1 2 3 4; do want="${want}${want:+$'\n'}postgres-peer: 외부에 열린 포트: 0.0.0.0"; done
   { cat "$pair_env"; echo PG_REPLICATION_ADDRESS=0.0.0.0; } >"$tmp/open.env"
   render "${company_args[@]}" --env-file "$tmp/open.env" "${pair[@]}" >"$tmp/open.json" || return 1
   if rules "$tmp/open.json" 2>"$tmp/err"; then echo "통과함"; return 1; fi
-  diff <(printf '%s\n' "$want") "$tmp/err"
+  diff <(printf 'postgres-peer: 외부에 열린 포트: %s\n' 0.0.0.0 0.0.0.0 0.0.0.0 0.0.0.0) "$tmp/err"
 }
 
 rejects_missing_healthcheck() { ui 'healthcheck: !reset null' '헬스체크 없음'; }

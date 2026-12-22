@@ -147,7 +147,7 @@ services:
 
   runtime-pg-backup:
     <<: *backup
-    labels: {bot-platform.config: "8e8e3c2f3e97"}
+    labels: {bot-platform.config: "51e54e9c0430"}
     environment:
       <<: *environment
       PG_ROLE: runtime
@@ -217,7 +217,7 @@ services:
 
   ontology-pg-backup:
     <<: *backup
-    labels: {bot-platform.config: "8e8e3c2f3e97"}
+    labels: {bot-platform.config: "51e54e9c0430"}
     environment:
       <<: *environment
       PG_ROLE: ontology
@@ -287,7 +287,7 @@ services:
 
   temporal-pg-backup:
     <<: *backup
-    labels: {bot-platform.config: "8e8e3c2f3e97"}
+    labels: {bot-platform.config: "51e54e9c0430"}
     environment:
       <<: *environment
       PG_ROLE: temporal
@@ -357,7 +357,7 @@ services:
 
   langfuse-pg-backup:
     <<: *backup
-    labels: {bot-platform.config: "8e8e3c2f3e97"}
+    labels: {bot-platform.config: "51e54e9c0430"}
     environment:
       <<: *environment
       PG_ROLE: langfuse
