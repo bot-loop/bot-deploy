@@ -69,7 +69,7 @@ services:
 
   # Postgres는 internal 네트워크에만 있고 원격 백업 저장소로는 이 중계를 거침
   backup-relay:
-    labels: {bot-platform.config: "70819b24a1a4"}
+    labels: {bot-platform.config: "253b833857c0"}
     image: docker.io/library/haproxy:3.4.10@sha256:83dffabaa2d52b0df01eb1c5bfb1e09e0264091324a9cdcc05bc2ea732b9d4ee
     user: root
     environment:

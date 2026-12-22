@@ -157,9 +157,9 @@ start() {
   local p=$1 init=$2
   shift 2
   echo "PG_INIT=$init" >>"$work/$p.env"
-  dc "$p" up --no-start --quiet-pull --pull "$pull_compose" "$@" >"$work/up" 2>&1 || { cat "$work/up"; return 1; }
+  dc "$p" up --no-start --quiet-pull --pull "$pull" "$@" >"$work/up" 2>&1 || { cat "$work/up"; return 1; }
   docker network connect --alias s3.test "$id-${p}_backup" "$id-s3" 2>/dev/null
-  dc "$p" up -d --wait --wait-timeout 180 --pull "$pull_compose" "$@" >"$work/up" 2>&1 ||
+  dc "$p" up -d --wait --wait-timeout 180 --pull "$pull" "$@" >"$work/up" 2>&1 ||
     { cat "$work/up"; logs "$p" --tail 40; return 1; }
   sed -i.bak '/^PG_INIT=/d' "$work/$p.env"
 }
@@ -167,9 +167,28 @@ start() {
 # ---------------------------------------------------------------- 주 서버와 백업
 
 empty_volume_is_refused() {
-  dc a up -d --pull "$pull_compose" runtime-pg >"$work/up" 2>&1 || { cat "$work/up"; return 1; }
+  dc a up -d --pull "$pull" runtime-pg >"$work/up" 2>&1 || { cat "$work/up"; return 1; }
   until_ok 60 logged a '데이터 볼륨이 비어 있음' || { logs a runtime-pg; return 1; }
   dc a down -v >/dev/null 2>&1
+}
+
+# relay_reaches <S3의 이름>: 그 이름으로 부른 저장소가 중계기를 거쳐 HTTP로 답하는지
+relay_reaches() {
+  echo "POSTGRES_BACKUP_ENDPOINT_URL=https://$1:8443" >"$work/d.env"
+  dc d up --no-start --pull "$pull" backup-relay >"$work/up" 2>&1 || { cat "$work/up"; return 2; }
+  docker network connect --alias s3.test --alias other.test "$id-d_backup" "$id-s3" 2>/dev/null
+  dc d up -d --wait backup-relay >"$work/up" 2>&1 || { cat "$work/up"; return 2; }
+  # 이름을 찾는 데 몇 초 걸리므로 되풀이함
+  until_ok "$2" says HTTP/1.1 dc d exec -T backup-relay timeout 5 bash -c \
+    'exec 3<>/dev/tcp/127.0.0.1/8443; printf "GET / HTTP/1.1\r\nHost: s3.test\r\nConnection: close\r\n\r\n" >&3; cat <&3'
+}
+storage_certificate_is_verified() {
+  relay_reaches s3.test 60 || { logs d backup-relay; fail "저장소에 닿지 못함"; return; }
+  # 같은 저장소를 인증서에 없는 이름으로 부름
+  if relay_reaches other.test 20; then fail "이름이 다른 인증서를 받아들임"; return; fi
+  says 'certificate verify failed' logs d backup-relay || { logs d backup-relay; fail "TLS 검증이 아닌 다른 이유로 실패함"; return; }
+  dc d down >/dev/null 2>&1
+  : >"$work/d.env"
 }
 
 # 원격 저장소가 none이어도 뜨고 저장소 하나에 백업함(개인 맥)
@@ -231,17 +250,19 @@ serves_verified_tls() {
     psql -d 'host=runtime-pg-rw user=standby replication=true sslmode=disable' -c IDENTIFY_SYSTEM
 }
 
-# 원격 저장소가 멈추면 check가 실패로 끝나고 경보가 남음
+# 원격 저장소에 닿지 못하면 check가 실패로 끝나고 경보가 남음. 돌아오면 풀림
 check_failure_is_reported() {
-  docker pause "$id-s3" >/dev/null
-  refused ERROR ops a check || { docker unpause "$id-s3" >/dev/null; return 1; }
+  dc a stop backup-relay >/dev/null 2>&1
+  refused ERROR ops a check || return 1
   dc a exec -T runtime-pg-backup rm /run/bot-postgres/state/checked
-  until_ok 400 health_says a 'pgbackrest check 실패' ||
-    { docker unpause "$id-s3" >/dev/null; logs a --tail 30 runtime-pg-backup; fail "check 실패가 경보로 남지 않음"; return; }
-  if ops a health >/dev/null 2>&1; then docker unpause "$id-s3" >/dev/null; fail "헬스체크가 성공함"; return; fi
-  docker unpause "$id-s3" >/dev/null
-  until_ok 400 healthy a || { ops a health; logs a --tail 30 runtime-pg-backup; fail "저장소가 돌아왔는데 경보가 풀리지 않음"; }
+  until_ok 180 health_says a 'pgbackrest check 실패' ||
+    { logs a --tail 30 runtime-pg-backup; fail "check 실패가 경보로 남지 않음"; return; }
+  if healthy a; then fail "헬스체크가 성공함"; return; fi
+  dc a start backup-relay >/dev/null 2>&1
+  until_ok 240 check_is_quiet || { ops a health; logs a --tail 30 runtime-pg-backup; fail "저장소가 돌아왔는데 경보가 풀리지 않음"; }
 }
+# 서버 2대 구성의 다른 경보(동기 대기 없음)는 아직 남아 있음
+check_is_quiet() { dc a exec -T runtime-pg-backup sh -c '[ -e /run/bot-postgres/state/checked ] && [ ! -e /run/bot-postgres/state/problem.check ]'; }
 healthy() { ops "$1" health >/dev/null 2>&1; }
 
 verify_detects_corruption() {
@@ -261,7 +282,7 @@ verify_detects_corruption() {
 sync_without_standby_is_refused() { refused '스트리밍 중인 대기가 없음' ops a sync-on; }
 
 only_peer_can_reach_replication_port() {
-  dc b up --no-start --pull "$pull_compose" postgres-peer >"$work/up" 2>&1 || { cat "$work/up"; return 1; }
+  dc b up --no-start --pull "$pull" postgres-peer >"$work/up" 2>&1 || { cat "$work/up"; return 1; }
   pair_env a b "$(subnet b)"
   pair_env b a "$(subnet a)"
   dc b up -d --wait postgres-peer >"$work/up" 2>&1 || { cat "$work/up"; return 1; }
@@ -419,7 +440,7 @@ pitr() {
   shift
   docker rm -fv "$id-pitr" >/dev/null 2>&1
   dc d down -v >/dev/null 2>&1
-  dc d up --no-start --pull "$pull_compose" backup-relay >/dev/null 2>&1
+  dc d up --no-start --pull "$pull" backup-relay >/dev/null 2>&1
   docker network connect --alias s3.test "$id-d_backup" "$id-s3" 2>/dev/null
   dc d up -d --wait backup-relay >/dev/null 2>&1 || return 1
   dc d run -d --name "$id-pitr" -e PG_INIT=restore -e PG_RESTORE_TARGET="$target" "$@" runtime-pg >/dev/null 2>&1
@@ -469,11 +490,10 @@ containers_keep_secrets_out_of_inspect() {
 
 # CI는 레지스트리에서 받고, 이미지를 미리 넣은 곳은 PULL=never
 pull=${PULL:-missing}
-pull_compose=$pull
 
 ran=0
 start_time=$SECONDS
-for t in setup empty_volume_is_refused local_values_back_up_to_one_repo primary_backs_up_to_both_repos \
+for t in setup empty_volume_is_refused storage_certificate_is_verified local_values_back_up_to_one_repo primary_backs_up_to_both_repos \
   second_backup_is_differential repo_is_encrypted archives_within_archive_timeout audits_ddl serves_verified_tls \
   verify_detects_corruption check_failure_is_reported \
   sync_without_standby_is_refused only_peer_can_reach_replication_port standby_streams \
