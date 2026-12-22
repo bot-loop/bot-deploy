@@ -34,11 +34,11 @@
 ### 첫 설치는 두 단계
 
 - Helm 문서: CRD 선언은 그 CRD를 쓰는 리소스보다 먼저 등록돼야 함. 운영자 차트 셋은 CRD를 `crds/`가 아닌 `templates/`에 두므로(렌더링 확인) 운영자와 커스텀 리소스를 한 번에 설치할 수 없음
-- 운영자 차트에는 태그를 달지 않아 항상 설치. 데이터 구성요소에는 `tags: [data]`를 달고 첫 설치에서만 끔
-- 값 파일의 `tags.data`는 항상 `true`. `false`는 1단계 명령의 `--set`에만 씀
+- 운영자 차트에는 `tags: [operators]`, 데이터 구성요소에는 `tags: [data]`. 직접 설치에서는 `data`만 첫 설치에서 끔. 태그를 나눠 끄는 곳은 Argo CD(`dp-argocd.md`)
+- 값 파일의 태그 셋은 항상 `true`. `false`는 1단계 명령의 `--set`과 `argocd/`의 단계 분리에만 씀
 - 업그레이드에서 `tags.data=false`를 주면 데이터 구성요소가 지워지므로 템플릿이 거부
 - 뒤 작업은 이 차트가 설치하는 CRD(`postgresql.cnpg.io`, `barmancloud.cnpg.io`, `clickhouse.com`)의 리소스 템플릿을 `{{- if .Values.tags.data }}`로 감쌈
-- Argo CD는 `helm template` 결과만 적용하므로 `tags.data`는 `true`로 두고 sync wave로 순서를 정함(`dp.argocd`)
+- Argo CD는 `helm template` 결과만 적용하므로 태그로 나눈 Application 셋을 sync wave로 순서 지음(`dp-argocd.md`)
 
 ### 이미지는 `태그@sha256:다이제스트` 한 형식
 
@@ -115,6 +115,7 @@
 | 키 | 값 | 이유 |
 |---|---|---|
 | `tags.data` | `true` | 첫 설치 1단계에서만 `false` |
+| `tags.operators`, `tags.services` | `true` | Argo CD의 단계별 Application, `services`는 첫 설치 1단계에서도 `false` |
 | `temporal.server.config.persistence.numHistoryShards` | `512` | ADR-0005. 만든 뒤 바꿀 수 없음 |
 | `temporal.server.config.persistence.datastores.default.sql` | `pluginName`·`driverName` `postgres12`, `databaseName` `temporal`, `connectAddr` `temporal-pg-rw:5432`, `connectProtocol` `tcp`, `user` `temporal`, `existingSecret` `temporal-pg-app`, `secretKey` `password`, `createDatabase` `false`, `manageSchema` `true` | CNPG 서비스 이름 `<클러스터>-rw`와 앱 Secret 이름 `<클러스터>-app` |
 | `temporal.server.config.persistence.datastores.visibility.sql` | 위와 같고 `databaseName` `temporal_visibility` | DB 분리 |
@@ -157,7 +158,7 @@
 | `temporalSql` | `additionalProperties: false`. `required` `pluginName`, `databaseName`, `connectAddr`, `user`, `existingSecret`, `secretKey`. 그 밖에 `createDatabase`, `manageSchema`(불리언), `driverName`, `connectProtocol`, `maxConnLifetime`(문자열), `maxConns`, `maxIdleConns`(1 이상 정수), `tls`(객체). `password` 키가 없어 평문 비밀번호를 거부 |
 
 - 경로별 규칙
-  - `tags`: 키 `data`(불리언) 하나, `required`, `additionalProperties: false`
+  - `tags`: 키 `operators`, `data`, `services`(불리언), 셋 다 `required`, `additionalProperties: false`
   - `postgres`: 키 `image` 하나, `required`, `additionalProperties: false`
   - 위 이미지 표의 값 경로는 전부 `image`를 참조하고 그 경로의 부모까지 `required`. `opensearch.persistence`는 `image`와 `imageTag`가 필수이고 `imageTag`는 `pinnedTag`
   - `numHistoryShards`: `const: 512`. 부하 테스트로 값을 바꾸면 `dp.tp-shards` 결과를 붙인 PR에서 스키마도 고침
@@ -245,7 +246,7 @@ images:
 helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version v1.22.0 \
   -n cert-manager --create-namespace -f charts/cert-manager-values.yaml --wait
 helm install bot-platform charts/bot-platform -n bot-platform --create-namespace \
-  -f values-local.yaml --set tags.data=false --wait
+  -f values-local.yaml --set tags.data=false,tags.services=false --wait
 helm upgrade bot-platform charts/bot-platform -n bot-platform -f values-local.yaml --wait --timeout 20m
 ```
 
@@ -268,8 +269,8 @@ helm dependency build charts/bot-platform
 ### 서비스 차트 추가
 
 - 조건: 서비스 저장소가 이미지 다이제스트와 `oci://ghcr.io/bot-loop/charts/<서비스>` 차트를 냄
-- 한 PR에서 함께 고침: `Chart.yaml`(`tags: [data]`)과 `Chart.lock`, `values.yaml`, `values.schema.json`(루트 키와 하위 차트 최상위 키), `versions.yaml`(차트와 이미지)
-- 서비스가 데이터 구성요소와 같은 `data` 태그를 쓰는 이유: 첫 설치 1단계에서 운영자만 남기는 구분 하나면 충분함
+- 한 PR에서 함께 고침: `Chart.yaml`(`tags: [services]`)과 `Chart.lock`, `values.yaml`, `values.schema.json`(루트 키와 하위 차트 최상위 키), `versions.yaml`(차트와 이미지)
+- `services` 태그: Argo CD가 서비스를 데이터 다음 단계로 동기화(`dp-argocd.md`). 직접 설치의 1단계에서도 `--set tags.services=false`를 함께 줌
 
 ## 오류 종류와 실패 때 동작
 

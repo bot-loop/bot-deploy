@@ -1,0 +1,12 @@
+# 상위 Application(argocd/root.yaml)이 사내 값 저장소의 bot-platform/argocd.yaml로 덮음
+repoURL: https://github.com/bot-loop/bot-deploy.git
+# 되돌림 때만 커밋 SHA로 바꿈
+targetRevision: main
+project: default
+destination:
+  server: https://kubernetes.default.svc
+valuesRepo:
+  # .invalid가 남으면 렌더링 실패
+  url: https://company-values-repo.invalid/bot-platform.git
+  revision: main
+  file: bot-platform/values-company.private.yaml
