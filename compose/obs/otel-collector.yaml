@@ -69,7 +69,7 @@ processors:
       - delete_key(span.attributes, "redact.status")
       - set(spanevent.name, spanevent.attributes["redact.name"])
       - delete_key(spanevent.attributes, "redact.name")
-# Langfuse는 ClickHouse, Valkey, SeaweedFS가 멈추면 500을 내고 otlp_http는 500과 401을 재시도하지 않고 버림
+# Langfuse는 Valkey나 SeaweedFS가 멈추면 500을 내고 otlp_http는 500과 401을 재시도하지 않고 버림
 # failover는 갈 곳이 없으면 일시 오류를 돌려주므로 디스크 큐가 그대로 두고 다시 보냄. 400과 413은 버림
 connectors:
   failover/langfuse:

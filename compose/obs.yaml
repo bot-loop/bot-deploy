@@ -87,7 +87,7 @@ services:
   # Langfuse를 기다리지 않음. 멈춰 있는 동안 받은 trace는 큐 볼륨에 쌓임
   otel-collector:
     <<: *common
-    labels: {bot-platform.config: "c4a9d1e3f9ad"}
+    labels: {bot-platform.config: "a74427beab64"}
     image: docker.io/otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
     command: [--config=/conf/relay.yaml]
     user: "1001:1001"
@@ -303,7 +303,10 @@ services:
   langfuse-worker:
     <<: *common
     image: docker.io/langfuse/langfuse-worker:4.98.0@sha256:b1bfe08d18ca8e5347e21750228a0440e9178e5436ff25f0b0ac98ce548daf86
-    environment: *langfuse-environment
+    environment:
+      <<: *langfuse-environment
+      # 기본 3번은 ClickHouse가 3초만 멈춰도 trace를 버림. 1초 간격이라 10분
+      LANGFUSE_INGESTION_CLICKHOUSE_MAX_ATTEMPTS: "600"
     entrypoint: [dumb-init, --, sh, /usr/local/bin/langfuse.sh, worker]
     labels: {bot-platform.config: "465ed600e467"}
     configs: [{source: langfuse-entrypoint, target: /usr/local/bin/langfuse.sh}]

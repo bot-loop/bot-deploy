@@ -29,13 +29,14 @@
 - 큐는 4GiB까지. 볼륨의 절반 이하로 둠. 넘치면 새 trace를 503으로 거절하고 쌓인 것은 지우지 않음
 - 재시도에 기한이 없음. 성공하거나 거부 응답을 받을 때까지 보냄
 
-`otlp_http`는 429, 502, 503, 504만 재시도하고 나머지 오류에서는 trace를 버린다. Langfuse는 web이 떠 있어도 Valkey, ClickHouse, SeaweedFS가 멈추면 500을 낸다. 그래서 큐에서 나온 요청을 같은 프로세스의 `127.0.0.1:4319`로 다시 받아 `failover` 커넥터를 거쳐 보낸다. 갈 곳이 하나뿐인 `failover`는 그곳이 실패하면 일시 오류를 돌려주고, 큐는 이것을 503으로 보고 다시 보낸다.
+`otlp_http`는 429, 502, 503, 504만 재시도하고 나머지 오류에서는 trace를 버린다. Langfuse는 web이 떠 있어도 Valkey나 SeaweedFS가 멈추면 500을 낸다. 그래서 큐에서 나온 요청을 같은 프로세스의 `127.0.0.1:4319`로 다시 받아 `failover` 커넥터를 거쳐 보낸다. 갈 곳이 하나뿐인 `failover`는 그곳이 실패하면 일시 오류를 돌려주고, 큐는 이것을 503으로 보고 다시 보낸다.
 
 | Langfuse 응답 | 동작 |
 |---|---|
 | 연결 실패, 429, 5xx, 401, 403 | 큐에 남기고 다시 보냄 |
 | 400, 413 등 나머지 4xx | 버림. Collector 로그에 `Dropping data` |
 
+- ClickHouse만 멈추면 Langfuse web은 200으로 받고 worker가 메모리에 든 채 1초 간격으로 다시 씀. 기본값은 3번 뒤에 버리므로 `LANGFUSE_INGESTION_CLICKHOUSE_MAX_ATTEMPTS`를 600(10분)으로 둠. 그보다 오래 멈추거나 그동안 worker가 다시 뜨면 trace가 화면에 나오지 않음. 수신 원본은 `langfuse-events` 버킷에 남음
 - 특정 trace에만 500이 계속 나면 그 trace가 큐에 남아 5초 간격의 재시도를 나눠 씀. 일일 작업의 확인용 trace가 늦어지면 알림이 감
 
 ## 개인정보 가림

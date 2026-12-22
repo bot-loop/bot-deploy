@@ -313,7 +313,7 @@ otel-collector:
           - delete_key(span.attributes, "redact.status")
           - set(spanevent.name, spanevent.attributes["redact.name"])
           - delete_key(spanevent.attributes, "redact.name")
-    # Langfuse는 ClickHouse, Valkey, SeaweedFS가 멈추면 500을 내고 otlp_http는 500과 401을 재시도하지 않고 버림
+    # Langfuse는 Valkey나 SeaweedFS가 멈추면 500을 내고 otlp_http는 500과 401을 재시도하지 않고 버림
     # failover는 갈 곳이 없으면 일시 오류를 돌려주므로 디스크 큐가 그대로 두고 다시 보냄. 400과 413은 버림
     connectors:
       failover/langfuse:
@@ -412,6 +412,10 @@ langfuse:
         repository: langfuse/langfuse
         tag: "4.98.0@sha256:20a501766b7b0d06e4f6f00482a6481f27d292889749918f8e504ca0041842ed"
     worker:
+      pod:
+        additionalEnv:
+          # 기본 3번은 ClickHouse가 3초만 멈춰도 trace를 버림. 1초 간격이라 10분
+          - {name: LANGFUSE_INGESTION_CLICKHOUSE_MAX_ATTEMPTS, value: "600"}
       image:
         registry: docker.io
         repository: langfuse/langfuse-worker

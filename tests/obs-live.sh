@@ -199,7 +199,7 @@ survives_outage_of() {
   trace=$(emit) || { cat "$tmp/emitted"; return 1; }
   sleep 20
   dc up -d --no-deps "$1" && wait_for 120 healthy "$1" && wait_for 300 healthy langfuse-web || return 1
-  wait_for 120 stored "$trace" || { dc logs --no-log-prefix --since 5m otel-collector; return 1; }
+  wait_for 120 stored "$trace" || { dc logs --since 5m otel-collector langfuse-worker | tail -60; return 1; }
 }
 trace_survives_postgres_outage() { survives_outage_of langfuse-pg; }
 trace_survives_valkey_outage() { survives_outage_of valkey; }

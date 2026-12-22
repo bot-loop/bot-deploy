@@ -354,6 +354,13 @@ def compose_env_matches_helm(target):
 
 
 @each_target
+def worker_waits_for_clickhouse(target):
+    # 1초에 한 번 써 보므로 횟수가 곧 기다리는 초
+    env = container_env(target, "Deployment/bot-platform-langfuse-worker")
+    check(int(env.get("LANGFUSE_INGESTION_CLICKHOUSE_MAX_ATTEMPTS", 3)) >= 600, "ClickHouse가 10분 안에 돌아와도 trace를 버림")
+
+
+@each_target
 def login_is_sso_only(target):
     env = container_env(target, "Deployment/bot-platform-langfuse-web")
     check(env["AUTH_DISABLE_USERNAME_PASSWORD"] == "true", "비밀번호 로그인이 열려 있음")
@@ -561,7 +568,7 @@ TESTS = [
     compose_queue_survives_recreation, queue_keeps_what_langfuse_rejects_for_now, queue_fits_volume,
     collector_config_is_same_in_compose, schema_rejects_unsafe_collector, endpoint_comes_from_values, redaction_patterns_mask_personal_data,
     redaction_patterns_keep_ordinary_values, langfuse_images_are_patched, template_rejects_old_langfuse,
-    compose_env_matches_helm, login_is_sso_only, retention_is_same_everywhere, template_rejects_bad_retention,
+    compose_env_matches_helm, worker_waits_for_clickhouse, login_is_sso_only, retention_is_same_everywhere, template_rejects_bad_retention,
     daily_passes_and_is_idempotent, daily_alerts_on_unmasked_data, daily_alerts_when_trace_does_not_arrive,
     daily_alerts_when_content_is_dropped, daily_alerts_on_stored_llm_key, daily_alerts_when_retention_is_not_applied,
     daily_alerts_when_langfuse_is_down, daily_reports_failed_alert_without_url, daily_fails_without_webhook,

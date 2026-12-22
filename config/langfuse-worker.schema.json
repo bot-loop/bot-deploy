@@ -52,6 +52,7 @@
     "LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE": {"type": "string", "enum": ["true", "false"]},
     "LANGFUSE_S3_MEDIA_UPLOAD_MAX_CONTENT_LENGTH": {"type": "string", "pattern": "^[0-9]+(e\\+[0-9]+)?$"},
     "LANGFUSE_S3_MEDIA_UPLOAD_DOWNLOAD_URL_EXPIRY_SECONDS": {"type": "string", "pattern": "^[0-9]+$"},
+    "LANGFUSE_INGESTION_CLICKHOUSE_MAX_ATTEMPTS": {"type": "string", "pattern": "^[1-9][0-9]*$"},
     "LANGFUSE_S3_CONCURRENT_READS": {"type": "string", "pattern": "^[0-9]+$"},
     "LANGFUSE_S3_CONCURRENT_WRITES": {"type": "string", "pattern": "^[0-9]+$"},
     "HOSTNAME": {"type": "string", "pattern": "."}
