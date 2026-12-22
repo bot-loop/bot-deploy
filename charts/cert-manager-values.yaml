@@ -1,0 +1,28 @@
+# cert-manager는 bot-platform보다 먼저 따로 설치함. 버전과 이미지는 versions.yaml의 prerequisites와 같음
+crds:
+  enabled: true
+  keep: true
+image:
+  repository: quay.io/jetstack/cert-manager-controller
+  tag: "v1.22.0"
+  digest: sha256:cf1702d844d598bb53e8a4dd4effe4f841b3794859283f82fb8f450dd0e46802
+webhook:
+  image:
+    repository: quay.io/jetstack/cert-manager-webhook
+    tag: "v1.22.0"
+    digest: sha256:22153db422d5069ee492b77d62891e4b8b9ab9dd11f18eaee0ff24d4af89ee5b
+cainjector:
+  image:
+    repository: quay.io/jetstack/cert-manager-cainjector
+    tag: "v1.22.0"
+    digest: sha256:bdadc8b553f396f148ad62586b573f8faf47a1e4fc4891114374e1ac387aa7ca
+startupapicheck:
+  image:
+    repository: quay.io/jetstack/cert-manager-startupapicheck
+    tag: "v1.22.0"
+    digest: sha256:311055fc234654f6a1fa2d2ab3056e4e50c78bd5bad8874122da53ff19cb151b
+acmesolver:
+  image:
+    repository: quay.io/jetstack/cert-manager-acmesolver
+    tag: "v1.22.0"
+    digest: sha256:e2ee200a9dbff9adc03965c64177513412deae42f7a5b838f75567b58c5b9cbb

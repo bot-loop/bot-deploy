@@ -1,0 +1,6 @@
+# tests/schema.sh의 렌더링 입력. 배포에 쓰는 값 파일이 아님
+temporal:
+  server:
+    replicaCount: 3
+opensearch:
+  replicas: 3

@@ -1,0 +1,684 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "tags",
+    "postgres",
+    "cloudnative-pg",
+    "plugin-barman-cloud",
+    "clickhouse-operator",
+    "temporal",
+    "otel-collector",
+    "langfuse",
+    "opensearch"
+  ],
+  "properties": {
+    "global": true,
+    "tags": {
+      "type": "object",
+      "required": [
+        "data"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "type": "boolean"
+        }
+      }
+    },
+    "postgres": {
+      "type": "object",
+      "required": [
+        "image"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "image": {
+          "$ref": "#/definitions/image"
+        }
+      }
+    },
+    "cloudnative-pg": {
+      "type": "object",
+      "required": [
+        "image"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "additionalArgs": true,
+        "additionalEnv": true,
+        "additionalVolumeMounts": true,
+        "additionalVolumes": true,
+        "affinity": true,
+        "commonAnnotations": true,
+        "config": true,
+        "containerSecurityContext": true,
+        "crds": true,
+        "dnsPolicy": true,
+        "fullnameOverride": true,
+        "global": true,
+        "hostNetwork": true,
+        "image": {
+          "$ref": "#/definitions/image"
+        },
+        "imagePullSecrets": true,
+        "monitoring": true,
+        "monitoringQueriesConfigMap": true,
+        "nameOverride": true,
+        "namespaceOverride": true,
+        "nodeSelector": true,
+        "podAnnotations": true,
+        "podDisruptionBudget": true,
+        "podLabels": true,
+        "podSecurityContext": true,
+        "priorityClassName": true,
+        "rbac": true,
+        "replicaCount": true,
+        "resources": true,
+        "scratchData": true,
+        "service": true,
+        "serviceAccount": true,
+        "tolerations": true,
+        "topologySpreadConstraints": true,
+        "updateStrategy": true,
+        "webhook": true
+      }
+    },
+    "plugin-barman-cloud": {
+      "type": "object",
+      "required": [
+        "image",
+        "sidecarImage"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "additionalArgs": true,
+        "additionalEnv": true,
+        "affinity": true,
+        "certificate": true,
+        "commonAnnotations": true,
+        "containerSecurityContext": true,
+        "crds": true,
+        "dnsPolicy": true,
+        "fullnameOverride": true,
+        "global": true,
+        "hostNetwork": true,
+        "image": {
+          "$ref": "#/definitions/image"
+        },
+        "imagePullSecrets": true,
+        "logLevel": true,
+        "nameOverride": true,
+        "namespaceOverride": true,
+        "nodeSelector": true,
+        "podAnnotations": true,
+        "podLabels": true,
+        "podSecurityContext": true,
+        "priorityClassName": true,
+        "rbac": true,
+        "replicaCount": true,
+        "resources": true,
+        "service": true,
+        "serviceAccount": true,
+        "sidecarImage": {
+          "$ref": "#/definitions/image"
+        },
+        "tolerations": true,
+        "topologySpreadConstraints": true,
+        "updateStrategy": true
+      }
+    },
+    "clickhouse-operator": {
+      "type": "object",
+      "required": [
+        "manager"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "certManager": true,
+        "controller": true,
+        "crd": true,
+        "extraManifests": true,
+        "global": true,
+        "manager": {
+          "type": "object",
+          "required": [
+            "image"
+          ],
+          "properties": {
+            "image": {
+              "$ref": "#/definitions/image"
+            }
+          }
+        },
+        "metrics": true,
+        "networkPolicy": true,
+        "prometheus": true,
+        "rbac": true,
+        "serviceAccount": true,
+        "webhook": true
+      }
+    },
+    "temporal": {
+      "type": "object",
+      "required": [
+        "server",
+        "admintools",
+        "web",
+        "schema"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "additionalAnnotations": true,
+        "additionalLabels": true,
+        "admintools": {
+          "type": "object",
+          "required": [
+            "image"
+          ],
+          "properties": {
+            "image": {
+              "$ref": "#/definitions/image"
+            }
+          }
+        },
+        "debug": true,
+        "extraObjects": true,
+        "fullnameOverride": true,
+        "global": true,
+        "imagePullSecrets": true,
+        "nameOverride": true,
+        "schema": {
+          "type": "object",
+          "required": [
+            "useHelmHooks"
+          ],
+          "properties": {
+            "useHelmHooks": {
+              "const": false
+            }
+          }
+        },
+        "server": {
+          "type": "object",
+          "required": [
+            "image",
+            "config"
+          ],
+          "properties": {
+            "image": {
+              "$ref": "#/definitions/image"
+            },
+            "config": {
+              "type": "object",
+              "required": [
+                "persistence"
+              ],
+              "properties": {
+                "persistence": {
+                  "type": "object",
+                  "required": [
+                    "numHistoryShards",
+                    "datastores"
+                  ],
+                  "properties": {
+                    "numHistoryShards": {
+                      "const": 512
+                    },
+                    "datastores": {
+                      "type": "object",
+                      "required": [
+                        "default",
+                        "visibility"
+                      ],
+                      "properties": {
+                        "default": {
+                          "type": "object",
+                          "required": [
+                            "sql"
+                          ],
+                          "additionalProperties": false,
+                          "properties": {
+                            "sql": {
+                              "$ref": "#/definitions/temporalSql"
+                            }
+                          }
+                        },
+                        "visibility": {
+                          "type": "object",
+                          "required": [
+                            "sql"
+                          ],
+                          "additionalProperties": false,
+                          "properties": {
+                            "sql": {
+                              "$ref": "#/definitions/temporalSql"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "serviceAccount": true,
+        "shims": true,
+        "test": true,
+        "web": {
+          "type": "object",
+          "required": [
+            "image"
+          ],
+          "properties": {
+            "image": {
+              "$ref": "#/definitions/image"
+            }
+          }
+        }
+      }
+    },
+    "otel-collector": {
+      "type": "object",
+      "required": [
+        "image"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "additionalLabels": true,
+        "affinity": true,
+        "alternateConfig": true,
+        "annotations": true,
+        "apiVersion": true,
+        "autoscaling": true,
+        "clusterRole": true,
+        "command": true,
+        "config": true,
+        "configMap": true,
+        "dnsConfig": true,
+        "dnsPolicy": true,
+        "enableConfigChecksumAnnotation": true,
+        "extraContainers": true,
+        "extraEnvs": true,
+        "extraEnvsFrom": true,
+        "extraManifests": true,
+        "extraVolumeMounts": true,
+        "extraVolumes": true,
+        "fullnameOverride": true,
+        "global": true,
+        "hostAliases": true,
+        "hostNetwork": true,
+        "hostPID": true,
+        "httproute": true,
+        "image": {
+          "$ref": "#/definitions/image"
+        },
+        "imagePullSecrets": true,
+        "ingress": true,
+        "initContainers": true,
+        "internalTelemetryViaOTLP": true,
+        "lifecycleHooks": true,
+        "livenessProbe": true,
+        "mode": true,
+        "nameOverride": true,
+        "namespaceOverride": true,
+        "networkPolicy": true,
+        "nodeSelector": true,
+        "podAnnotations": true,
+        "podDisruptionBudget": true,
+        "podLabels": true,
+        "podMonitor": true,
+        "podSecurityContext": true,
+        "ports": true,
+        "presets": true,
+        "priorityClassName": true,
+        "prometheusRule": true,
+        "readinessProbe": true,
+        "replicaCount": true,
+        "resizePolicy": true,
+        "resources": true,
+        "revisionHistoryLimit": true,
+        "rewriteDeprecatedComponentNames": true,
+        "rollout": true,
+        "runtimeClassName": true,
+        "schedulerName": true,
+        "securityContext": true,
+        "service": true,
+        "serviceAccount": true,
+        "serviceMonitor": true,
+        "shareProcessNamespace": true,
+        "startupProbe": true,
+        "statefulset": true,
+        "telemetry": true,
+        "terminationGracePeriodSeconds": true,
+        "tolerations": true,
+        "topologySpreadConstraints": true,
+        "useGOMEMLIMIT": true
+      }
+    },
+    "langfuse": {
+      "type": "object",
+      "required": [
+        "langfuse",
+        "postgresql",
+        "redis",
+        "clickhouse",
+        "s3"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "clickhouse": {
+          "type": "object",
+          "required": [
+            "cluster",
+            "keeper"
+          ],
+          "properties": {
+            "cluster": {
+              "type": "object",
+              "required": [
+                "image"
+              ],
+              "properties": {
+                "image": {
+                  "$ref": "#/definitions/image"
+                }
+              }
+            },
+            "keeper": {
+              "type": "object",
+              "required": [
+                "image"
+              ],
+              "properties": {
+                "image": {
+                  "$ref": "#/definitions/image"
+                }
+              }
+            }
+          }
+        },
+        "extraManifests": true,
+        "fullnameOverride": true,
+        "global": true,
+        "langfuse": {
+          "type": "object",
+          "required": [
+            "web",
+            "worker"
+          ],
+          "properties": {
+            "web": {
+              "type": "object",
+              "required": [
+                "image"
+              ],
+              "properties": {
+                "image": {
+                  "$ref": "#/definitions/image"
+                }
+              }
+            },
+            "worker": {
+              "type": "object",
+              "required": [
+                "image"
+              ],
+              "properties": {
+                "image": {
+                  "$ref": "#/definitions/image"
+                }
+              }
+            }
+          }
+        },
+        "nameOverride": true,
+        "postgresql": {
+          "type": "object",
+          "required": [
+            "deploy"
+          ],
+          "properties": {
+            "deploy": {
+              "const": false
+            }
+          }
+        },
+        "redis": {
+          "type": "object",
+          "required": [
+            "image"
+          ],
+          "properties": {
+            "image": {
+              "$ref": "#/definitions/image"
+            }
+          }
+        },
+        "s3": {
+          "type": "object",
+          "required": [
+            "image"
+          ],
+          "properties": {
+            "image": {
+              "$ref": "#/definitions/image"
+            }
+          }
+        }
+      }
+    },
+    "opensearch": {
+      "type": "object",
+      "required": [
+        "image",
+        "persistence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "antiAffinity": true,
+        "antiAffinityTopologyKey": true,
+        "clusterName": true,
+        "config": true,
+        "customAntiAffinity": true,
+        "enableServiceLinks": true,
+        "envFrom": true,
+        "extraContainers": true,
+        "extraEnvs": true,
+        "extraInitContainers": true,
+        "extraObjects": true,
+        "extraVolumeMounts": true,
+        "extraVolumes": true,
+        "fsGroup": true,
+        "fullnameOverride": true,
+        "global": true,
+        "hostAliases": true,
+        "httpHostPort": true,
+        "httpPort": true,
+        "image": {
+          "$ref": "#/definitions/image"
+        },
+        "imagePullSecrets": true,
+        "ingress": true,
+        "initResources": true,
+        "keystore": true,
+        "labels": true,
+        "lifecycle": true,
+        "livenessProbe": true,
+        "majorVersion": true,
+        "masterService": true,
+        "masterTerminationFix": true,
+        "maxUnavailable": true,
+        "metricsPort": true,
+        "nameOverride": true,
+        "networkHost": true,
+        "networkPolicy": true,
+        "nodeAffinity": true,
+        "nodeGroup": true,
+        "nodeSelector": true,
+        "openSearchAnnotations": true,
+        "opensearchHome": true,
+        "opensearchJavaOpts": true,
+        "opensearchLifecycle": true,
+        "persistence": {
+          "type": "object",
+          "required": [
+            "image",
+            "imageTag"
+          ],
+          "properties": {
+            "image": {
+              "type": "string"
+            },
+            "imageTag": {
+              "$ref": "#/definitions/pinnedTag"
+            }
+          }
+        },
+        "plugins": true,
+        "podAffinity": true,
+        "podAnnotations": true,
+        "podManagementPolicy": true,
+        "podSecurityContext": true,
+        "podSecurityPolicy": true,
+        "priorityClassName": true,
+        "protocol": true,
+        "rbac": true,
+        "readinessProbe": true,
+        "replicas": true,
+        "resources": true,
+        "roles": true,
+        "schedulerName": true,
+        "secretMounts": true,
+        "securityConfig": true,
+        "securityContext": true,
+        "service": true,
+        "serviceMonitor": true,
+        "sidecarResources": true,
+        "singleNode": true,
+        "startupProbe": true,
+        "sysctl": true,
+        "sysctlInit": true,
+        "sysctlVmMaxMapCount": true,
+        "terminationGracePeriod": true,
+        "tolerations": true,
+        "topologySpreadConstraints": true,
+        "transportHostPort": true,
+        "transportPort": true,
+        "updateStrategy": true
+      }
+    }
+  },
+  "definitions": {
+    "pinnedTag": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}@sha256:[0-9a-f]{64}$",
+      "not": {
+        "pattern": "^latest@"
+      }
+    },
+    "image": {
+      "type": "object",
+      "required": [
+        "repository",
+        "tag"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "registry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository": {
+          "type": "string"
+        },
+        "tag": {
+          "$ref": "#/definitions/pinnedTag"
+        },
+        "digest": {
+          "enum": [
+            "",
+            null
+          ]
+        },
+        "pullPolicy": {
+          "enum": [
+            "IfNotPresent",
+            "Always",
+            "Never",
+            null
+          ]
+        },
+        "pullSecrets": {
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      }
+    },
+    "temporalSql": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pluginName",
+        "databaseName",
+        "connectAddr",
+        "user",
+        "existingSecret",
+        "secretKey"
+      ],
+      "properties": {
+        "pluginName": {
+          "type": "string"
+        },
+        "driverName": {
+          "type": "string"
+        },
+        "databaseName": {
+          "type": "string"
+        },
+        "connectAddr": {
+          "type": "string"
+        },
+        "connectProtocol": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        },
+        "existingSecret": {
+          "type": "string"
+        },
+        "secretKey": {
+          "type": "string"
+        },
+        "maxConnLifetime": {
+          "type": "string"
+        },
+        "createDatabase": {
+          "type": "boolean"
+        },
+        "manageSchema": {
+          "type": "boolean"
+        },
+        "maxConns": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxIdleConns": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tls": {
+          "type": "object"
+        }
+      }
+    }
+  }
+}
