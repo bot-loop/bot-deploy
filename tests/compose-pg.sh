@@ -65,6 +65,14 @@ sql() { local p=$1; shift; dc "$p" exec -T -u postgres runtime-pg psql -XAtq -v 
 is() { [ "$(sql "$1" -c "$2" 2>/dev/null)" = "$3" ]; }
 logs() { local p=$1; shift; dc "$p" logs --no-log-prefix "$@" 2>&1; }
 
+# says <문구> <명령>...: 출력에 문구가 있는지. grep -q는 먼저 끝나 앞 명령을 SIGPIPE로 실패시킬 수 있어 쓰지 않음
+says() {
+  local want=$1 out
+  shift
+  out=$("$@" 2>&1)
+  [[ $out == *"$want"* ]]
+}
+
 # refused <stderr에 있어야 하는 문구> <명령>...
 refused() {
   local want=$1
@@ -78,10 +86,10 @@ refused() {
 }
 
 # health_says <서버> <문구>
-health_says() { ops "$1" health 2>/dev/null | grep -qF -- "$2"; }
+health_says() { says "$2" ops "$1" health; }
 backup_count() { ops "$1" status 2>/dev/null | grep -cE "^ +(full|diff|incr) backup:"; }
 has_backups() { [ "$(backup_count "$1")" -ge "$2" ]; }
-exited_with() { logs "$1" runtime-pg | grep -qF -- "$2"; }
+logged() { says "$2" logs "$1" runtime-pg; }
 
 image() { n=$1 yq '(.images[], .composeImages[]) | select(.name == strenv(n)) | .repository + ":" + .tag + "@" + .digest' versions.yaml; }
 
@@ -160,7 +168,7 @@ start() {
 
 empty_volume_is_refused() {
   dc a up -d --pull "$pull_compose" runtime-pg >"$work/up" 2>&1 || { cat "$work/up"; return 1; }
-  until_ok 60 exited_with a '데이터 볼륨이 비어 있음' || { logs a runtime-pg; return 1; }
+  until_ok 60 logged a '데이터 볼륨이 비어 있음' || { logs a runtime-pg; return 1; }
   dc a down -v >/dev/null 2>&1
 }
 
@@ -168,7 +176,7 @@ empty_volume_is_refused() {
 local_values_back_up_to_one_repo() {
   echo POSTGRES_BACKUP_ENDPOINT_URL=none >>"$work/c.env"
   start c allow runtime-pg-backup && until_ok 120 has_backups c 1 && ops c check >/dev/null &&
-    ops c health && logs c runtime-pg-backup | grep -qF '원격 저장소가 없음'
+    ops c health && says '원격 저장소가 없음' logs c runtime-pg-backup
   local rc=$?
   dc c down -v >/dev/null 2>&1
   : >"$work/c.env"
@@ -180,7 +188,7 @@ primary_backs_up_to_both_repos() {
   until_ok 180 has_backups a 2 || { logs a runtime-pg-backup; fail "두 저장소에 백업이 없음"; return; }
   ops a status | grep -E 'repo[12]: ' || fail "저장소 번호가 없음"
   ops a check >"$work/check" 2>&1 || { cat "$work/check"; return 1; }
-  grep -c 'successfully archived' "$work/check" | grep -qx 2 || { cat "$work/check"; fail "두 저장소를 확인하지 않음"; }
+  [ "$(grep -c 'successfully archived' "$work/check")" -eq 2 ] || { cat "$work/check"; fail "두 저장소를 확인하지 않음"; }
 }
 
 second_backup_is_differential() {
@@ -204,7 +212,7 @@ archives_within_archive_timeout() {
 
 audits_ddl() {
   sql a -c 'CREATE TABLE audit_probe (id int)' -c 'DROP TABLE audit_probe' || return 1
-  until_ok 10 exited_with a 'AUDIT: SESSION,1,1,DDL,CREATE TABLE' || fail "감사 로그가 없음"
+  until_ok 10 logged a 'AUDIT: SESSION,1,1,DDL,CREATE TABLE' || fail "감사 로그가 없음"
   is a "SELECT string_agg(extname, ' ' ORDER BY extname) FROM pg_extension WHERE extname LIKE 'pg%'" 'pg_stat_statements pgaudit' ||
     fail "확장이 다름"
 }
@@ -356,7 +364,7 @@ new_primary_backs_up() {
   until_ok 240 repo1_has_backup b || { logs b --tail 40 runtime-pg-backup; fail "새 주 서버의 백업이 없음"; return; }
   ops b check >"$work/out" 2>&1 || { cat "$work/out"; return 1; }
 }
-repo1_has_backup() { ops "$1" status 2>/dev/null | grep -qE 'repo1: backup'; }
+repo1_has_backup() { says 'repo1: backup' ops "$1" status; }
 
 old_primary_returns_as_standby() {
   dc a rm -fsv runtime-pg runtime-pg-backup >/dev/null 2>&1
@@ -417,7 +425,7 @@ pitr() {
   dc d run -d --name "$id-pitr" -e PG_INIT=restore -e PG_RESTORE_TARGET="$target" "$@" runtime-pg >/dev/null 2>&1
 }
 pitr_sql() { docker exec -u postgres "$id-pitr" psql -XAtq -d runtime -c "$1" 2>/dev/null; }
-pitr_says() { docker logs "$id-pitr" 2>&1 | grep -qF -- "$1"; }
+pitr_says() { says "$1" docker logs "$id-pitr"; }
 pitr_stopped() { [ "$(docker inspect -f '{{.State.Running}}' "$id-pitr")" = false ]; }
 pitr_rejects() {
   until_ok 120 pitr_stopped || { docker logs --tail 30 "$id-pitr"; fail "멈추지 않음"; return; }
