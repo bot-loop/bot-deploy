@@ -87,4 +87,3 @@ local/secrets.sh external --store <이름> [--store-kind SecretStore] [--remote-
 
 - 클러스터 적용. `k8s`의 서버 측 적용과 External Secrets Operator가 만드는 Secret은 돌려 보지 못함. `ExternalSecret`은 CRD 3.0.0의 스키마와 대조, 템플릿은 Helm으로 렌더링해 확인
 - 사내 시크릿 저장소의 종류와 연동 방식(#1에서 확인). 저장소에 따라 `remoteRef`의 `property`를 지원하지 않을 수 있음
-- Compose 컨테이너에서의 파일 읽기(#14)

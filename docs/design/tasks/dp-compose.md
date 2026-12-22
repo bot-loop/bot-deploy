@@ -2,7 +2,7 @@
 
 - 작업: `dp.compose` (#14). 구현은 `dp.compose.impl`
 - 근거: ADR-0004(형태 C), ADR-0005, ADR-0006, `docs/design/postgres.md`, `docs/design/infra-sizing.md`, `docs/design/tasks/dp-values.md`
-- 확인 표시: 「시제품 확인」은 2026-12-22에 저장소 밖 사본에 이 계약대로 만들어 Docker Compose 5.6.0, Docker Engine 29.5.2(arm64 리눅스 VM)에서 돌려 본 결과
+- 확인 표시: 「시제품 확인」은 2026-12-22에 저장소 밖 사본에 이 계약대로 만들어 Docker Compose 5.6.0, Docker Engine 29.5.2(arm64 리눅스 VM)에서 돌려 본 결과. 「구현 확인」은 2026-12-23에 GitHub Actions `ubuntu-24.04`(amd64, 메모리 16GB, Docker Engine 28.0.4, Compose 2.38.2)에서 `env/local.env`로 전체를 띄운 결과
 
 ## 목표
 
@@ -248,7 +248,7 @@ PG_INIT=allow docker compose --env-file env/company.env --env-file env/company.p
 | `pgbouncer` | `pg_isready -q -h 127.0.0.1 -p 6432` | 시제품 확인 |
 | `temporal` | `nc -z 127.0.0.1 7233`. Helm 프로브와 같은 TCP 확인 | 시제품 확인 |
 | `temporal-ui` | `wget -q -O /dev/null http://127.0.0.1:8080/healthz` | 시제품 확인 |
-| `opensearch` | 아래 | 도구만 확인 |
+| `opensearch` | 아래 | 구현 확인 |
 | `otel-collector` | 아래 | 시제품 확인 |
 | `langfuse-web` | `wget -q -O /dev/null http://127.0.0.1:3000/api/public/ready` | 도구만 확인. 경로는 Helm 프로브 |
 | `langfuse-worker` | `wget -q -O /dev/null http://127.0.0.1:3030/api/ready` | 같음 |
@@ -656,14 +656,20 @@ tests/images.sh
 - `temporal-ui`와 `runtime-pg`의 프로세스를 SIGKILL로 끝낸 뒤 `RestartCount`가 1이 되고 헬스로 돌아옴
 - 비밀값 파일을 리눅스 파일시스템에 두고 소유자를 다른 uid로 바꾼 상태에서 같은 확인
 
+구현 확인
+
+- 서비스 8개와 일회성 2개가 이미지 내려받기를 포함해 65초 만에 모두 healthy. `up -d --wait`를 두 번 더 해도 0, `too many clients` 0건
+- 비밀값 폴더의 소유자를 uid 4242로 바꾼 뒤 기동해도 통과. `docker inspect` 출력에 `.env`의 값이 없음. 호스트에 열린 포트 없음
+- 8개 프로세스를 하나씩 SIGKILL하면 `RestartCount`가 1이 되고 6~7초 뒤 healthy. OpenSearch는 37초
+- Docker 데몬을 재시작하면 38초 뒤 8개 모두 healthy
+- PgBouncer 경유 접속은 되고, 원격 superuser 접속과 다른 DB 접속은 `pg_hba.conf`에서 거부
+- 데이터 볼륨만 지운 경우와 `PG_INIT=deny`에서 초기화를 거부
+
 ## 확인 못 한 것
 
-- OpenSearch 기동과 헬스체크: 테스트한 VM의 부하가 높아 7분 안에 포트가 열리지 않음(오류 로그와 OOM은 없음). 구현이나 #16에서 확인
 - Langfuse와 ClickHouse 서버의 헬스체크: 이미지에 `wget`이 있는 것까지 확인
-- CI 러너의 Compose 2.38.2([러너 이미지 목록](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md))에서 규칙 검사와 `include` 동작: 구현 PR의 CI가 확인
-- 비밀값 변수를 `environment`에 빈 값으로 적은 형태의 기동: 이 줄을 더하기 전 구성으로 띄웠고, 더한 뒤에는 렌더링과 규칙 검사만 실행
-- 구성요소 전체를 한 번에 띄우는 것과 메모리 상한의 적정성: 메모리 10GiB VM이 필요
-- 서버 재부팅 뒤 복귀: Docker 데몬이 컨테이너를 다시 시작할 때 `depends_on` 순서를 지키는지 확인하지 못함. 순서가 어긋나면 `temporal`이 DB 접속에 실패하고 재시작으로 회복할 것으로 예상
-- amd64 이미지에서의 동작: 다이제스트는 같은 인덱스지만 arm64만 실행
+- Langfuse, ClickHouse 등 `compose/obs.yaml`의 구성요소까지 함께 띄우는 것과 부하 중 메모리 상한의 적정성: 파일이 비어 있음(#13)
+- 이 구현을 arm64에서 띄우는 것: arm64는 시제품으로만 확인
+- 데몬 재시작이 아닌 실제 서버 재부팅
 - Temporal 연결 상한 10의 부하 중 성능: #30의 부하 테스트에서 확인
 - 사내 서버의 디스크 경로, 바인딩 주소, 파일시스템 종류
