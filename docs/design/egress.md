@@ -49,7 +49,13 @@ egress-<구성요소>(Envoy, 허용 목록) ──▶ 외부 호스트:443      
 
 - 바깥 경로가 있는 `egress` 네트워크에는 프록시만 붙음. 봇 서비스는 `app`과 자기 `egress-<구성요소>` 네트워크에만 붙고 둘 다 `internal`이라 나갈 길이 프록시뿐임
 - `tests/compose.sh`가 다른 서비스가 `egress`에 붙는 것, 서비스 하나가 `egress-*` 둘에 붙는 것, 프록시가 `app`에 붙는 것을 거부
+- 네트워크를 `isolated`로 만들어 컨테이너가 호스트 주소로 호스트의 서비스(ssh 등)에 닿는 길도 없앰. Docker Engine 28 이상이 필요
 - 그래서 에이전트형 봇도 Compose 대상에서 실행할 수 있음
+
+## 확인한 것
+
+- `tests/egress.sh`: 구성요소 넷 × 호스트 전부에서 자기 목록만 열림. 샌드박스 없이 띄운 `worker` 라벨 파드와 라벨 없는 파드의 직접 접속 실패. 상위 프록시 경유. 외부 호스트 자리는 시험용 서버
+- `tests/egress-components.sh`: 정책을 적용한 채 `values-local.yaml`로 kind에 설치해 운영자, Postgres 3인스턴스 복제, ClickHouse, Langfuse, Temporal, OpenSearch가 모두 준비 상태가 됨
 
 ## 봇 서비스를 더하는 PR이 할 일
 

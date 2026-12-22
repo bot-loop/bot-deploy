@@ -227,10 +227,11 @@ blocked() {
 
 # 모든 구성요소 × 모든 호스트. 자기 목록에 있는 것만 열림
 only_listed_hosts_open() {
-  local group host bad=0
+  local group host listed bad=0
   for group in $groups; do
+    listed=$(hosts_of "$group")
     for host in $all_hosts "$stranger"; do
-      if hosts_of "$group" | grep -qxF "$host"; then
+      if grep -qxF "$host" <<<"$listed"; then
         opens "$group" "egress-$group" "$host" || bad=1
       else
         refuses "$group" "egress-$group" "$host:443" || bad=1
@@ -326,8 +327,10 @@ compose_target_is_up() { reaches outside "$target_ip" 443; }
 # Docker가 브리지 사이를 따로 막아 서버에 안 닿는 것만으로는 바깥 경로가 없다고 할 수 없음
 compose_worker_has_no_direct_route() {
   blocked worker "$target_ip" 443 || return 1
-  at outside 'ip route' | grep -q '^default ' || { echo "대조 실패: outside에 기본 경로가 없음"; return 1; }
-  ! at worker 'ip route' | grep '^default '
+  local out
+  out=$(at outside 'ip route') && grep -q '^default ' <<<"$out" || { echo "대조 실패: $out"; return 1; }
+  out=$(at worker 'ip route') || return 1
+  ! grep '^default ' <<<"$out"
 }
 compose_worker_cannot_use_guard_proxy() {
   local ip
