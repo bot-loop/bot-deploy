@@ -204,8 +204,8 @@
 | 런북 | 해당 형태 |
 |---|---|
 | 자동 장애 조치 실패, 주 서버 없음 | A |
-| 수동 승격과 옛 주 서버 격리 | C(2대) |
-| 서버 교체 후 원격 백업 복구 | C(1대) |
+| [수동 승격과 옛 주 서버 격리](../runbooks/postgres-manual-promote.md) | C(2대) |
+| [서버 교체 후 원격 백업 복구](../runbooks/postgres-compose-restore.md) | C(1대) |
 | 동기 대기 없음, 동기 해제와 복원 | A, C(2대) |
 | 복제 지연과 복제 슬롯 WAL 적체 | A, C(2대) |
 | WAL 아카이브 실패 | A, C |
@@ -225,7 +225,6 @@
 - HAProxy: https://docs.haproxy.org/3.4/configuration.html
 - CNPG 장애 조치 정족수 판정: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.31.0/internal/controller/replicas_quorum.go
 - CNPG 인스턴스 상태 요청의 타임아웃: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.31.0/pkg/management/postgres/webserver/client/remote/instance.go
-- pgBackRest: https://pgbackrest.org/user-guide.html
 - PgBouncer: https://www.pgbouncer.org/config.html, https://github.com/pgbouncer/pgbouncer/blob/master/NEWS.md
 - postgres_exporter와 경보 예시: https://github.com/prometheus-community/postgres_exporter, https://samber.github.io/awesome-prometheus-alerts/rules#postgresql
 - pgAudit: https://github.com/pgaudit/pgaudit
