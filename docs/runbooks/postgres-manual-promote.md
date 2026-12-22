@@ -140,7 +140,7 @@ A를 다시 주 서버로 쓰려면 B를 격리하고 같은 절차로 승격함
 
 | 날짜 | 환경 | 결과 |
 |---|---|---|
-| 2026-12-23 | REHEARSAL_PROMOTE | |
+| 2026-12-23 | GitHub Actions 러너 한 대에 Compose 프로젝트 둘, `runtime-pg`만, 30MB 안팎의 DB. 실행 셋([1](https://github.com/bot-loop/bot-deploy/actions/runs/51189449475), [2](https://github.com/bot-loop/bot-deploy/actions/runs/51191401527), [3](https://github.com/bot-loop/bot-deploy/actions/runs/51194375439)) | 주 서버 강제 종료부터 승격한 서버에 쓰기까지 6초, 5초, 6초. 응답한 커밋 170건, 253건, 168건 가운데 유실 0건 |
 
 - `tests/compose-pg.sh`가 PR마다 같은 절차를 돌림. 호출 응답, 전원 차단, DNS 변경 시간은 들어 있지 않음
 - 사내 서버 두 대에서는 아직 해 보지 못함. 첫 리허설에서 전체 시간을 재고 이 표와 ADR-0004에 적음

@@ -366,6 +366,8 @@ promote_needs_isolation() {
 # 주 서버를 잃어도 성공으로 응답한 커밋은 대기에 모두 있음
 promotion_keeps_acked_commits() {
   local t0 t1 lost
+  # 동기를 켠 뒤에 복제한 대기는 주 서버의 동기 설정을 갖고 있음
+  sql b -c "ALTER SYSTEM SET synchronous_standby_names = 'ANY 1 (standby)'" -c 'SELECT pg_reload_conf()' >/dev/null || return 1
   dc a exec -T -u postgres runtime-pg bash -c 'for i in $(seq 1000 99999); do
     psql -XAtq -v ON_ERROR_STOP=1 -d runtime -c "INSERT INTO acked VALUES ($i) RETURNING id" || exit; done' \
     >"$work/acked" 2>/dev/null &
@@ -409,6 +411,8 @@ old_primary_returns_as_standby() {
 # ---------------------------------------------------------------- 서버 1대: 원격 백업 복구
 
 records_restore_points() {
+  # 동기를 켠 상태의 백업. 복구한 서버가 이 설정을 이어받으면 쓰기가 멈춤
+  ops b backup diff >"$work/out" 2>&1 || { cat "$work/out"; return 1; }
   sql b -c 'CREATE TABLE points (name text)' -c "INSERT INTO points VALUES ('before')" || return 1
   sleep 2
   sql b -c 'SELECT clock_timestamp()' >"$work/target" || return 1
@@ -438,7 +442,6 @@ remote_restore_recovers_latest() {
   echo "측정: 빈 서버에서 원격 복구를 마치고 접속을 받기까지 $((SECONDS - t0))초, DB $(sql c -c "SELECT pg_size_pretty(sum(pg_database_size(oid))) FROM pg_database")"
   is c 'SELECT count(*) FROM acked' "$(cat "$work/rows")" || fail "행 수가 다름" || return 1
   is c "SELECT count(*) FROM points" 2 || fail "마지막 커밋이 없음" || return 1
-  # 서버 2대에서 쓰던 동기 설정이 남으면 여기서 멈춤
   timeout 20 docker exec -u postgres "$(dc c ps -q runtime-pg)" psql -XAtq -d runtime -c 'INSERT INTO acked VALUES (600000)' ||
     fail "복구한 서버에 쓰지 못함" || return 1
   until_ok 240 repo1_has_backup c || { logs c --tail 40 runtime-pg-backup; fail "복구한 서버의 백업이 없음"; return; }

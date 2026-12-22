@@ -51,6 +51,6 @@ docker exec -u postgres runtime-pitr pg_dump -d runtime -t <표>
 
 | 날짜 | 환경 | 결과 |
 |---|---|---|
-| 2026-12-23 | REHEARSAL_RESTORE | |
+| 2026-12-23 | GitHub Actions 러너, `runtime-pg`만, 31MB. 원격 저장소는 같은 러너의 SeaweedFS. 실행 둘([1](https://github.com/bot-loop/bot-deploy/actions/runs/51191401527), [2](https://github.com/bot-loop/bot-deploy/actions/runs/51194375439)) | 두 서버의 볼륨을 모두 지운 뒤 원격 저장소만으로 복구. 빈 서버에서 접속을 받기까지 19초, 20초. 행 수 일치. 시점 복구는 목표 시각 앞의 행만 있음 |
 
 - 운영 크기(330GB)의 복구 시간은 재지 않음. 원격 저장소의 읽기 속도가 정해진 뒤 잼(#39)
