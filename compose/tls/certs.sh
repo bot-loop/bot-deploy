@@ -28,7 +28,10 @@ quiet() {
 # list <yq 식>: 한 줄에 하나씩. 읽지 못하거나 비었으면 실패
 list() {
   local out
-  out=$(yq "$1" "$values") && [ -n "$out" ] || { echo "값이 비었거나 읽지 못함: $1 (${values})" >&2; return 1; }
+  if ! out=$(yq "$1" "$values") || [ -z "$out" ]; then
+    echo "값이 비었거나 읽지 못함: $1 (${values})" >&2
+    return 1
+  fi
   printf '%s\n' "$out"
 }
 
@@ -97,7 +100,7 @@ issue() {
       echo "basicConstraints=critical,CA:FALSE"
       echo "keyUsage=critical,digitalSignature"
       echo "extendedKeyUsage=$eku"
-      echo "subjectAltName=$(sed 's/^/DNS:/' <<<"$san" | paste -sd, -)"
+      echo "subjectAltName=DNS:${san//$'\n'/,DNS:}"
       echo "authorityKeyIdentifier=keyid"
     } >"$tmp/ext"
     mkdir "$new/$name"
