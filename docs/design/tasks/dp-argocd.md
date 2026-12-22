@@ -16,7 +16,7 @@
 
 | sync wave | Application | 켜는 태그 | 내용 |
 |---|---|---|---|
-| 0 | `bot-platform-operators` | `tags.operators` | 운영자와 CRD |
+| 0 | `bot-platform-operators` | `tags.operators` | 운영자와 CRD, 네트워크 정책과 아웃바운드 프록시 |
 | 1 | `bot-platform-data` | `tags.data` | 데이터 구성요소, 커스텀 리소스 |
 | 2 | `bot-platform-services` | `tags.services` | 웹훅 프록시([웹훅 인바운드](../ingress.md)), 서비스 차트. 서비스 차트는 아직 없음 |
 
