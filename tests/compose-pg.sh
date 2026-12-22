@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Compose Postgres의 백업, 동기 대기, 수동 승격, 복구를 실제 컨테이너로 확인. runtime-pg 하나만 띄움
-# 서버 두 대는 Compose 프로젝트 둘로 흉내 냄. 서로의 Docker 네트워크에는 닿지 못하고 호스트 주소에 연 포트로만 만남
+# 서버 두 대는 Compose 프로젝트 둘로 흉내 냄. 서로의 네트워크에는 닿지 못하고 중계기끼리만 네트워크 하나($id-wire)로 만남
+# Docker는 브리지 사이의 통신을 막으므로 같은 호스트에서 호스트 포트로는 만날 수 없음. 포트를 연 주소만 확인
 # docker, yq, openssl이 필요함. 만든 컨테이너·네트워크·볼륨은 끝날 때 지움. 앞 단계의 결과를 뒤에서 쓰므로 실패하면 멈춤
 # 테스트 함수는 마지막 반복문에서 이름으로 부름
 # 작은따옴표 안의 $는 컨테이너의 셸이 풂. A && B || fail은 둘 중 하나라도 실패하면 fail
@@ -28,7 +29,7 @@ cleanup() {
     docker network ls -q --filter "label=com.docker.compose.project=$p" | xargs docker network rm >/dev/null 2>&1
     docker volume ls -q --filter "label=com.docker.compose.project=$p" | xargs docker volume rm >/dev/null 2>&1
   done
-  docker network rm "$id-addr-a" "$id-addr-b" >/dev/null 2>&1
+  docker network rm "$id-wire" "$id-addr-a" "$id-addr-b" >/dev/null 2>&1
   # 리눅스에서는 컨테이너의 root가 만든 파일이 남을 수 있음
   rm -rf "${work:?}"
 }
@@ -94,7 +95,7 @@ logged() { says "$2" logs "$1" runtime-pg; }
 image() { n=$1 yq '(.images[], .composeImages[]) | select(.name == strenv(n)) | .repository + ":" + .tag + "@" + .digest' versions.yaml; }
 
 setup() {
-  local name addr
+  local name net
   yq -r '.secrets[].keys[] | .env // ""' secrets.schema.yaml | grep . | while read -r name; do
     printf '%s=%s\n' "$name" "$(openssl rand -hex 16)"
   done >"$work/dotenv"
@@ -128,15 +129,19 @@ POSTGRES_BACKUP_BUCKET=pg-backup
 ENV
   : >"$work/c.env"
   : >"$work/d.env"
-  # 두 서버의 주소. 서로 다른 네트워크의 게이트웨이이고 호스트가 가진 사설 주소임
+  # 포트를 열 주소. 서로 다른 네트워크의 게이트웨이이고 호스트가 가진 사설 주소임
   for name in a b; do
     docker network create "$id-addr-$name" >/dev/null || return 1
-    addr=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' "$id-addr-$name")
-    printf '%s' "$addr" >"$work/addr-$name"
+    docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' "$id-addr-$name" >"$work/bind-$name"
   done
-  # 상대가 접속해 오는 대역은 상대 프로젝트의 replication 네트워크. 아직 없으므로 없는 주소로 시작
-  pair_env a b 192.0.2.1/32
-  pair_env b a 192.0.2.1/32
+  # 두 중계기를 잇는 네트워크. 주소를 고정하려면 대역을 줘야 하므로 비어 있는 대역을 Docker에게서 받아 다시 만듦
+  docker network create "$id-wire" >/dev/null || return 1
+  net=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$id-wire")
+  docker network rm "$id-wire" >/dev/null && docker network create --subnet "$net" "$id-wire" >/dev/null || return 1
+  printf '%s' "${net%.*}.11" >"$work/addr-a"
+  printf '%s' "${net%.*}.12" >"$work/addr-b"
+  pair_env a b "$(cat "$work/addr-b")/32"
+  pair_env b a "$(cat "$work/addr-a")/32"
 }
 make_bucket() {
   docker exec "$id-s3" sh -c 'echo "s3.bucket.create --name pg-backup" | weed shell >/dev/null 2>&1
@@ -145,12 +150,17 @@ make_bucket() {
 # pair_env <서버> <상대> <상대가 접속해 오는 대역>
 pair_env() {
   cat >"$work/$1.env" <<ENV
-PG_REPLICATION_ADDRESS=$(cat "$work/addr-$1")
+PG_REPLICATION_ADDRESS=$(cat "$work/bind-$1")
 PG_PEER_ADDRESS=$(cat "$work/addr-$2")
 PG_PEER_SOURCE=$3
 ENV
 }
-subnet() { docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$id-$1_replication"; }
+# wire <서버>: 중계기를 만들어 상대 서버와 잇고 시작. 설정이 바뀌면 컨테이너를 새로 만들어 다시 이어야 함
+wire() {
+  dc "$1" up --no-start --pull "$pull" postgres-peer >"$work/up" 2>&1 || { cat "$work/up"; return 1; }
+  docker network connect --ip "$(cat "$work/addr-$1")" "$id-wire" "$(dc "$1" ps -aq postgres-peer)" || return 1
+  dc "$1" up -d --wait --no-deps postgres-peer >"$work/up" 2>&1 || { cat "$work/up"; return 1; }
+}
 
 # start <서버> <PG_INIT> <서비스>...: S3를 이 서버의 backup 네트워크에 붙인 뒤 시작
 start() {
@@ -282,12 +292,13 @@ verify_detects_corruption() {
 sync_without_standby_is_refused() { refused '스트리밍 중인 대기가 없음' ops a sync-on; }
 
 only_peer_can_reach_replication_port() {
-  dc b up --no-start --pull "$pull" postgres-peer >"$work/up" 2>&1 || { cat "$work/up"; return 1; }
-  pair_env a b "$(subnet b)"
-  pair_env b a "$(subnet a)"
-  dc b up -d --wait postgres-peer >"$work/up" 2>&1 || { cat "$work/up"; return 1; }
-  if peer_answers; then fail "허용하지 않은 주소에서 접속됨"; return; fi
-  dc a up -d --wait --no-deps postgres-peer >"$work/up" 2>&1 || { cat "$work/up"; return 1; }
+  [ "$(dc a port postgres-peer 15432)" = "$(cat "$work/bind-a"):15432" ] || fail "다른 주소에 포트를 엶" || return 1
+  # a가 다른 주소만 허용하는 경우
+  pair_env a b 192.0.2.1/32
+  wire a && wire b || return 1
+  if until_ok 10 peer_answers; then fail "허용하지 않은 주소에서 접속됨"; return; fi
+  pair_env a b "$(cat "$work/addr-b")/32"
+  wire a || return 1
   until_ok 20 peer_answers || { logs a postgres-peer; logs b postgres-peer; fail "상대 서버에서 접속되지 않음"; }
 }
 # b의 중계기를 거쳐 a의 runtime-pg에 SSLRequest를 보내면 S로 답함
