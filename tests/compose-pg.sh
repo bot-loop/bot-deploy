@@ -482,7 +482,8 @@ restore_rejects_wrong_time() {
   pitr_rejects '복구한 시각이 목표와 다름' || return 1
   pitr "$(cat "$work/late-target")" || return 1
   pitr_rejects '복구한 시각이 목표와 다름' || return 1
-  pitr '2099-01-01 00:00:00+00' || return 1
+  # 마지막 WAL보다 뒤
+  pitr "$(sql c -c "SELECT clock_timestamp() + interval '1 day'")" || return 1
   pitr_rejects '복구가 끝나기 전에 Postgres가 종료됨' || return 1
   pitr '2026-12-23 09:00:00' || return 1
   pitr_rejects 'PG_RESTORE_TARGET 형식'
