@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "valkey 환경 변수",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "VALKEY_LOGLEVEL": {"type": "string", "enum": ["debug", "verbose", "notice", "warning", "nothing"]}
+  }
+}
