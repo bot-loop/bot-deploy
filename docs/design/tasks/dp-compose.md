@@ -60,15 +60,21 @@ include:
   - migrate.yaml
 
 # internal 네트워크에는 바깥으로 나가는 경로가 없음. 다른 파일은 이름만 참조하고 다시 선언하지 않음
+# isolated: 브리지에 호스트 주소를 두지 않아 컨테이너가 호스트에서 도는 서비스에도 닿지 못함. Docker Engine 28 이상
+x-internal: &internal
+  internal: true
+  driver_opts: {com.docker.network.bridge.gateway_mode_ipv4: isolated}
+
 networks:
-  data: {internal: true}
-  app: {internal: true}
+  data: *internal
+  app: *internal
   edge: {}
+  # 바깥 경로가 있는 egress에는 egress-* 프록시만 붙음. 봇 서비스는 자기 프록시의 네트워크 하나에만 붙음
   egress: {}
-  egress-gateway: {internal: true}
-  egress-worker: {internal: true}
-  egress-outbox: {internal: true}
-  egress-guard: {internal: true}
+  egress-gateway: *internal
+  egress-worker: *internal
+  egress-outbox: *internal
+  egress-guard: *internal
 ```
 
 ### 네트워크
