@@ -52,6 +52,7 @@ postgres:
     endpointURL: https://postgres-backup-endpoint.invalid
     bucket: postgres-backup-bucket.invalid
     retentionPolicy: 35d
+    volumeSnapshotClass: postgres-snapshot-class.invalid
 
 tls:
   clusterIssuer: tls-cluster-issuer.invalid

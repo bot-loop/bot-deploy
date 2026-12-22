@@ -1,0 +1,45 @@
+{{- if .Values.tags.data }}
+{{- $b := .Values.postgres.backup }}
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: postgres-backup
+  namespace: {{ .Release.Namespace }}
+spec:
+  retentionPolicy: {{ $b.retentionPolicy }}
+  configuration:
+    destinationPath: s3://{{ $b.bucket }}/barman
+    endpointURL: {{ $b.endpointURL }}
+    s3Credentials:
+      accessKeyId: {name: postgres-backup-s3, key: access-key}
+      secretAccessKey: {name: postgres-backup-s3, key: secret-key}
+    wal: {compression: gzip, maxParallel: 4}
+    data: {compression: gzip}
+{{- range $i, $key := list "runtime" "ontology" "temporal" "langfuse" }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: {{ $key }}-pg-remote
+  namespace: {{ $.Release.Namespace }}
+spec:
+  schedule: "0 0 {{ add 17 $i }} * * *"
+  immediate: true
+  backupOwnerReference: self
+  cluster: {name: {{ $key }}-pg}
+  method: plugin
+  pluginConfiguration: {name: barman-cloud.cloudnative-pg.io}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: {{ $key }}-pg-snapshot
+  namespace: {{ $.Release.Namespace }}
+spec:
+  schedule: "0 30 {{ add 17 $i }} * * *"
+  suspend: {{ eq $b.volumeSnapshotClass "none" }}
+  backupOwnerReference: self
+  cluster: {name: {{ $key }}-pg}
+  method: volumeSnapshot
+{{- end }}
+{{- end }}

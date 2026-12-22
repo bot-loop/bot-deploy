@@ -84,7 +84,8 @@
           "required": [
             "endpointURL",
             "bucket",
-            "retentionPolicy"
+            "retentionPolicy",
+            "volumeSnapshotClass"
           ],
           "additionalProperties": false,
           "properties": {
@@ -92,6 +93,9 @@
               "$ref": "#/definitions/url"
             },
             "bucket": {
+              "$ref": "#/definitions/name"
+            },
+            "volumeSnapshotClass": {
               "$ref": "#/definitions/name"
             },
             "retentionPolicy": {

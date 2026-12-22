@@ -164,6 +164,7 @@ chart_refs() {
   {
     yq -N -r '.. | select(tag == "!!map" and has("secretKeyRef")) | .secretKeyRef | .name + " " + .key' "$tmp/no-crd.yaml"
     yq -N -r '.. | select(tag == "!!map" and has("secretRef")) | .secretRef.name + " *"' "$tmp/no-crd.yaml"
+    yq -N -r 'select(.kind == "ObjectStore") | .spec.configuration.s3Credentials[] | .name + " " + .key' "$tmp/no-crd.yaml"
     yq -N -r 'select(.kind == "ClickHouseCluster") | .spec.settings.defaultUserPassword.secret | .name + " " + .key' "$tmp/no-crd.yaml"
     yq -N -r '.. | select(tag == "!!map" and has("volumes")) | .volumes[] | select(has("secret")) | .secret.secretName + " *"' "$tmp/no-crd.yaml"
     yq -N -r 'select(.kind == "Deployment" or .kind == "StatefulSet" or .kind == "Job") |

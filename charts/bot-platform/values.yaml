@@ -62,6 +62,7 @@ postgres:
     endpointURL: http://bot-platform-s3-all-in-one:8333
     bucket: postgres-backup
     retentionPolicy: 7d
+    volumeSnapshotClass: none
 
 tls:
   clusterIssuer: local-ca
