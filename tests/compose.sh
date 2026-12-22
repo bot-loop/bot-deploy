@@ -459,7 +459,7 @@ company_without_site_rejected() {
   # 어느 빈 키를 먼저 알리는지는 Compose가 서비스를 읽는 순서에 달림
   local key
   key=$(sed -nE 's/.*required variable ([A-Z0-9_]+) is missing a value.*/\1/p' "$tmp/err")
-  [ -n "$key" ] && grep -qxF "$key=" env/company.env || { cat "$tmp/err"; return 1; }
+  grep -qxF "$key=" env/company.env || { cat "$tmp/err"; return 1; }
 }
 
 service_defined_once() {

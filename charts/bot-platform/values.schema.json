@@ -446,7 +446,8 @@
             "exporters": {
               "type": "object",
               "required": [
-                "otlp_http/langfuse"
+                "otlp_http/langfuse",
+                "otlp_http/queue"
               ],
               "properties": {
                 "otlp_http/langfuse": {
@@ -459,6 +460,25 @@
                     "endpoint": {
                       "$ref": "#/definitions/url"
                     },
+                    "sending_queue": {
+                      "type": "object",
+                      "required": [
+                        "enabled"
+                      ],
+                      "properties": {
+                        "enabled": {
+                          "const": false
+                        }
+                      }
+                    }
+                  }
+                },
+                "otlp_http/queue": {
+                  "type": "object",
+                  "required": [
+                    "sending_queue"
+                  ],
+                  "properties": {
                     "sending_queue": {
                       "type": "object",
                       "required": [

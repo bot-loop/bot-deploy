@@ -115,16 +115,24 @@ def compose_collector():
     return load("compose/obs/otel-collector.yaml")
 
 
-def pipelines(config):
-    found = config["service"]["pipelines"]
+def is_loopback(endpoint):
+    return re.match(r"(http://)?127\.0\.0\.1:\d+$", endpoint) is not None
+
+
+def pipelines(config, *, outside):
+    """파드 밖에서 받는 파이프라인이나 그 뒤 프로세스 안의 파이프라인"""
+    def from_outside(pipeline):
+        return any(not is_loopback(config["receivers"][r]["protocols"]["http"]["endpoint"])
+                   for r in pipeline["receivers"] if r in config["receivers"])
+    found = [(n, p) for n, p in config["service"]["pipelines"].items() if from_outside(p) == outside]
     check(found, "파이프라인이 없음")
-    return found.items()
+    return found
 
 
 @each_target
 def memory_limiter_is_first(target):
     for config in (helm_collector(target), compose_collector()):
-        for name, pipeline in pipelines(config):
+        for name, pipeline in pipelines(config, outside=True):
             check(pipeline["processors"][0] == "memory_limiter", f"{name}의 첫 프로세서: {pipeline['processors'][0]}")
         limiter = config["processors"]["memory_limiter"]
         check(0 < limiter["limit_percentage"] < 100, "메모리 상한이 없음")
@@ -132,7 +140,7 @@ def memory_limiter_is_first(target):
 
 def redaction_covers_names(config):
     """속성으로 옮기기, 가리기, 되돌리기가 이 순서로 있고 뒤에 다른 프로세서가 없음"""
-    for name, pipeline in pipelines(config):
+    for name, pipeline in pipelines(config, outside=True):
         check(pipeline["processors"][-3:] == ["transform/expose", "redaction", "transform/restore"],
               f"{name}의 프로세서 순서: {pipeline['processors']}")
     check(config["processors"]["redaction"]["redact_all_types"] is True, "문자열이 아닌 속성을 검사하지 않음")
@@ -148,9 +156,9 @@ def every_pipeline_redacts(target):
 
 
 def persistent_queue(config):
-    """내보내기마다 디스크 큐를 쓰는지 보고 큐 폴더를 돌려줌"""
+    """받은 것이 모두 디스크 큐를 거치는지 보고 큐 폴더를 돌려줌"""
     folders = set()
-    for name, pipeline in pipelines(config):
+    for name, pipeline in pipelines(config, outside=True):
         # batch 프로세서는 메모리에 쌓은 것을 받은 것으로 답해 재시작 때 잃음
         check(not any(p.split("/")[0] == "batch" for p in pipeline["processors"]), f"{name}에 batch 프로세서")
         for exporter in pipeline["exporters"]:
@@ -160,8 +168,31 @@ def persistent_queue(config):
                   f"{exporter}의 큐가 디스크에 없음: {storage}")
             check(settings["sending_queue"].get("enabled", True), f"{exporter}의 큐가 꺼져 있음")
             check(settings["retry_on_failure"]["max_elapsed_time"] == "0s", f"{exporter}가 재시도를 포기함")
+            check(config["extensions"][storage].get("fsync"), "전원이 끊기면 받은 trace가 디스크에 없을 수 있음")
             folders.add(config["extensions"][storage]["directory"])
     return folders
+
+
+@each_target
+def queue_keeps_what_langfuse_rejects_for_now(target):
+    """큐 뒤에서는 메모리에 쌓지 않고, Langfuse의 500과 401을 큐가 재시도하는 오류로 바꾸는지 봄"""
+    for config in (helm_collector(target), compose_collector()):
+        entries = {r["protocols"]["http"]["endpoint"] for r in config["receivers"].values()}
+        for name, pipeline in pipelines(config, outside=True):
+            for exporter in pipeline["exporters"]:
+                endpoint = config["exporters"][exporter]["endpoint"]
+                check(is_loopback(endpoint) and endpoint.removeprefix("http://") in entries, f"{name}이 바로 밖으로 보냄")
+        for name, pipeline in pipelines(config, outside=False):
+            check(not pipeline.get("processors"), f"큐 뒤 {name}에 프로세서")
+            for exporter in pipeline["exporters"]:
+                settings = {**config["exporters"], **config["connectors"]}[exporter]
+                check(settings["sending_queue"]["enabled"] is False, f"{exporter}가 메모리 큐에 넣고 받은 것으로 답함")
+                if exporter in config["exporters"]:
+                    check(all(r.startswith("failover/") for r in pipeline["receivers"]), f"{name}이 failover를 거치지 않음")
+                    check(settings["retry_on_failure"]["enabled"] is False, f"{exporter}가 큐의 제한 시간보다 오래 재시도")
+                else:
+                    codes = settings["condition"]["error"]["contains"]
+                    check({"HTTP Status Code 5", "HTTP Status Code 401"} <= set(codes), f"{exporter}가 재시도할 응답: {codes}")
 
 
 def mounted(folder, mounts):
@@ -197,7 +228,7 @@ def queue_fits_volume():
     claim = render("company")["StatefulSet/bot-platform-otel-collector"]["spec"]["volumeClaimTemplates"][0]
     size = claim["spec"]["resources"]["requests"]["storage"]
     check(size.endswith("Gi"), size)
-    queue = helm_collector("company")["exporters"]["otlp_http/langfuse"]["sending_queue"]
+    queue = helm_collector("company")["exporters"]["otlp_http/queue"]["sending_queue"]
     check(queue["sizer"] == "bytes", "큐 상한이 바이트가 아님")
     # 지운 항목의 자리가 파일에 남으므로 절반까지만 씀
     check(queue["queue_size"] * 2 <= int(size[:-2]) * 1024 ** 3, f"큐 상한 {queue['queue_size']}, 볼륨 {size}")
@@ -213,8 +244,11 @@ def schema_rejects_unsafe_collector():
     traces = "alternateConfig.service.pipelines.traces.processors"
     rejects(where + "mode'", "--set", "otel-collector.mode=deployment")
     rejects(where + "statefulset/volumeClaimTemplates'", "--set-json", "otel-collector.statefulset.volumeClaimTemplates=[]")
-    rejects(where + "alternateConfig/exporters/otlp_http~1langfuse/sending_queue/storage'",
-            "--set", "otel-collector.alternateConfig.exporters.otlp_http/langfuse.sending_queue.storage=null")
+    exporters = "otel-collector.alternateConfig.exporters.otlp_http"
+    rejects(where + "alternateConfig/exporters/otlp_http~1queue/sending_queue/storage'",
+            "--set", f"{exporters}/queue.sending_queue.storage=null")
+    rejects(where + "alternateConfig/exporters/otlp_http~1langfuse/sending_queue/enabled'",
+            "--set", f"{exporters}/langfuse.sending_queue.enabled=true")
     rejects(where + "alternateConfig/service/pipelines/traces/processors/0'",
             "--set-json", f'otel-collector.{traces}=["redaction","memory_limiter"]')
 
@@ -524,8 +558,8 @@ def daily_fails_without_webhook():
 
 TESTS = [
     memory_limiter_is_first, every_pipeline_redacts, helm_queue_survives_pod_replacement,
-    compose_queue_survives_recreation, queue_fits_volume, collector_config_is_same_in_compose,
-    schema_rejects_unsafe_collector, endpoint_comes_from_values, redaction_patterns_mask_personal_data,
+    compose_queue_survives_recreation, queue_keeps_what_langfuse_rejects_for_now, queue_fits_volume,
+    collector_config_is_same_in_compose, schema_rejects_unsafe_collector, endpoint_comes_from_values, redaction_patterns_mask_personal_data,
     redaction_patterns_keep_ordinary_values, langfuse_images_are_patched, template_rejects_old_langfuse,
     compose_env_matches_helm, login_is_sso_only, retention_is_same_everywhere, template_rejects_bad_retention,
     daily_passes_and_is_idempotent, daily_alerts_on_unmasked_data, daily_alerts_when_trace_does_not_arrive,

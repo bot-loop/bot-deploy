@@ -237,6 +237,12 @@ otel-collector:
         protocols:
           http:
             endpoint: 0.0.0.0:4318
+      # 디스크 큐에서 나온 것을 같은 프로세스에서 받음
+      otlp/queue:
+        protocols:
+          http:
+            endpoint: 127.0.0.1:4319
+            max_request_body_size: 67108864
     processors:
       memory_limiter:
         check_interval: 1s
@@ -284,6 +290,18 @@ otel-collector:
           - delete_key(span.attributes, "redact.status")
           - set(spanevent.name, spanevent.attributes["redact.name"])
           - delete_key(spanevent.attributes, "redact.name")
+    # Langfuse는 ClickHouse, Valkey, SeaweedFS가 멈추면 500을 내고 otlp_http는 500과 401을 재시도하지 않고 버림
+    # failover는 갈 곳이 없으면 일시 오류를 돌려주므로 디스크 큐가 그대로 두고 다시 보냄. 400과 413은 버림
+    connectors:
+      failover/langfuse:
+        priority_levels:
+          - [traces/langfuse]
+        retry_interval: 5s
+        sending_queue:
+          enabled: false
+        condition:
+          error:
+            contains: [HTTP Status Code 5, HTTP Status Code 401, HTTP Status Code 403]
     exporters:
       otlp_http/langfuse:
         endpoint: http://bot-platform-langfuse-web:3000/api/public/otel
@@ -291,6 +309,16 @@ otel-collector:
           authenticator: basic_auth/langfuse
         headers:
           x-langfuse-ingestion-version: "4"
+        # 큐와 재시도는 otlp_http/queue가 맡음
+        retry_on_failure:
+          enabled: false
+        sending_queue:
+          enabled: false
+      otlp_http/queue:
+        endpoint: http://127.0.0.1:4319
+        compression: none
+        # Langfuse로 보내는 제한 시간 30초보다 길게
+        timeout: 60s
         retry_on_failure:
           max_interval: 30s
           # 0이면 포기하지 않음
@@ -306,6 +334,12 @@ otel-collector:
         traces:
           receivers: [otlp]
           processors: [memory_limiter, transform/expose, redaction, transform/restore]
+          exporters: [otlp_http/queue]
+        traces/queue:
+          receivers: [otlp/queue]
+          exporters: [failover/langfuse]
+        traces/langfuse:
+          receivers: [failover/langfuse]
           exporters: [otlp_http/langfuse]
 
 langfuse:
