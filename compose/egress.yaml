@@ -51,5 +51,13 @@ services:
       EGRESS_NO_PROXY: "${EGRESS_NO_PROXY:?}"
     networks: [egress, egress-guard]
 
+  egress-obs:
+    <<: *egress-proxy
+    environment:
+      EGRESS_ALLOW: hooks.slack.com
+      EGRESS_PROXY_URL: "${EGRESS_PROXY_URL:?}"
+      EGRESS_NO_PROXY: "${EGRESS_NO_PROXY:?}"
+    networks: [egress, egress-obs]
+
 configs:
   egress-proxy: {file: ../charts/bot-platform/templates/network/_egress-proxy.sh.tpl}

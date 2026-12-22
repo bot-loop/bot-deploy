@@ -26,7 +26,10 @@ spec:
     matchLabels: *labels
   template:
     metadata:
-      labels: *labels
+      labels:
+        app.kubernetes.io/name: obs-daily
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        bot-platform/egress: obs
       annotations:
         checksum/config: {{ print $script $dashboards | sha256sum }}
     spec:
@@ -50,6 +53,10 @@ spec:
             - {name: DASHBOARDS_FILE, value: /opt/obs/dashboards.json}
             - {name: READY_TIMEOUT_SECONDS, value: "900"}
             - {name: ARRIVE_TIMEOUT_SECONDS, value: "600"}
+            # 웹훅만 https라 프록시를 거침. Node의 fetch는 NODE_USE_ENV_PROXY가 있어야 HTTPS_PROXY를 읽음
+            - {name: NODE_USE_ENV_PROXY, value: "1"}
+            - {name: HTTPS_PROXY, value: "http://egress-obs:3128"}
+            - {name: NO_PROXY, value: "bot-platform-langfuse-web,bot-platform-otel-collector,bot-platform-langfuse-clickhouse-headless"}
             - name: LANGFUSE_PUBLIC_KEY
               valueFrom: {secretKeyRef: {name: langfuse-app, key: project-public-key}}
             - name: LANGFUSE_SECRET_KEY

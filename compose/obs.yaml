@@ -345,6 +345,10 @@ services:
       DASHBOARDS_FILE: /opt/obs/dashboards.json
       READY_TIMEOUT_SECONDS: "900"
       ARRIVE_TIMEOUT_SECONDS: "600"
+      # 웹훅만 https라 프록시를 거침. Node의 fetch는 NODE_USE_ENV_PROXY가 있어야 HTTPS_PROXY를 읽음
+      NODE_USE_ENV_PROXY: "1"
+      HTTPS_PROXY: http://egress-obs:3128
+      NO_PROXY: bot-platform-langfuse-web,bot-platform-otel-collector,bot-platform-langfuse-clickhouse-headless
       LANGFUSE_PUBLIC_KEY: ""
       LANGFUSE_SECRET_KEY: ""
       CLICKHOUSE_PASSWORD: ""
@@ -376,7 +380,8 @@ services:
       - langfuse-clickhouse-password
     depends_on:
       secrets-owner: {condition: service_completed_successfully}
-    networks: [data, app]
+      egress-obs: {condition: service_healthy}
+    networks: [data, app, egress-obs]
     healthcheck:
       test: [CMD-SHELL, 'test -n "$$(find /tmp/obs-daily.ok -mmin -1500 2>/dev/null)"']
       interval: 30s

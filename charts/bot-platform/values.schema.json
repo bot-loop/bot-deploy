@@ -1050,7 +1050,8 @@
             "gateway",
             "worker",
             "outbox",
-            "guard"
+            "guard",
+            "obs"
           ],
           "additionalProperties": false,
           "properties": {
@@ -1064,6 +1065,9 @@
               "$ref": "#/definitions/egressHosts"
             },
             "guard": {
+              "$ref": "#/definitions/egressHosts"
+            },
+            "obs": {
               "$ref": "#/definitions/egressHosts"
             }
           }

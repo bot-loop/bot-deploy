@@ -110,6 +110,7 @@ egress:
     worker: [api.anthropic.com]
     outbox: [slack.com, api.github.com]
     guard: [api.github.com]
+    obs: [hooks.slack.com]
 
 oidc:
   issuerURL: http://dev-oidc.dev-oidc.svc:5556

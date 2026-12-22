@@ -4,7 +4,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit
 
-for tool in helm yq python3 node docker; do
+for tool in helm yq python3 node docker openssl; do
   command -v "$tool" >/dev/null || { echo "${tool} 없음" >&2; exit 2; }
 done
 docker compose version >/dev/null 2>&1 || { echo "docker compose 없음" >&2; exit 2; }
@@ -21,6 +21,7 @@ import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -429,6 +430,64 @@ def template_rejects_bad_retention():
         rejects("1d부터 255d까지만 됨", "--set-json", f"langfuse.s3.allInOne.s3.createBuckets={buckets}")
 
 
+# --- NetworkPolicy. default-deny 아래에서는 보내는 쪽과 받는 쪽 정책이 모두 열어야 닿음
+
+def selects(selector, labels):
+    check(set(selector) <= {"matchLabels"}, f"읽지 못하는 셀렉터: {selector}")
+    return (selector.get("matchLabels") or {}).items() <= labels.items()
+
+
+def policy_allows(target, direction, pod_labels, peer_labels, port):
+    applied = [d["spec"] for d in render(target).values()
+               if d["kind"] == "NetworkPolicy" and direction in d["spec"]["policyTypes"]
+               and selects(d["spec"]["podSelector"], pod_labels)]
+    check(applied, f"{direction} 정책이 걸리지 않는 파드: {pod_labels}")
+    peers, field = ("to", "egress") if direction == "Egress" else ("from", "ingress")
+    # 같은 네임스페이스의 파드를 라벨로 고르는 규칙만 셈
+    return any(any(set(p) == {"podSelector"} and selects(p["podSelector"], peer_labels) for p in rule.get(peers) or [])
+               and any(p["protocol"] == "TCP" and p["port"] == port for p in rule.get("ports") or [])
+               for spec in applied for rule in spec.get(field) or [])
+
+
+def pod_labels(target, resource):
+    return render(target)[resource]["spec"]["template"]["metadata"]["labels"]
+
+
+def behind(target, url):
+    """주소의 서비스가 고르는 파드의 라벨과 포트"""
+    url = urllib.parse.urlsplit(url)
+    if url.hostname == "bot-platform-langfuse-clickhouse-headless":
+        # 서비스와 파드를 운영자가 만들어 렌더링에 없음. 실제 라벨은 tests/egress-components.sh가 설치해 확인
+        check("ClickHouseCluster/bot-platform-langfuse" in render(target), "ClickHouse가 없음")
+        return {"app": "bot-platform-langfuse-clickhouse", "clickhouse.com/role": "clickhouse-server"}, url.port
+    service = render(target)[f"Service/{url.hostname}"]["spec"]
+    port = next(p for p in service["ports"] if p["port"] == url.port)["targetPort"]
+    found = [d["spec"]["template"] for d in render(target).values() if d["kind"] in ("Deployment", "StatefulSet")
+             and service["selector"].items() <= d["spec"]["template"]["metadata"]["labels"].items()]
+    check(len(found) == 1, f"{url.hostname} 뒤의 파드: {len(found)}개")
+    if isinstance(port, str):
+        port = next(p["containerPort"] for c in found[0]["spec"]["containers"] for p in c["ports"] if p.get("name") == port)
+    return found[0]["metadata"]["labels"], port
+
+
+@each_target
+def network_policy_allows_obs_paths(target):
+    daily = "Deployment/bot-platform-obs-daily"
+    env = container_env(target, daily)
+    paths = [("StatefulSet/bot-platform-otel-collector", helm_collector(target)["exporters"]["otlp_http/langfuse"]["endpoint"])]
+    paths += [(daily, env[k]) for k in ("OTEL_COLLECTOR_URL", "LANGFUSE_URL", "CLICKHOUSE_URL", "HTTPS_PROXY")]
+    for source, url in paths:
+        labels = pod_labels(target, source)
+        peer, port = behind(target, url)
+        for direction, pod_, other in (("Egress", labels, peer), ("Ingress", peer, labels)):
+            check(policy_allows(target, direction, pod_, other, port), f"{source} -> {url}: {direction}가 막힘")
+    # 막혀야 하는 길이 막힌 것으로 나와야 위의 판정을 믿을 수 있음
+    check(not policy_allows(target, "Egress", pod_labels(target, daily), {"cnpg.io/cluster": "langfuse-pg"}, 5432),
+          "일일 작업이 Postgres에 닿음")
+    collector = pod_labels(target, "StatefulSet/bot-platform-otel-collector")
+    check(not policy_allows(target, "Ingress", collector, {"app": "unknown"}, 4318), "라벨이 다른 파드가 Collector에 닿음")
+
+
 # --- 일일 작업. 가짜 Langfuse·Collector·ClickHouse·웹훅에 스크립트를 그대로 돌림
 
 class Fake:
@@ -523,7 +582,7 @@ class Fake:
             stored = mask(stored)
         return 200, json.dumps({"trace_id": trace, "row": stored}, ensure_ascii=False)
 
-    def daily(self, webhook="/hook-secret-path"):
+    def daily(self, webhook="/hook-secret-path", **extra):
         """스크립트를 한 번 돌리고 (종료 코드, 출력)을 돌려줌"""
         with tempfile.TemporaryDirectory() as tmp:
             script = os.path.join(tmp, "daily.mjs")
@@ -534,7 +593,7 @@ class Fake:
                 "CLICKHOUSE_USER": "default", "CLICKHOUSE_PASSWORD": "test", "RETENTION_DAYS": "7",
                 "DASHBOARDS_FILE": f"{CHART}/templates/obs/_dashboards.json.tpl",
                 "READY_TIMEOUT_SECONDS": "2", "ARRIVE_TIMEOUT_SECONDS": "2",
-                "ALERT_WEBHOOK_URL": webhook if webhook == "none" else self.url + webhook,
+                "ALERT_WEBHOOK_URL": self.url + webhook if webhook.startswith("/") else webhook, **extra,
             })
         return out.returncode, out.stdout + out.stderr
 
@@ -615,6 +674,75 @@ def daily_fails_without_webhook():
     check(code == 1 and "알림을 보내지 않음" in out and not fake.alerts, out)
 
 
+class FakeEgress:
+    """허용 호스트로 가는 CONNECT만 받는 프록시와 그 뒤의 https 웹훅"""
+
+    def __init__(self, folder, allowed):
+        self.certificate = os.path.join(folder, "webhook.crt")
+        key = os.path.join(folder, "webhook.key")
+        out = run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+                   "-days", "1", "-subj", f"/CN={allowed}", "-addext", f"subjectAltName=DNS:{allowed}",
+                   "-keyout", key, "-out", self.certificate])
+        check(out.returncode == 0, out.stderr)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(self.certificate, key)
+        self.connects, self.alerts = [], []
+        fake = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_CONNECT(self):
+                fake.connects.append(self.path)
+                self.send_response(200 if self.path == f"{allowed}:443" else 404)
+                self.end_headers()
+                self.close_connection = True
+                if self.path != f"{allowed}:443":
+                    return
+                with tls.wrap_socket(self.connection, server_side=True) as inner:
+                    Webhook(inner, self.client_address, self.server)
+
+        class Webhook(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                fake.alerts.append(json.loads(self.rfile.read(int(self.headers["content-length"])))["text"])
+                self.send_response(200)
+                self.send_header("content-length", "0")
+                self.end_headers()
+                self.close_connection = True
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+def daily_alert_goes_through_egress_proxy():
+    # 배포되는 환경 변수를 그대로 쓰고 주소만 가짜로 바꿈
+    deployed = container_env("company", "Deployment/bot-platform-obs-daily")
+    internal = {urllib.parse.urlsplit(deployed[k]).hostname for k in ("LANGFUSE_URL", "OTEL_COLLECTOR_URL", "CLICKHOUSE_URL")}
+    check(set(deployed["NO_PROXY"].split(",")) == internal, f"NO_PROXY가 내부 주소와 다름: {deployed['NO_PROXY']}")
+    check(deployed["HTTPS_PROXY"] == "http://egress-obs:3128", deployed["HTTPS_PROXY"])
+    # 프록시를 거치지 않으면 실제 서버에 닿는 대신 이름 풀이에서 실패하게 .invalid를 씀
+    allowed, other = "alert.invalid", "not-allowed.invalid"
+    with tempfile.TemporaryDirectory() as folder:
+        proxy = FakeEgress(folder, allowed)
+        env = {"NODE_USE_ENV_PROXY": deployed["NODE_USE_ENV_PROXY"], "HTTPS_PROXY": proxy.url,
+               "NODE_EXTRA_CA_CERTS": proxy.certificate}
+        fake = Fake()
+        fake.connections = 1
+        code, out = fake.daily(webhook=f"https://{allowed}/hook-secret-path", **env)
+        check(code == 1 and "알림 보냄" in out, out)
+        check(len(proxy.alerts) == 1 and "LLM 연결이 1개 있음" in proxy.alerts[0], f"알림: {proxy.alerts}\n{out}")
+        check(proxy.connects == [f"{allowed}:443"], f"프록시를 거친 요청: {proxy.connects}")
+        # 허용 목록 밖의 웹훅은 프록시가 거부하고, 그 사실이 로그에 남음
+        code, out = fake.daily(webhook=f"https://{other}/hook-secret-path", **env)
+        check(code == 1 and "FAIL 알림 전송 실패: " in out and "hook-secret-path" not in out, out)
+        check(proxy.connects[1:] == [f"{other}:443"] and len(proxy.alerts) == 1, f"{proxy.connects} {proxy.alerts}")
+
+
 TESTS = [
     memory_limiter_is_first, every_pipeline_redacts, helm_queue_survives_pod_replacement,
     compose_queue_survives_recreation, queue_keeps_what_langfuse_rejects_for_now, queue_fits_volume,
@@ -624,6 +752,7 @@ TESTS = [
     daily_passes_and_is_idempotent, daily_alerts_on_unmasked_data, daily_alerts_on_unmasked_names, daily_alerts_when_trace_does_not_arrive,
     daily_alerts_when_content_is_dropped, daily_alerts_on_stored_llm_key, daily_alerts_when_retention_is_not_applied,
     daily_alerts_when_langfuse_is_down, daily_reports_failed_alert_without_url, daily_fails_without_webhook,
+    network_policy_allows_obs_paths, daily_alert_goes_through_egress_proxy,
 ]
 failed = 0
 for test in TESTS:

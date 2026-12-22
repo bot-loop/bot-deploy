@@ -39,7 +39,7 @@
 | `compose/services.yaml` | `secrets-owner`, `pgbouncer` | 구현 | #14. 봇 서비스가 여기에 들어감 |
 | `compose/obs.yaml` | `otel-collector`, `langfuse-web`, `langfuse-worker`, `clickhouse`, `clickhouse-keeper`, `valkey`, `seaweedfs`, `obs-daily`, 일회성 `otel-probe`, `langfuse-buckets`([관측 구성](../obs.md)) | main에 있으면 아래 규칙에 맞게 고침, 없으면 빈 파일 | #13 |
 | `compose/proxy.yaml` | `proxy` | 같음 | #11 |
-| `compose/egress.yaml` | `egress-gateway`, `egress-worker`, `egress-outbox`, `egress-guard` | 같음 | #10 |
+| `compose/egress.yaml` | `egress-gateway`, `egress-worker`, `egress-outbox`, `egress-guard`, `egress-obs` | 같음 | #10 |
 | `compose/migrate.yaml` | #23이 정함 | 같음 | #23 |
 
 - 빈 파일은 `# 소유: #<번호>` 한 줄과 `services: {}`. `include`에 없는 파일이 있으면 `config`가 실패하므로(시제품 확인) 목록과 파일을 처음부터 다 둠. 뒤 작업은 `compose.yaml`을 고치지 않음
@@ -75,6 +75,7 @@ networks:
   egress-worker: *internal
   egress-outbox: *internal
   egress-guard: *internal
+  egress-obs: *internal
 ```
 
 ### 네트워크
@@ -85,7 +86,7 @@ networks:
 | `app` | 없음(`internal`) | `pgbouncer`, `temporal`, `temporal-ui`, `opensearch`, `otel-collector`, Langfuse, 봇 서비스, `proxy` |
 | `edge` | 있음 | `proxy`만 |
 | `egress` | 있음 | `egress-*` 프록시만 |
-| `egress-<구성요소>` 넷 | 없음(`internal`) | 그 프록시와 그 구성요소의 봇 서비스 |
+| `egress-<구성요소>` 다섯 | 없음(`internal`) | 그 프록시와 그 구성요소의 봇 서비스. `egress-obs`는 `obs-daily` |
 
 - Langfuse는 `data`와 `app`에 함께 붙음
 - `app`에서 바깥 IP로 접속하면 `Network is unreachable`(시제품 확인). 외부 호출은 `compose/egress.yaml`의 프록시로만 나감([아웃바운드와 네트워크 정책](../egress.md))

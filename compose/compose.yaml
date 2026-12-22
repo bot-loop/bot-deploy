@@ -26,3 +26,4 @@ networks:
   egress-worker: *internal
   egress-outbox: *internal
   egress-guard: *internal
+  egress-obs: *internal

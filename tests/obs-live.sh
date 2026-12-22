@@ -36,7 +36,7 @@ prepare() {
     case $var in
       LANGFUSE_PROJECT_PUBLIC_KEY) echo "$var=pk-lf-$(openssl rand -hex 16)" ;;
       LANGFUSE_PROJECT_SECRET_KEY) echo "$var=sk-lf-$(openssl rand -hex 16)" ;;
-      OBS_ALERT_WEBHOOK_URL) echo "$var=http://alert-receiver:9000/hook" ;;
+      OBS_ALERT_WEBHOOK_URL) echo "$var=https://hooks.slack.com/hook" ;;
       *) echo "$var=$(openssl rand -hex 32)" ;;
     esac
   done < <(yq '.secrets[].keys[] | .env // ""' secrets.schema.yaml | grep .) >"$tmp/.env"
@@ -45,13 +45,23 @@ prepare() {
   auth=$(sed -n 's/^LANGFUSE_PROJECT_PUBLIC_KEY=//p' "$tmp/.env"):$(sed -n 's/^LANGFUSE_PROJECT_SECRET_KEY=//p' "$tmp/.env")
   auth=$(printf '%s' "$auth" | openssl base64 -A)
 
-  # 받은 알림을 한 줄씩 출력하는 서버
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=hooks.slack.com \
+    -addext subjectAltName=DNS:hooks.slack.com -keyout "$tmp/webhook.key" -out "$tmp/webhook.crt" 2>"$tmp/openssl.log" ||
+    { cat "$tmp/openssl.log"; return 1; }
+  # 하루짜리 시험용 키. 컨테이너의 사용자가 읽을 수 있어야 함
+  chmod 644 "$tmp/webhook.key" "$tmp/webhook.crt"
+
+  # 받은 알림을 한 줄씩 출력하는 서버. 실제 웹훅 호스트의 이름으로 바깥 네트워크에만 붙어 egress-obs를 거쳐야 닿음
   cat >"$tmp/receiver.yaml" <<YAML
 services:
   alert-receiver:
     image: $worker
-    entrypoint: [node, -e, 'require("http").createServer((q, r) => {let b = ""; q.on("data", (d) => b += d); q.on("end", () => {console.log("ALERT " + b); r.end()})}).listen(9000)']
-    networks: [app]
+    entrypoint: [node, -e, 'const f = (n) => require("fs").readFileSync("/tls/webhook." + n); require("https").createServer({key: f("key"), cert: f("crt")}, (q, r) => {let b = ""; q.on("data", (d) => b += d); q.on("end", () => {console.log("ALERT " + b); r.end()})}).listen(443)']
+    volumes: ["$tmp/webhook.key:/tls/webhook.key:ro", "$tmp/webhook.crt:/tls/webhook.crt:ro"]
+    networks: {egress: {aliases: [hooks.slack.com]}}
+  obs-daily:
+    environment: {NODE_EXTRA_CA_CERTS: /tls/webhook.crt}
+    volumes: ["$tmp/webhook.crt:/tls/webhook.crt:ro"]
   # Langfuse 대신 정해 둔 차례로 답하는 서버. 차례가 끝나면 200
   langfuse-stub:
     image: $worker
@@ -229,6 +239,7 @@ daily_job_alerts_when_masking_is_off() {
   [ "$(grep -c '^ALERT ' "$tmp/alerts")" -eq 1 ] && grep -q '^ALERT .*가려지지 않은 개인정보가 events_full에 저장됨' "$tmp/alerts" || return 1
   # 이름으로 가리는 속성도 가림이 없으면 저장되는 자리에 있어야 확인이 됨
   grep -q 'password, secret, api_key, authorization (trace' "$tmp/alerts" || { echo "이름으로 가리는 속성이 알림에 없음"; return 1; }
+  dc logs --no-log-prefix egress-obs | grep -F '"host":"hooks.slack.com:443"' || { echo "알림이 egress-obs를 거치지 않음"; return 1; }
   dc run --rm -T --no-deps obs-daily once
 }
 

@@ -147,7 +147,7 @@ external = policies.pop("egress-proxy-external")
 if external["podSelector"]["matchLabels"].get("app.kubernetes.io/component") != "egress-proxy":
     errors.append("바깥으로 나가는 정책이 프록시가 아닌 파드를 고름")
 proxies = [p for p in pods if p.get("app.kubernetes.io/component") == "egress-proxy"]
-if len(proxies) != 4:
+if len(proxies) != 5:
     errors.append(f"프록시 수: {len(proxies)}")
 
 data = any(d["metadata"]["name"] == "opensearch-cluster-master" for d in docs)

@@ -20,6 +20,7 @@
 
 - 주소는 쿠버네티스 `http://bot-platform-otel-collector:4318`, Compose `http://otel-collector:4318`(`app` 네트워크). OTLP/HTTP만 받음
 - Langfuse에 바로 보내지 않음. 프로젝트 키는 Collector와 일일 작업만 가짐
+- 쿠버네티스는 `default-deny`가 걸려 있어, 보내는 봇마다 `_network.tpl`의 `paths`에 Collector 4318을 더해야 닿음([아웃바운드와 네트워크 정책](egress.md)). Collector가 보낼 곳을 클러스터 밖으로 바꿀 때도 경로를 더함
 - 503은 큐가 찼거나 메모리 상한에 걸렸다는 뜻. SDK의 재시도에 맡김
 
 ## 디스크 큐
@@ -76,6 +77,7 @@
 - CronJob 대신 계속 떠 있는 파드 하나. 설치 직후에 바로 돌고, 통과해야 준비 상태가 되고, Compose와 스크립트와 주기가 같음
 - 25시간 안에 통과한 적이 없으면 준비 상태에서 빠짐
 - 실패하면 `OBS_ALERT_WEBHOOK_URL`로 `{"text": "..."}`를 POST. 알림에는 개인정보 종류나 속성 이름과 trace ID만 적음. 값이 `none`이면 로그에만 남음
+- 알림은 프록시 `egress-obs`로만 나감. 웹훅 주소는 `https://`이고 호스트가 `egress-allow.yaml`의 `obs`에 있어야 함. 기본은 `hooks.slack.com`. 다른 호스트면 프록시가 거부하고 로그에 `알림 전송 실패`가 남음. 쿠버네티스는 `values-company.private.yaml`의 `egress.allow.obs`로 바꿈. Compose는 바꾸는 환경 변수가 없음
 - 확인용 trace는 환경 이름이 `canary`이고 확인 뒤 지움. 대시보드의 집계에서 빠짐
 - 손으로 한 번 돌리기: `kubectl exec deploy/bot-platform-obs-daily -- node /opt/obs/daily.mjs once`, Compose는 `docker compose ... run --rm obs-daily once`. 실패하면 종료 코드 1
 - 대시보드를 화면에서 고치면 다음 실행 때 파일의 내용으로 돌아감. 바꿀 때는 정의 파일을 고침. 이름이 다른 대시보드는 건드리지 않음
@@ -108,12 +110,14 @@ tests/obs.sh        # 렌더링과 설정, 가짜 서버로 일일 작업. 컨�
 tests/obs-live.sh   # Compose로 실제 기동. 메모리 6GiB쯤 필요. CI의 obs 작업이 돌림
 ```
 
-`tests/obs-live.sh`는 bot-record의 예제 실행을 보내 대시보드 질의에 나오는지 보고, Langfuse, Collector, Postgres, Valkey, ClickHouse, SeaweedFS를 하나씩 멈춘 동안 받은 trace가 도착하는지, 가림을 뺀 Collector에서 일일 작업이 알림을 보내는지, Langfuse의 응답 코드마다 다시 보내거나 버리는지 본다.
+`tests/obs-live.sh`는 bot-record의 예제 실행을 보내 대시보드 질의에 나오는지 보고, Langfuse, Collector, Postgres, Valkey, ClickHouse, SeaweedFS를 하나씩 멈춘 동안 받은 trace가 도착하는지, 가림을 뺀 Collector에서 일일 작업이 알림을 보내는지, Langfuse의 응답 코드마다 다시 보내거나 버리는지 본다. 알림은 `hooks.slack.com` 이름의 시험용 서버가 `egress-obs`를 거쳐 받는다.
+
+쿠버네티스는 `tests/obs.sh`가 렌더링한 NetworkPolicy로 Collector와 일일 작업의 경로가 열려 있는지 계산하고, `tests/egress-components.sh`가 kind에 설치해 일일 작업이 통과하는지 본다.
 
 ## 확인 못 한 것
 
-- 사내와 로컬 쿠버네티스 클러스터에서의 기동. 렌더링까지 확인함
-- SSO 로그인과 첫 관리자 지정. IdP와 프록시 경로(#11)가 필요함
-- Compose에서 바깥 웹훅으로 나가는 알림. `obs-daily`는 내부 네트워크에만 붙어 있어 아웃바운드 프록시(#10)가 필요함
+- 사내 쿠버네티스 클러스터에서의 기동. kind에서만 확인함
+- SSO 로그인과 첫 관리자 지정. 화면으로 들어오는 경로(#11)와 `langfuse-web`에서 IdP로 나가는 경로가 필요함. 뒤의 경로는 쿠버네티스의 `default-deny`와 Compose의 `internal` 네트워크가 막고 있고 아직 없음
+- 실제 Slack 웹훅으로 보내는 알림. 시험용 서버까지 확인함
 - ClickHouse `system` 로그 테이블이 늘어나는 양
 - 사내 트래픽에서 큐 4GiB가 버티는 시간

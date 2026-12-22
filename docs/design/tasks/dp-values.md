@@ -91,7 +91,7 @@ helm template bot-platform charts/bot-platform -n bot-platform \
 | `ingress.hosts.webhook` | `webhook-host.invalid` | `webhook.localhost` | #11 |
 | `ingress.hosts.temporal` | `temporal-host.invalid` | `temporal.localhost` | #32 |
 | `ingress.hosts.codec` | `codec-host.invalid` | `codec.localhost` | #35 |
-| `egress.replicas` | 2 | 1 | 프록시 넷의 레플리카 |
+| `egress.replicas` | 2 | 1 | 프록시마다 레플리카 수 |
 | `egress.proxyURL` | `http://egress-proxy.invalid:3128` | `""`(직접 연결) | 프록시가 거쳐 나갈 상위 프록시 |
 | `egress.noProxy` | `[egress-no-proxy.invalid]` | `[]` | 상위 프록시를 거치지 않을 허용 호스트 |
 | `oidc.issuerURL` | `https://oidc-issuer.invalid` | `http://dev-oidc.dev-oidc.svc:5556` | #13, #32 |
