@@ -1,0 +1,203 @@
+# 사내 배포의 값. 두 대상이 같은 값은 charts/bot-platform/values.yaml에 둠
+# .invalid는 자리표시자. 실제 값은 같은 키로 values-company.private.yaml(git 밖)에 적고 마지막 -f로 줌
+
+postgres:
+  storageClass: postgres-storage-class.invalid
+  clusters:
+    runtime:
+      instances: 3
+      storageSize: 100Gi
+      walStorageSize: 20Gi
+      resources:
+        requests:
+          cpu: "2"
+          memory: 4Gi
+        limits:
+          cpu: "2"
+          memory: 4Gi
+    ontology:
+      instances: 3
+      storageSize: 400Gi
+      walStorageSize: 20Gi
+      resources:
+        requests:
+          cpu: "2"
+          memory: 4Gi
+        limits:
+          cpu: "2"
+          memory: 4Gi
+    temporal:
+      instances: 3
+      storageSize: 600Gi
+      walStorageSize: 50Gi
+      resources:
+        requests:
+          cpu: "2"
+          memory: 4Gi
+        limits:
+          cpu: "2"
+          memory: 4Gi
+    langfuse:
+      instances: 3
+      storageSize: 50Gi
+      walStorageSize: 10Gi
+      resources:
+        requests:
+          cpu: "2"
+          memory: 4Gi
+        limits:
+          cpu: "2"
+          memory: 4Gi
+  backup:
+    endpointURL: https://postgres-backup-endpoint.invalid
+    bucket: postgres-backup-bucket.invalid
+    retentionPolicy: 35d
+
+tls:
+  clusterIssuer: tls-cluster-issuer.invalid
+
+ingress:
+  className: ingress-class.invalid
+  hosts:
+    webhook: webhook-host.invalid
+    temporal: temporal-host.invalid
+    codec: codec-host.invalid
+
+egress:
+  proxyURL: http://egress-proxy.invalid:3128
+  noProxy: [egress-no-proxy.invalid]
+
+oidc:
+  issuerURL: https://oidc-issuer.invalid
+  groups:
+    admin: oidc-admin-group.invalid
+    viewer: oidc-viewer-group.invalid
+
+cloudnative-pg:
+  replicaCount: 2
+
+plugin-barman-cloud:
+  replicaCount: 2
+
+clickhouse-operator:
+  manager:
+    replicas: 2
+
+temporal:
+  server:
+    frontend:
+      replicaCount: 3
+      resources:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+        limits:
+          memory: 1Gi
+    history:
+      replicaCount: 3
+      resources:
+        requests:
+          cpu: "2"
+          memory: 4Gi
+        limits:
+          memory: 4Gi
+    matching:
+      replicaCount: 3
+      resources:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+        limits:
+          memory: 1Gi
+    worker:
+      replicaCount: 3
+      resources:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+        limits:
+          memory: 1Gi
+  web:
+    replicaCount: 2
+
+otel-collector:
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+    limits:
+      memory: 2Gi
+
+langfuse:
+  langfuse:
+    nextauth:
+      url: https://langfuse-host.invalid
+    web:
+      replicas: 2
+      resources:
+        requests:
+          cpu: "2"
+          memory: 4Gi
+        limits:
+          memory: 4Gi
+    worker:
+      replicas: 2
+      resources:
+        requests:
+          cpu: "2"
+          memory: 4Gi
+        limits:
+          memory: 4Gi
+  clickhouse:
+    cluster:
+      replicas: 3
+      storage:
+        size: 800Gi
+      resources:
+        requests:
+          cpu: "2"
+          memory: 8Gi
+        limits:
+          memory: 8Gi
+    keeper:
+      replicas: 3
+      storage:
+        size: 20Gi
+      resources:
+        requests:
+          cpu: 250m
+          memory: 256Mi
+        limits:
+          memory: 1Gi
+  redis:
+    dataStorage:
+      requestedSize: 8Gi
+    resources:
+      requests:
+        cpu: "1"
+        memory: 1536Mi
+      limits:
+        memory: 1536Mi
+  s3:
+    allInOne:
+      data:
+        size: 1200Gi
+      resources:
+        requests:
+          cpu: "2"
+          memory: 4Gi
+        limits:
+          memory: 4Gi
+
+opensearch:
+  replicas: 3
+  opensearchJavaOpts: -Xms4g -Xmx4g
+  resources:
+    requests:
+      cpu: "2"
+      memory: 8Gi
+    limits:
+      memory: 8Gi
+  persistence:
+    size: 100Gi

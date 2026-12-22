@@ -9,6 +9,77 @@ postgres:
   image:
     repository: ghcr.io/cloudnative-pg/postgresql
     tag: "18.7-202612210809-standard-trixie@sha256:098d55e73d851849dc7eb0cc4d7f2c93c33c57696bcccccedbde746641e21b54"
+  # 아래 키와 tls, ingress, egress, oidc, nextauth.url은 values-local.yaml과 같은 값. 배포는 values-*.yaml을 함께 줌
+  storageClass: standard
+  clusters:
+    runtime:
+      instances: 1
+      storageSize: 2Gi
+      walStorageSize: 1Gi
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          cpu: "1"
+          memory: 512Mi
+    ontology:
+      instances: 1
+      storageSize: 2Gi
+      walStorageSize: 1Gi
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          cpu: "1"
+          memory: 512Mi
+    temporal:
+      instances: 1
+      storageSize: 2Gi
+      walStorageSize: 1Gi
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          cpu: "1"
+          memory: 512Mi
+    langfuse:
+      instances: 1
+      storageSize: 2Gi
+      walStorageSize: 1Gi
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          cpu: "1"
+          memory: 512Mi
+  backup:
+    endpointURL: http://bot-platform-s3-all-in-one:8333
+    bucket: postgres-backup
+    retentionPolicy: 7d
+
+tls:
+  clusterIssuer: local-ca
+
+ingress:
+  className: none
+  hosts:
+    webhook: webhook.localhost
+    temporal: temporal.localhost
+    codec: codec.localhost
+
+egress:
+  proxyURL: ""
+  noProxy: []
+
+oidc:
+  issuerURL: http://dev-oidc.dev-oidc.svc:5556
+  groups:
+    admin: bot-platform-admin
+    viewer: bot-platform-viewer
 
 cloudnative-pg:
   image:
@@ -65,6 +136,17 @@ temporal:
               secretKey: password
               createDatabase: false
               manageSchema: true
+    tls:
+      internode:
+        enabled: true
+        secretName: temporal-internode-tls
+        requireClientAuth: true
+        serverName: temporal-internode
+      frontend:
+        enabled: true
+        secretName: temporal-frontend-tls
+        requireClientAuth: true
+        serverName: temporal-frontend
   admintools:
     image:
       repository: docker.io/temporalio/admin-tools
@@ -73,6 +155,11 @@ temporal:
     image:
       repository: docker.io/temporalio/ui
       tag: "2.61.0@sha256:182cf87609221e4629beb63e81642c04933b4527681f2ac0a669188e4cd2901a"
+    tls:
+      enabled: true
+      secretName: temporal-web-tls
+      serverName: temporal-frontend
+      enableHostVerification: true
   schema:
     # hook은 같은 릴리스가 만드는 temporal-pg보다 먼저 돌아 끝나지 않음
     useHelmHooks: false
@@ -96,6 +183,7 @@ langfuse:
         name: langfuse-app
         key: encryption-key
     nextauth:
+      url: http://langfuse.localhost:3000
       secret:
         secretKeyRef:
           name: langfuse-app

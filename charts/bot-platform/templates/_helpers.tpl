@@ -10,5 +10,9 @@
 {{- if and .Release.IsUpgrade (not .Values.tags.data) -}}
 {{- fail "bot-platform: tags.data=false는 첫 설치에만 씀. 업그레이드에 쓰면 데이터 구성요소가 지워짐" -}}
 {{- end -}}
+{{- $left := regexFindAll "[A-Za-z0-9-]+\\.invalid" (toJson .Values) -1 | uniq -}}
+{{- if $left -}}
+{{- fail (printf "bot-platform: 채우지 않은 자리표시자: %s. 회사 값 파일을 -f로 함께 줌" (join ", " $left)) -}}
+{{- end -}}
 {{- $_ := include "bot-platform.image" .Values.postgres.image -}}
 {{- end -}}

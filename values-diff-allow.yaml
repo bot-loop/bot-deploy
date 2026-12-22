@@ -1,0 +1,23 @@
+# 두 values로 렌더링한 결과에서 달라도 되는 곳. *는 / 사이 한 마디
+schemaVersion: 1
+rendered:
+  - {resource: "*/*", path: spec/replicas, why: 레플리카 수}
+  - {resource: "*/*", path: "spec/template/spec/containers/*/resources/*/*", why: 자원}
+  - {resource: "*Cluster/bot-platform-langfuse", path: "spec/containerTemplate/resources/*/*", why: 자원}
+  - {resource: "PersistentVolumeClaim/*", path: spec/resources/requests/storage, why: 디스크 크기}
+  - {resource: "StatefulSet/*", path: "spec/volumeClaimTemplates/*/spec/resources/requests/storage", why: 디스크 크기}
+  - {resource: "*Cluster/bot-platform-langfuse", path: spec/dataVolumeClaimSpec/resources/requests/storage, why: 디스크 크기}
+  - {resource: Deployment/bot-platform-otel-collector, path: "spec/template/spec/containers/*/env/[GOMEMLIMIT]/value", why: 차트가 메모리 상한에서 계산}
+  - {resource: StatefulSet/opensearch-cluster-master, path: "spec/template/spec/containers/*/env/[OPENSEARCH_JAVA_OPTS]/value", why: 힙 크기}
+  - {resource: StatefulSet/opensearch-cluster-master, path: "spec/template/spec/containers/*/env/[cluster.initial_master_nodes]/value", why: 차트가 레플리카 수에서 계산}
+  - {resource: "Deployment/bot-platform-langfuse-*", path: "spec/template/spec/containers/*/env/[NEXTAUTH_URL]/value", why: 도메인}
+  - {resource: Secret/bot-platform-s3-sftp-secret, path: "stringData/*", why: 렌더링마다 무작위. 읽는 파드 없음}
+# 아직 읽는 템플릿이 없는 오버레이 키. 템플릿을 만드는 이슈가 지움
+pending:
+  - {key: postgres.storageClass, issues: [19]}
+  - {key: postgres.clusters, issues: [19]}
+  - {key: postgres.backup, issues: [20]}
+  - {key: tls, issues: [9]}
+  - {key: ingress, issues: [11, 32, 35]}
+  - {key: egress, issues: [10]}
+  - {key: oidc, issues: [13, 32]}
