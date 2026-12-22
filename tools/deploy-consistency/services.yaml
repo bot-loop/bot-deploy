@@ -66,6 +66,10 @@ services:
     helm: [Deployment/bot-platform-s3-all-in-one/seaweedfs]
     compose: [seaweedfs]
     pending: {compose: 13}
+  - name: edge-proxy
+    image: envoy
+    helm: [Deployment/edge-proxy/envoy]
+    compose: [proxy]
   - name: egress-proxy
     image: envoy
     helm: [Deployment/egress-gateway/envoy, Deployment/egress-worker/envoy, Deployment/egress-outbox/envoy, Deployment/egress-guard/envoy]
