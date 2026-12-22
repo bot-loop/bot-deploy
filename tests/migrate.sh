@@ -41,6 +41,16 @@ tool_values=(--set-string "migrate.image.tag=test@sha256:$zeros")
 render() { helm template bot-platform "$tmp/chart" -n bot-platform "$@"; }
 migrate_jobs() { yq -N 'select(.kind == "Job" and .metadata.name == "migrate-*") | .metadata.name' "$1"; }
 
+# 마이그레이션 역할은 Cluster가 만드는 DB 소유자
+databases_match_clusters() {
+  local want
+  want=$(yq '.migrate.databases | to_entries | .[] |
+    .value.host + " " + .value.user + " " + .value.secretName + " " + .key' charts/bot-platform/values.yaml | sort)
+  is "$want" "$(yq -N 'select(.kind == "Cluster" and (.metadata.name == "runtime-pg" or .metadata.name == "ontology-pg")) |
+    .metadata.name + "-rw " + .spec.bootstrap.initdb.owner + " " + .metadata.name + "-app " +
+    .spec.bootstrap.initdb.database' "$tmp/real.yaml" | sort)"
+}
+
 render_fixture() {
   render "${service_values[@]}" "${tool_values[@]}" >"$tmp/rendered.yaml" &&
     yq 'select(.kind == "Job")' "$tmp/rendered.yaml" >"$tmp/job.yaml"
@@ -219,10 +229,10 @@ deploy_requires_env_file() {
 }
 
 make_chart "$tmp/chart" && render_fixture || exit 2
-run renders_no_job_without_services job_only_in_services_stage job_is_blocking_hook job_uses_service_image \
-  job_containers_are_restricted unpinned_tool_rejected unknown_service_rejected unknown_database_rejected \
-  compose_fixture_passes_rules same_env_keys_in_helm_and_compose deploy_requires_env_file \
-  go_db_tests \
+run renders_no_job_without_services databases_match_clusters job_only_in_services_stage job_is_blocking_hook \
+  job_uses_service_image job_containers_are_restricted unpinned_tool_rejected unknown_service_rejected \
+  unknown_database_rejected compose_fixture_passes_rules same_env_keys_in_helm_and_compose \
+  deploy_requires_env_file go_db_tests \
   compose_first_install compose_lock_contention_keeps_old_service compose_new_service_runs_after_success \
   old_service_runs_on_new_schema compose_failed_migration_keeps_old_service
 finish

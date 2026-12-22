@@ -128,6 +128,14 @@ cloudnative-pg:
   image:
     repository: ghcr.io/cloudnative-pg/cloudnative-pg
     tag: "1.31.0@sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e"
+  # 운영자 둘이 한 노드에 있으면 그 노드가 죽을 때 승격할 운영자가 없음
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: cloudnative-pg
 
 plugin-barman-cloud:
   image:
