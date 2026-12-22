@@ -1,0 +1,16 @@
+# Argo CD는 Application의 상태를 기본으로 평가하지 않아, 이 설정이 없으면 sync wave가 앞 단계를 기다리지 않음
+# kubectl -n argocd patch configmap argocd-cm --patch-file argocd/argocd-cm-health.yaml
+data:
+  resource.customizations.health.argoproj.io_Application: |
+    hs = {}
+    hs.status = "Progressing"
+    hs.message = ""
+    if obj.status ~= nil then
+      if obj.status.health ~= nil then
+        hs.status = obj.status.health.status
+        if obj.status.health.message ~= nil then
+          hs.message = obj.status.health.message
+        end
+      end
+    end
+    return hs

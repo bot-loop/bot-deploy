@@ -1,0 +1,23 @@
+# 사람이 한 번 적용하는 상위 Application. .invalid 주소를 사내 값 저장소로 바꿔 사내 저장소에 두고 씀
+# 절차: docs/design/tasks/dp-argocd.md
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: bot-platform
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  # 자동 동기화 없음. 첫 설치와 되돌림은 사람이 동기화
+  sources:
+    - repoURL: https://github.com/bot-loop/bot-deploy.git
+      targetRevision: main
+      path: argocd/apps
+      helm:
+        valueFiles:
+          - $values/bot-platform/argocd.yaml
+    - repoURL: https://company-values-repo.invalid/bot-platform.git
+      targetRevision: main
+      ref: values

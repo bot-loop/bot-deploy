@@ -22,11 +22,19 @@
     "tags": {
       "type": "object",
       "required": [
-        "data"
+        "operators",
+        "data",
+        "services"
       ],
       "additionalProperties": false,
       "properties": {
+        "operators": {
+          "type": "boolean"
+        },
         "data": {
+          "type": "boolean"
+        },
+        "services": {
           "type": "boolean"
         }
       }
