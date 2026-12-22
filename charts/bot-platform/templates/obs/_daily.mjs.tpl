@@ -173,12 +173,17 @@ function fakePersonalData() {
   };
 }
 
+// 값에는 가릴 형식이 없고 속성 이름 때문에 가려져야 하는 값. 이름마다 달라 알림에서 어느 이름이 샜는지 보임
+const SENSITIVE_NAMES = ["password", "secret", "api_key", "authorization"];
+const fakeNamedSecrets = () =>
+  Object.fromEntries(SENSITIVE_NAMES.map((name) => [name, `plain-${randomBytes(4).toString("hex")}`]));
+
 const attributes = (values) => Object.entries(values).map(([key, value]) => ({
   key, value: typeof value === "string" ? { stringValue: value } : value,
 }));
 
 // SDK 마스킹을 거치지 않은 trace. 지나갈 수 있는 자리마다 가짜 개인정보를 둠
-function canaryTrace(traceId, marker, fake) {
+function canaryTrace(traceId, marker, fake, named) {
   const now = BigInt(Date.now()) * 1_000_000n;
   return {
     resourceSpans: [{
@@ -199,6 +204,7 @@ function canaryTrace(traceId, marker, fake) {
             "langfuse.observation.metadata.contact": fake.phone,
             "canary.card": { intValue: fake.cardDigits },
             "canary.list": { arrayValue: { values: [{ stringValue: fake.card }] } },
+            ...Object.fromEntries(Object.entries(named).map(([name, value]) => [`canary.${name}`, value])),
           }),
           status: { code: 2, message: `실패 ${fake.phone}` },
           events: [{ timeUnixNano: String(now), name: `문의 ${fake.phone}`, attributes: attributes({ email: fake.email }) }],
@@ -212,10 +218,11 @@ async function masking() {
   const traceId = randomBytes(16).toString("hex");
   const marker = `canary-${randomBytes(6).toString("hex")}`;
   const fake = fakePersonalData();
+  const named = fakeNamedSecrets();
   await request(`${config.collector}/v1/traces`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(canaryTrace(traceId, marker, fake)),
+    body: JSON.stringify(canaryTrace(traceId, marker, fake, named)),
   });
   const stored = {};
   for (const table of ["events_full", "events_core"]) {
@@ -224,7 +231,8 @@ async function masking() {
         `SELECT * FROM ${table} WHERE trace_id = {trace:String} FORMAT JSONEachRow`, { trace: traceId });
       return rows.length > 0 && rows;
     })).join("\n");
-    const leaked = Object.keys(fake).filter((kind) => stored[table].includes(fake[kind]));
+    const leaked = Object.entries({ ...fake, ...named })
+      .filter(([, value]) => stored[table].includes(value)).map(([kind]) => kind);
     if (leaked.length) throw new Error(`가려지지 않은 개인정보가 ${table}에 저장됨: ${leaked.join(", ")} (trace ${traceId})`);
   }
   // 내용이 통째로 빠진 것을 가려진 것으로 읽지 않음

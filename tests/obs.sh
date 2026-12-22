@@ -143,7 +143,10 @@ def redaction_covers_names(config):
     for name, pipeline in pipelines(config, outside=True):
         check(pipeline["processors"][-3:] == ["transform/expose", "redaction", "transform/restore"],
               f"{name}의 프로세서 순서: {pipeline['processors']}")
-    check(config["processors"]["redaction"]["redact_all_types"] is True, "문자열이 아닌 속성을 검사하지 않음")
+    redaction = config["processors"]["redaction"]
+    check(redaction["redact_all_types"] is True, "문자열이 아닌 속성을 검사하지 않음")
+    skipped = {"ignored_keys", "ignored_key_patterns", "allowed_values"} & set(redaction)
+    check(not skipped, f"가리지 않고 넘기는 예외: {sorted(skipped)}")
     for step in ("expose", "restore"):
         check(config["processors"][f"transform/{step}"]["error_mode"] == "propagate",
               f"transform/{step}이 실패해도 가리지 않은 값을 보냄")
@@ -167,7 +170,9 @@ def persistent_queue(config):
             check(storage in config["extensions"] and storage in config["service"]["extensions"],
                   f"{exporter}의 큐가 디스크에 없음: {storage}")
             check(settings["sending_queue"].get("enabled", True), f"{exporter}의 큐가 꺼져 있음")
-            check(settings["retry_on_failure"]["max_elapsed_time"] == "0s", f"{exporter}가 재시도를 포기함")
+            retry = settings["retry_on_failure"]
+            check(retry.get("enabled", True), f"{exporter}의 재시도가 꺼져 한 번 실패하면 큐에서 지움")
+            check(retry["max_elapsed_time"] == "0s", f"{exporter}가 재시도를 포기함")
             check(config["extensions"][storage].get("fsync"), "전원이 끊기면 받은 trace가 디스크에 없을 수 있음")
             folders.add(config["extensions"][storage]["directory"])
     return folders
@@ -175,7 +180,7 @@ def persistent_queue(config):
 
 @each_target
 def queue_keeps_what_langfuse_rejects_for_now(target):
-    """큐 뒤에서는 메모리에 쌓지 않고, Langfuse의 500과 401을 큐가 재시도하는 오류로 바꾸는지 봄"""
+    """큐 뒤에서는 메모리에 쌓지 않고, Langfuse의 5xx, 401, 403을 큐가 재시도하는 오류로 바꾸는지 봄"""
     for config in (helm_collector(target), compose_collector()):
         entries = {r["protocols"]["http"]["endpoint"] for r in config["receivers"].values()}
         for name, pipeline in pipelines(config, outside=True):
@@ -192,7 +197,8 @@ def queue_keeps_what_langfuse_rejects_for_now(target):
                     check(settings["retry_on_failure"]["enabled"] is False, f"{exporter}가 큐의 제한 시간보다 오래 재시도")
                 else:
                     codes = settings["condition"]["error"]["contains"]
-                    check({"HTTP Status Code 5", "HTTP Status Code 401"} <= set(codes), f"{exporter}가 재시도할 응답: {codes}")
+                    wanted = {"HTTP Status Code 5", "HTTP Status Code 401", "HTTP Status Code 403"}
+                    check(wanted <= set(codes), f"{exporter}가 재시도할 응답: {codes}")
 
 
 def mounted(folder, mounts):
@@ -247,6 +253,12 @@ def schema_rejects_unsafe_collector():
     exporters = "otel-collector.alternateConfig.exporters.otlp_http"
     rejects(where + "alternateConfig/exporters/otlp_http~1queue/sending_queue/storage'",
             "--set", f"{exporters}/queue.sending_queue.storage=null")
+    rejects(where + "alternateConfig/exporters/otlp_http~1queue/sending_queue/enabled'",
+            "--set", f"{exporters}/queue.sending_queue.enabled=false")
+    rejects(where + "alternateConfig/exporters/otlp_http~1queue/retry_on_failure/enabled'",
+            "--set", f"{exporters}/queue.retry_on_failure.enabled=false")
+    rejects(where + "alternateConfig/exporters/otlp_http~1queue/retry_on_failure/max_elapsed_time'",
+            "--set", f"{exporters}/queue.retry_on_failure.max_elapsed_time=5m")
     rejects(where + "alternateConfig/exporters/otlp_http~1langfuse/sending_queue/enabled'",
             "--set", f"{exporters}/langfuse.sending_queue.enabled=true")
     rejects(where + "alternateConfig/service/pipelines/traces/processors/0'",
@@ -275,12 +287,41 @@ MASKED = {
 KEPT = ["1766450123456789012", "1766450123456", "0.0234567891", "2026-12-23T05:46:30.123Z", "192.168.0.1", "v1.2.3",
         "PROJ-1", "a01012345678b9f0a01012345678b9f0", "task-implementation-of-something-long", "review-bot", "1234567890",
         "github.com/bot-loop/bot-deploy"]
+# 값의 형식과 상관없이 이름만으로 값 전체를 가리는 속성
+MASKED_NAMES = ["password", "db.password", "DB_PASSWORD", "passwd", "secret", "client_secret", "clientSecret",
+                "api_key", "api-key", "x-api-key", "openai.apiKey", "authorization", "http.request.header.authorization",
+                "Proxy-Authorization", "credential", "aws.credentials", "access_token", "accessToken", "refresh-token"]
+KEPT_NAMES = ["gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "gen_ai.request.max_tokens", "gen_ai.request.model",
+              "langfuse.observation.input", "langfuse.session.id", "service.name", "author", "redact.name", "redact.status"]
 
 
 def mask(text):
     for pattern in compose_collector()["processors"]["redaction"]["blocked_values"]:
         text = re.sub(pattern, "****", text, flags=re.ASCII)
     return text
+
+
+def name_is_masked(name):
+    patterns = compose_collector()["processors"]["redaction"].get("blocked_key_patterns", [])
+    return any(re.search(p, name, flags=re.ASCII) for p in patterns)
+
+
+def mask_named(node):
+    """OTLP JSON에서 이름이 걸리는 속성의 값을 통째로 가림"""
+    if isinstance(node, list):
+        return [mask_named(n) for n in node]
+    if not isinstance(node, dict):
+        return node
+    if set(node) == {"key", "value"} and name_is_masked(node["key"]):
+        return {"key": node["key"], "value": {"stringValue": "****"}}
+    return {k: mask_named(v) for k, v in node.items()}
+
+
+def redaction_masks_sensitive_names():
+    missed = [n for n in MASKED_NAMES if not name_is_masked(n)]
+    check(not missed, f"가리지 않는 이름: {missed}")
+    hidden = [n for n in KEPT_NAMES if name_is_masked(n)]
+    check(not hidden, f"가려지는 정상 이름: {hidden}")
 
 
 def redaction_patterns_mask_personal_data():
@@ -397,6 +438,7 @@ class Fake:
         self.ttl = {t: "" for t in ("events_full", "events_core", "observations", "traces", "scores")}
         self.ttl_works = True
         self.mask = True
+        self.mask_names = True
         self.arrives = True
         self.drop_content = False
         self.connections = 0
@@ -474,7 +516,11 @@ class Fake:
             return 200, ""
         if self.drop_content:
             return 200, json.dumps({"trace_id": trace})
-        stored = mask(self.trace) if self.mask else self.trace
+        stored = self.trace
+        if self.mask_names:
+            stored = json.dumps(mask_named(json.loads(stored)), ensure_ascii=False)
+        if self.mask:
+            stored = mask(stored)
         return 200, json.dumps({"trace_id": trace, "row": stored}, ensure_ascii=False)
 
     def daily(self, webhook="/hook-secret-path"):
@@ -524,6 +570,12 @@ def daily_alerts_on_unmasked_data():
     check(sent and not any(s in fake.alerts[0] + out for s in sent), "알림이나 출력에 개인정보가 있음")
 
 
+def daily_alerts_on_unmasked_names():
+    fake, out = fails_with_alert("events_full에 저장됨: password, secret, api_key, authorization (", mask_names=False)
+    sent = re.findall(r"plain-[0-9a-f]{8}", fake.trace)
+    check(len(set(sent)) == 4 and not any(s in fake.alerts[0] + out for s in sent), "알림이나 출력에 비밀값이 있음")
+
+
 def daily_alerts_when_trace_does_not_arrive():
     fails_with_alert("확인용 trace가 events_full에 저장되지 않음", arrives=False)
 
@@ -567,9 +619,9 @@ TESTS = [
     memory_limiter_is_first, every_pipeline_redacts, helm_queue_survives_pod_replacement,
     compose_queue_survives_recreation, queue_keeps_what_langfuse_rejects_for_now, queue_fits_volume,
     collector_config_is_same_in_compose, schema_rejects_unsafe_collector, endpoint_comes_from_values, redaction_patterns_mask_personal_data,
-    redaction_patterns_keep_ordinary_values, langfuse_images_are_patched, template_rejects_old_langfuse,
+    redaction_masks_sensitive_names, redaction_patterns_keep_ordinary_values, langfuse_images_are_patched, template_rejects_old_langfuse,
     compose_env_matches_helm, worker_waits_for_clickhouse, login_is_sso_only, retention_is_same_everywhere, template_rejects_bad_retention,
-    daily_passes_and_is_idempotent, daily_alerts_on_unmasked_data, daily_alerts_when_trace_does_not_arrive,
+    daily_passes_and_is_idempotent, daily_alerts_on_unmasked_data, daily_alerts_on_unmasked_names, daily_alerts_when_trace_does_not_arrive,
     daily_alerts_when_content_is_dropped, daily_alerts_on_stored_llm_key, daily_alerts_when_retention_is_not_applied,
     daily_alerts_when_langfuse_is_down, daily_reports_failed_alert_without_url, daily_fails_without_webhook,
 ]

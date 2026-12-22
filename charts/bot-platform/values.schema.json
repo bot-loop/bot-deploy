@@ -476,15 +476,33 @@
                 "otlp_http/queue": {
                   "type": "object",
                   "required": [
+                    "retry_on_failure",
                     "sending_queue"
                   ],
                   "properties": {
+                    "retry_on_failure": {
+                      "type": "object",
+                      "required": [
+                        "max_elapsed_time"
+                      ],
+                      "properties": {
+                        "enabled": {
+                          "const": true
+                        },
+                        "max_elapsed_time": {
+                          "const": "0s"
+                        }
+                      }
+                    },
                     "sending_queue": {
                       "type": "object",
                       "required": [
                         "storage"
                       ],
                       "properties": {
+                        "enabled": {
+                          "const": true
+                        },
                         "storage": {
                           "const": "file_storage/queue"
                         }

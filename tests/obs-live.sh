@@ -52,11 +52,20 @@ services:
     image: $worker
     entrypoint: [node, -e, 'require("http").createServer((q, r) => {let b = ""; q.on("data", (d) => b += d); q.on("end", () => {console.log("ALERT " + b); r.end()})}).listen(9000)']
     networks: [app]
+  # Langfuse 대신 정해 둔 차례로 답하는 서버. 차례가 끝나면 200
+  langfuse-stub:
+    image: $worker
+    entrypoint: [node, -e, 'const codes = [401, 403, 429, 500, 503, 200, 400, 413]; require("http").createServer((q, r) => {q.resume(); q.on("end", () => {const c = codes.shift() ?? 200; console.log("STATUS " + c); r.writeHead(c); r.end()})}).listen(9000)']
+    networks: [app]
 YAML
   # 개인정보를 가리지 않는 Collector
   yq 'del(.processors.redaction) | .service.pipelines.traces.processors |= map(select(. != "redaction"))' \
     compose/obs/otel-collector.yaml >"$tmp/unmasked-collector.yaml"
   printf 'configs: {otel-collector-config: {file: %s}}\n' "$tmp/unmasked-collector.yaml" >"$tmp/unmasked.yaml"
+  # 보낼 곳만 langfuse-stub으로 바꾼 Collector
+  yq '.exporters."otlp_http/langfuse".endpoint = "http://langfuse-stub:9000"' \
+    compose/obs/otel-collector.yaml >"$tmp/stub-collector.yaml"
+  printf 'configs: {otel-collector-config: {file: %s}}\n' "$tmp/stub-collector.yaml" >"$tmp/stub.yaml"
 
   mkdir "$tmp/emit" || return 1
   (
@@ -218,14 +227,37 @@ daily_job_alerts_when_masking_is_off() {
   dc logs --no-log-prefix alert-receiver | tee "$tmp/alerts"
   [ "$rc" -eq 1 ] || { echo "종료 코드 $rc"; return 1; }
   [ "$(grep -c '^ALERT ' "$tmp/alerts")" -eq 1 ] && grep -q '^ALERT .*가려지지 않은 개인정보가 events_full에 저장됨' "$tmp/alerts" || return 1
+  # 이름으로 가리는 속성도 가림이 없으면 저장되는 자리에 있어야 확인이 됨
+  grep -q 'password, secret, api_key, authorization (trace' "$tmp/alerts" || { echo "이름으로 가리는 속성이 알림에 없음"; return 1; }
   dc run --rm -T --no-deps obs-daily once
+}
+
+stub_answers() { dc logs --no-log-prefix langfuse-stub | sed -n 's/^STATUS //p' | xargs; }
+stub_answered() { [ "$(stub_answers)" = "$1" ]; }
+
+# docs/design/obs.md 「디스크 큐」의 응답 표. 한 trace가 다시 보낼 응답을 모두 거쳐 200을 받고, 400과 413은 한 번에 끝남
+collector_follows_response_table() {
+  local rc=0 retried='401 403 429 500 503 200' all='401 403 429 500 503 200 400 413 200'
+  overrides+=(-f "$tmp/stub.yaml")
+  dc up -d --no-deps langfuse-stub && dc up -d --no-deps --force-recreate otel-collector &&
+    wait_for 60 healthy otel-collector && emit && wait_for 300 stub_answered "$retried" &&
+    emit && wait_for 60 stub_answered "$retried 400" && emit && wait_for 60 stub_answered "$retried 400 413" &&
+    emit && wait_for 60 stub_answered "$all" || rc=1
+  # 버린 것을 다시 보내면 재시도 간격의 상한 30초 안에 요청이 더 옴
+  if [ "$rc" -eq 0 ]; then sleep 45; stub_answered "$all" || rc=1; fi
+  echo "받은 응답: $(stub_answers)"
+  [ "$rc" -eq 0 ] || dc logs --no-log-prefix --tail 30 otel-collector
+  overrides=(-f "$tmp/receiver.yaml")
+  dc up -d --no-deps --force-recreate otel-collector && wait_for 60 healthy otel-collector || return 1
+  return "$rc"
 }
 
 prepare || exit 1
 ran=0 failed=0
 for t in stack_becomes_healthy daily_job_passes retention_is_applied example_run_is_stored dashboard_shows_example_run \
   queue_survives_langfuse_and_collector_loss trace_survives_postgres_outage trace_survives_valkey_outage \
-  trace_survives_clickhouse_outage trace_survives_seaweedfs_outage daily_job_alerts_when_masking_is_off; do
+  trace_survives_clickhouse_outage trace_survives_seaweedfs_outage daily_job_alerts_when_masking_is_off \
+  collector_follows_response_table; do
   ran=$((ran + 1))
   start=$SECONDS
   if "$t" >"$tmp/out" 2>&1; then

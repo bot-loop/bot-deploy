@@ -71,11 +71,11 @@
 | 보관 기간 | ClickHouse 테이블 다섯 개의 TTL을 보관 일수로 맞춤 | 바꾼 뒤에도 다름 |
 | 대시보드 | 정의 파일대로 위젯과 대시보드를 만들거나 고침 | API 오류 |
 | LLM 연결 | Langfuse에 저장된 공급사 연결을 셈 | 1개 이상 |
-| 개인정보 가림 | 가짜 전화번호, 주민등록번호, 이메일, 카드번호가 든 trace를 SDK 없이 Collector로 보내고 ClickHouse에서 읽음 | 원래 값이 남아 있음, 도착하지 않음, 내용이 비어 있음 |
+| 개인정보 가림 | 가짜 전화번호, 주민등록번호, 이메일, 카드번호와 이름이 `password`, `secret`, `api_key`, `authorization`인 속성이 든 trace를 SDK 없이 Collector로 보내고 ClickHouse에서 읽음 | 원래 값이 남아 있음, 도착하지 않음, 내용이 비어 있음 |
 
 - CronJob 대신 계속 떠 있는 파드 하나. 설치 직후에 바로 돌고, 통과해야 준비 상태가 되고, Compose와 스크립트와 주기가 같음
 - 25시간 안에 통과한 적이 없으면 준비 상태에서 빠짐
-- 실패하면 `OBS_ALERT_WEBHOOK_URL`로 `{"text": "..."}`를 POST. 알림에는 개인정보 종류와 trace ID만 적음. 값이 `none`이면 로그에만 남음
+- 실패하면 `OBS_ALERT_WEBHOOK_URL`로 `{"text": "..."}`를 POST. 알림에는 개인정보 종류나 속성 이름과 trace ID만 적음. 값이 `none`이면 로그에만 남음
 - 확인용 trace는 환경 이름이 `canary`이고 확인 뒤 지움. 대시보드의 집계에서 빠짐
 - 손으로 한 번 돌리기: `kubectl exec deploy/bot-platform-obs-daily -- node /opt/obs/daily.mjs once`, Compose는 `docker compose ... run --rm obs-daily once`. 실패하면 종료 코드 1
 - 대시보드를 화면에서 고치면 다음 실행 때 파일의 내용으로 돌아감. 바꿀 때는 정의 파일을 고침. 이름이 다른 대시보드는 건드리지 않음
@@ -108,7 +108,7 @@ tests/obs.sh        # 렌더링과 설정, 가짜 서버로 일일 작업. 컨�
 tests/obs-live.sh   # Compose로 실제 기동. 메모리 6GiB쯤 필요. CI의 obs 작업이 돌림
 ```
 
-`tests/obs-live.sh`는 bot-record의 예제 실행을 보내 대시보드 질의에 나오는지 보고, Langfuse, Collector, Postgres, Valkey, ClickHouse, SeaweedFS를 하나씩 멈춘 동안 받은 trace가 도착하는지, 가림을 뺀 Collector에서 일일 작업이 알림을 보내는지 본다.
+`tests/obs-live.sh`는 bot-record의 예제 실행을 보내 대시보드 질의에 나오는지 보고, Langfuse, Collector, Postgres, Valkey, ClickHouse, SeaweedFS를 하나씩 멈춘 동안 받은 trace가 도착하는지, 가림을 뺀 Collector에서 일일 작업이 알림을 보내는지, Langfuse의 응답 코드마다 다시 보내거나 버리는지 본다.
 
 ## 확인 못 한 것
 
