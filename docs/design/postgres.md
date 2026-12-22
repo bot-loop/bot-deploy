@@ -28,6 +28,23 @@
 - C 서버 2대에서 자동 승격은 두지 않는다. 다수결을 할 셋째 노드가 없어 두 주 서버가 생길 수 있다
 - 서버 3대 이상인데 쿠버네티스가 없으면 k3s + A, 또는 Patroni + etcd 3노드를 검토한다
 
+### CloudNativePG 클러스터 값
+
+`charts/bot-platform/templates/postgres/cluster.yaml`의 고정값. 승격 시간과 확인된 커밋 유실 0건은 아직 클러스터에서 재지 않음.
+
+| 값 | 설정 | 이유 |
+|---|---|---|
+| `failoverDelay` | 0 | 주 서버 이상을 감지하면 바로 승격. 서버 장애 RTO 2분 |
+| `switchoverDelay` | 120 | 옛 주 서버의 fast shutdown 제한. 기본값 3600은 주 서버 없는 시간이 RTO를 넘길 수 있음 |
+| `stopDelay` | 120 | 파드 종료 유예. 기본값 1800 대신 `switchoverDelay`와 같은 값 |
+| `failoverQuorum` | `true`(3인스턴스) | 대기 하나만 보일 때는 그 대기에 확인된 커밋이 다 있는지 알 수 없어 승격하지 않음 |
+| 노드 안티 어피니티 | required | 노드 하나에 인스턴스 하나 |
+| 영역 안티 어피니티 | preferred | 영역이 셋 미만이어도 배치됨 |
+| PodDisruptionBudget | 3인스턴스만 | 1인스턴스에 걸면 노드 drain이 막힘 |
+
+- `switchoverDelay` 안에 종료 체크포인트가 끝나지 않으면 immediate shutdown으로 넘어가고, 새 주 서버에 도달하지 못한 WAL은 잃을 수 있음
+- `temporal_visibility`는 CNPG `Database` 리소스로 만듦
+
 ## 백업과 시점 복구
 
 | 항목 | A | C |
