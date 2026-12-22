@@ -30,7 +30,7 @@
 
 ### CloudNativePG 클러스터 값
 
-`charts/bot-platform/templates/postgres/cluster.yaml`의 고정값. 승격 시간과 확인된 커밋 유실 0건은 아직 클러스터에서 재지 않음.
+`charts/bot-platform/templates/postgres/cluster.yaml`의 고정값.
 
 | 값 | 설정 | 이유 |
 |---|---|---|
@@ -47,6 +47,20 @@
 - CNPG 운영자 둘은 `topologySpreadConstraints`로 서로 다른 노드에 둠. 주 서버의 노드에 운영자가 모두 있으면 그 노드가 죽을 때 승격을 지시할 운영자가 없음
 - `switchoverDelay` 안에 종료 체크포인트가 끝나지 않으면 immediate shutdown으로 넘어가고, 새 주 서버에 도달하지 못한 WAL은 잃을 수 있음
 - `temporal_visibility`는 CNPG `Database` 리소스로 만듦
+
+### 장애 조치 측정
+
+`tests/cnpg-failover.sh`가 PR마다 CI에서 잼. 아래는 2026-12-23 두 번의 실행([1](https://github.com/bot-loop/bot-deploy/actions/runs/51158667620), [2](https://github.com/bot-loop/bot-deploy/actions/runs/51160128042)).
+
+| 장애 | 승격 | 쓰기 재개 | 확인된 커밋 유실 |
+|---|---|---|---|
+| 주 파드 삭제(`--grace-period=1`) | 17.9초, 14.0초 | 21.6초, 17.1초 | 0건(대조 45건, 183건) |
+| 주 노드 차단(들어오고 나가는 통신 전부) | 65.8초, 73.5초 | 73.2초, 79.0초 | 0건(대조 348건, 566건) |
+
+- 조건: GitHub Actions 러너의 kind, 쿠버네티스 1.37.0, 워커 3대, `runtime-pg` 3인스턴스, 인스턴스당 메모리 상한 512Mi, 빈 DB에 작은 `INSERT`를 넷이 반복. 시각은 장애를 넣은 때부터
+- 노드 차단은 쿠버네티스가 노드를 `Unknown`으로 바꾸는 시간(`--node-monitor-grace-period`, 1.32부터 기본 50초)이 대부분. 사내 클러스터가 이 값을 늘렸으면 RTO 2분을 다시 확인해야 함
+- 대기 둘을 멈추면 `INSERT`가 끝나지 않고 기다리는 것도 같은 테스트가 확인
+- 사내 스토리지와 운영 크기의 DB에서는 재지 않음. 분기 리허설에서 잼
 
 ## 백업과 시점 복구
 
