@@ -311,9 +311,6 @@ compose_up() {
   compose up -d --wait "${list[@]}" "$@" || { compose ps -a; compose logs; return 1; }
   target_ip=$(compose exec -T outside sh -c "nslookup $stranger 2>/dev/null | sed -n 's/^Address: //p'")
 }
-compose_ip() {
-  docker inspect -f "{{(index .NetworkSettings.Networks \"${project}_$2\").IPAddress}}" "$(compose ps -q "$1")"
-}
 
 compose_start() {
   local image
@@ -326,11 +323,18 @@ compose_start() {
   compose_up outside target && [ -n "$target_ip" ]
 }
 compose_target_is_up() { reaches outside "$target_ip" 443; }
-compose_worker_has_no_direct_route() { blocked worker "$target_ip" 443; }
+# Docker가 브리지 사이를 따로 막아 서버에 안 닿는 것만으로는 바깥 경로가 없다고 할 수 없음
+compose_worker_has_no_direct_route() {
+  blocked worker "$target_ip" 443 || return 1
+  at outside 'ip route' | grep -q '^default ' || { echo "대조 실패: outside에 기본 경로가 없음"; return 1; }
+  ! at worker 'ip route' | grep '^default '
+}
 compose_worker_cannot_use_guard_proxy() {
   local ip
-  ip=$(compose_ip egress-guard egress-guard)
-  blocked worker "$ip" 3128 && opens guard "$ip" api.github.com
+  for ip in $(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$(compose ps -q egress-guard)"); do
+    blocked worker "$ip" 3128 || return 1
+  done
+  opens guard egress-guard api.github.com
 }
 # 브리지에 호스트 주소가 있으면 컨테이너가 그 주소로 호스트의 서비스에 닿음. egress는 주소가 있어야 하는 대조
 compose_worker_cannot_reach_host() {
@@ -344,13 +348,21 @@ compose_worker_cannot_reach_host() {
     esac
   done
 }
-compose_empty_allow_list_does_not_start() {
+# compose_does_not_start <환경 변수> <기대하는 문구>
+compose_does_not_start() {
   local out
-  if out=$(compose run --rm --no-deps -T -e EGRESS_ALLOW= egress-worker 2>&1); then
-    echo "시작됨"
-    return 1
-  fi
-  grep -q 'EGRESS_ALLOW가 비어 있음' <<<"$out" || { echo "$out"; return 1; }
+  out=$(compose run --rm --no-deps -T -e "$1" \
+    --entrypoint 'timeout 5 sh /etc/egress-proxy/egress-proxy.sh' egress-worker 2>&1)
+  grep -qF "egress-proxy: $2" <<<"$out" || { echo "$1: 시작하지 않아야 함"; echo "$out"; return 1; }
+}
+compose_bad_settings_do_not_start() {
+  local host
+  compose_does_not_start EGRESS_ALLOW= 'EGRESS_ALLOW가 비어 있음' || return 1
+  for host in '*' '*.slack.com' 192.0.2.1 slack.com:443; do
+    compose_does_not_start "EGRESS_ALLOW=$host" "호스트 이름이 아님: $host" || return 1
+  done
+  compose_does_not_start EGRESS_PROXY_URL=https://proxy.example.com:3128 'EGRESS_PROXY_URL이 http://' &&
+    compose_does_not_start EGRESS_PROXY_URL=http://proxy.example.com 'EGRESS_PROXY_URL이 http://'
 }
 
 # 상위 프록시를 주면 그 뒤의 서버에, no_proxy에 적은 호스트는 바로 옆의 서버에 닿음
@@ -379,7 +391,7 @@ compose_tests() {
     run "compose_$t" "compose_$t"
   done
   for t in only_listed_hosts_open disguised_hosts_refused plain_http_refused; do run "compose_$t" "$t"; done
-  run compose_empty_allow_list_does_not_start compose_empty_allow_list_does_not_start
+  run compose_bad_settings_do_not_start compose_bad_settings_do_not_start
   run compose_upstream_proxy_and_no_proxy compose_chain
 }
 
