@@ -1,0 +1,50 @@
+{{- /* 구성요소의 파드 라벨과 허용 경로. 한 줄이 받는 쪽 ingress와 보내는 쪽 egress를 함께 만듦 */ -}}
+{{- define "bot-platform.network" -}}
+{{- $instance := .Release.Name -}}
+components:
+  cnpg-operator: {app.kubernetes.io/name: cloudnative-pg, app.kubernetes.io/instance: {{ $instance }}}
+  barman-plugin: {app.kubernetes.io/name: plugin-barman-cloud, app.kubernetes.io/instance: {{ $instance }}}
+  clickhouse-operator: {app.kubernetes.io/name: clickhouse-operator, app.kubernetes.io/instance: {{ $instance }}}
+  {{- range $cluster, $_ := .Values.postgres.clusters }}
+  {{ $cluster }}-pg: {cnpg.io/cluster: {{ $cluster }}-pg}
+  {{- end }}
+  temporal: {app.kubernetes.io/name: temporal, app.kubernetes.io/instance: {{ $instance }}}
+  temporal-frontend: {app.kubernetes.io/name: temporal, app.kubernetes.io/instance: {{ $instance }}, app.kubernetes.io/component: frontend}
+  langfuse: {app.kubernetes.io/name: langfuse, app.kubernetes.io/instance: {{ $instance }}}
+  redis: {app.kubernetes.io/name: redis, app.kubernetes.io/instance: {{ $instance }}}
+  s3: {app.kubernetes.io/name: s3, app.kubernetes.io/instance: {{ $instance }}}
+  s3-bucket-job: {batch.kubernetes.io/job-name: {{ $instance }}-bucket-hook}
+  clickhouse: {app: {{ $instance }}-langfuse-clickhouse, clickhouse.com/role: clickhouse-server}
+  clickhouse-keeper: {app: {{ $instance }}-langfuse-keeper, clickhouse.com/role: clickhouse-keeper}
+  opensearch: {app.kubernetes.io/name: opensearch, app.kubernetes.io/instance: {{ $instance }}}
+  {{- range $group, $_ := .Values.egress.allow }}
+  {{ $group }}: {bot-platform/egress: {{ $group }}}
+  egress-{{ $group }}: {app.kubernetes.io/name: egress-{{ $group }}, app.kubernetes.io/instance: {{ $instance }}}
+  {{- end }}
+paths:
+  {{- range $cluster, $_ := .Values.postgres.clusters }}
+  - {from: cnpg-operator, to: {{ $cluster }}-pg, ports: [5432, 8000]}
+  - {from: {{ $cluster }}-pg, to: {{ $cluster }}-pg, ports: [5432, 8000]}
+  {{- end }}
+  - {from: cnpg-operator, to: barman-plugin, ports: [9090]}
+  - {from: temporal, to: temporal-pg, ports: [5432]}
+  - {from: temporal, to: temporal-frontend, ports: [7233, 7243]}
+  - {from: temporal, to: temporal, ports: [6933, 6934, 6935, 6939, 7234, 7235, 7239]}
+  - {from: langfuse, to: langfuse-pg, ports: [5432]}
+  - {from: langfuse, to: redis, ports: [6379]}
+  - {from: langfuse, to: s3, ports: [8333]}
+  - {from: langfuse, to: clickhouse, ports: [8123, 9000]}
+  - {from: s3-bucket-job, to: s3, ports: [8080, 8333, 8888, 9333, 18080, 18888, 19333]}
+  - {from: clickhouse, to: clickhouse-keeper, ports: [2181]}
+  - {from: clickhouse, to: clickhouse, ports: [9000, 9001, 9009]}
+  - {from: clickhouse-keeper, to: clickhouse-keeper, ports: [9234]}
+  - {from: clickhouse-operator, to: clickhouse, ports: [9001, 9002]}
+  - {from: clickhouse-operator, to: clickhouse-keeper, ports: [2181, 9123]}
+  - {from: opensearch, to: opensearch, ports: [9200, 9300]}
+  {{- range $group, $_ := .Values.egress.allow }}
+  - {from: {{ $group }}, to: egress-{{ $group }}, ports: [3128]}
+  {{- end }}
+# API 서버는 노드 주소로 보여 파드 라벨로 고를 수 없음
+kubeAPI: [cnpg-operator, barman-plugin, clickhouse-operator{{ range $cluster, $_ := .Values.postgres.clusters }}, {{ $cluster }}-pg{{ end }}]
+webhooks: [cnpg-operator, clickhouse-operator]
+{{- end -}}

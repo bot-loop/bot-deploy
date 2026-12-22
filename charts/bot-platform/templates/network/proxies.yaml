@@ -1,0 +1,97 @@
+{{- if .Values.tags.operators }}
+{{- $script := include (print .Template.BasePath "/network/_egress-proxy.sh.tpl") . }}
+{{- $egress := .Values.egress }}
+{{- range $egress.allow.worker }}
+{{- if has . $egress.allow.guard }}
+{{- fail (printf "bot-platform: egress.allow.worker와 egress.allow.guard에 같은 호스트가 있음: %s" .) }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: egress-proxy
+  namespace: {{ .Release.Namespace }}
+data:
+  egress-proxy.sh: | {{- $script | nindent 4 }}
+{{- range $group, $hosts := $egress.allow }}
+{{- $name := printf "egress-%s" $group }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  selector: {app.kubernetes.io/name: {{ $name }}, app.kubernetes.io/instance: {{ $.Release.Name }}}
+  ports:
+    - {name: proxy, port: 3128, targetPort: 3128}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: {{ $name }}, app.kubernetes.io/instance: {{ $.Release.Name }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  replicas: {{ $egress.replicas }}
+  selector:
+    matchLabels: {app.kubernetes.io/name: {{ $name }}, app.kubernetes.io/instance: {{ $.Release.Name }}}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        app.kubernetes.io/instance: {{ $.Release.Name }}
+        app.kubernetes.io/component: egress-proxy
+      annotations:
+        checksum/egress-proxy: {{ $script | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: {{ $name }}, app.kubernetes.io/instance: {{ $.Release.Name }}}
+      containers:
+        - name: envoy
+          image: {{ include "bot-platform.image" $egress.image }}
+          command: [sh, /etc/egress-proxy/egress-proxy.sh]
+          env:
+            - {name: EGRESS_ALLOW, value: {{ join "," $hosts | quote }}}
+            - {name: EGRESS_PROXY_URL, value: {{ $egress.proxyURL | default "none" | quote }}}
+            - {name: EGRESS_NO_PROXY, value: {{ join "," $egress.noProxy | default "none" | quote }}}
+          ports:
+            - {name: proxy, containerPort: 3128}
+          readinessProbe:
+            tcpSocket: {port: proxy}
+          livenessProbe:
+            tcpSocket: {port: proxy}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: script, mountPath: /etc/egress-proxy, readOnly: true}
+      volumes:
+        - name: script
+          configMap: {name: egress-proxy}
+{{- end }}
+{{- end }}
