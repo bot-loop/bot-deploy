@@ -7,7 +7,6 @@ services:
     image: postgresql
     helm: [Cluster/runtime-pg, Cluster/ontology-pg, Cluster/temporal-pg, Cluster/langfuse-pg]
     compose: [runtime-pg, ontology-pg, temporal-pg, langfuse-pg]
-    pending: {helm: 19}
     # 시작할 때 불러오는 확장(ADR-0004). CNPG는 두 확장의 설정 값이 있으면 스스로 불러옴
     extensions: {names: [pg_stat_statements, pgaudit], pending: {helm: 21}}
   - name: temporal
