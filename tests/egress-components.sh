@@ -38,12 +38,13 @@ die() {
 kind create cluster --name "$cluster" --image "$node_image" --wait 180s || exit 1
 helm install cert-manager oci://quay.io/jetstack/charts/cert-manager --version "$(yq '.prerequisites[0].version' versions.yaml)" \
   -n cert-manager --create-namespace -f charts/cert-manager-values.yaml --wait >/dev/null || die "cert-manager"
+kubectl apply -f compose/tls/clusterissuer-local.yaml >/dev/null || die "발급자"
 
 helm install bot-platform "$chart" -n "$ns" --create-namespace -f values-local.yaml --set tags.data=false \
   --wait --timeout 5m >/dev/null || die "1단계: 운영자, 정책, 프록시"
 echo "ok 운영자와 프록시가 준비됨"
 
-# 시험용 비밀값, 인증서(#9), DB(#19). 이미 차트가 만들면 건너뜀
+# 시험용 비밀값과 DB. CNPG Cluster는 아직 차트에 없음(#19)
 yq '.secrets[].keys[].env | select(. != null)' secrets.schema.yaml | while read -r name; do
   # OpenSearch는 대소문자, 숫자, 기호가 섞인 비밀번호만 받음
   case $name in OPENSEARCH_*) prefix=Aa1- ;; *) prefix='' ;; esac
@@ -52,13 +53,6 @@ done >"$tmp/env"
 chmod 600 "$tmp/env"
 local/secrets.sh k8s --context "kind-$cluster" --env "$tmp/env" >/dev/null || die "비밀값"
 {
-  printf '%s\n' '{apiVersion: cert-manager.io/v1, kind: Issuer, metadata: {name: self}, spec: {selfSigned: {}}}' --- \
-    '{apiVersion: cert-manager.io/v1, kind: Issuer, metadata: {name: ca}, spec: {ca: {secretName: test-ca}}}' --- \
-    '{apiVersion: cert-manager.io/v1, kind: Certificate, metadata: {name: ca}, spec: {isCA: true, commonName: ca, secretName: test-ca, issuerRef: {name: self}}}'
-  for name in internode frontend web; do
-    echo '---'
-    echo "{apiVersion: cert-manager.io/v1, kind: Certificate, metadata: {name: temporal-$name}, spec: {secretName: temporal-$name-tls, dnsNames: [temporal-$name], usages: [server auth, client auth], issuerRef: {name: ca}}}"
-  done
   for name in temporal langfuse; do
     cat <<YAML
 ---
@@ -73,7 +67,7 @@ spec:
 YAML
   done
 } >"$tmp/fixtures.yaml"
-k apply -f "$tmp/fixtures.yaml" >/dev/null || die "인증서와 DB"
+k apply -f "$tmp/fixtures.yaml" >/dev/null || die "DB"
 k wait cluster --all --for=condition=Ready --timeout=5m || die "Postgres 두 인스턴스 복제"
 echo "ok Postgres가 준비됨"
 

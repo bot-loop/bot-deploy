@@ -65,6 +65,29 @@ postgres:
 
 tls:
   clusterIssuer: local-ca
+  # 인증서 이름은 Secret 이름과 같음. dnsNames마다 <이름>.<네임스페이스>[.svc[.cluster.local]]을 더함
+  certificates:
+    temporal-internode-tls:
+      dnsNames: [temporal-internode]
+      usages: [server auth, client auth]
+    temporal-frontend-tls:
+      dnsNames: [temporal-frontend]
+      usages: [server auth, client auth]
+    temporal-web-tls:
+      dnsNames: [temporal-web]
+      usages: [client auth]
+    runtime-pg-server-tls:
+      dnsNames: [runtime-pg-rw, runtime-pg-r, runtime-pg-ro]
+      usages: [server auth]
+    ontology-pg-server-tls:
+      dnsNames: [ontology-pg-rw, ontology-pg-r, ontology-pg-ro]
+      usages: [server auth]
+    temporal-pg-server-tls:
+      dnsNames: [temporal-pg-rw, temporal-pg-r, temporal-pg-ro]
+      usages: [server auth]
+    langfuse-pg-server-tls:
+      dnsNames: [langfuse-pg-rw, langfuse-pg-r, langfuse-pg-ro]
+      usages: [server auth]
 
 ingress:
   className: none

@@ -56,11 +56,11 @@ rendered:
   - {resource: NetworkPolicy/egress-proxy-external, path: "spec/egress/*/ports/*/*", why: "아웃바운드: 사내 프록시의 포트"}
   - {resource: NetworkPolicy/egress-proxy-external, path: "spec/egress/*/to/*/ipBlock/except/*", why: "아웃바운드: 사내 프록시의 사설 주소"}
   - {resource: Secret/bot-platform-s3-sftp-secret, path: "stringData/*", why: 렌더링마다 무작위. 읽는 파드 없음}
+  - {resource: "Certificate/*", path: spec/issuerRef/name, why: 인증서 발급자}
 # 아직 읽는 템플릿이 없는 오버레이 키. 템플릿을 만드는 이슈가 지움
 pending:
   - {key: postgres.storageClass, issues: [19]}
   - {key: postgres.clusters, issues: [19]}
   - {key: postgres.backup, issues: [20]}
-  - {key: tls, issues: [9]}
   - {key: ingress, issues: [11, 32, 35]}
   - {key: oidc, issues: [13, 32]}

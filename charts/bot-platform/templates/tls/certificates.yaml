@@ -1,0 +1,38 @@
+# 발급자(ClusterIssuer)는 compose/tls/clusterissuer-*.yaml로 먼저 만듦. 이름과 SAN은 compose/tls/certs.sh와 같은 값을 읽음
+# 우산 차트의 템플릿은 데이터 단계에만 둠(dp-argocd 계약)
+{{- if .Values.tags.data }}
+{{- $ns := .Release.Namespace }}
+{{- range $name, $cert := .Values.tls.certificates }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}
+spec:
+  secretName: {{ $name }}
+  # CNPG는 이 라벨이 있는 Secret의 변경만 다시 읽음
+  secretTemplate:
+    labels:
+      cnpg.io/reload: ""
+  commonName: {{ first $cert.dnsNames }}
+  duration: 2160h
+  # 만료 14일 전 경보보다 먼저 갱신해 경보가 갱신 실패를 뜻하게 함
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages: {{- toYaml $cert.usages | nindent 4 }}
+  dnsNames:
+    {{- range $host := $cert.dnsNames }}
+    - {{ $host }}
+    - {{ $host }}.{{ $ns }}
+    - {{ $host }}.{{ $ns }}.svc
+    - {{ $host }}.{{ $ns }}.svc.cluster.local
+    {{- end }}
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: {{ $.Values.tls.clusterIssuer }}
+{{- end }}
+{{- end }}

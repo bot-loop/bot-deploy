@@ -816,12 +816,44 @@
     "tls": {
       "type": "object",
       "required": [
-        "clusterIssuer"
+        "clusterIssuer",
+        "certificates"
       ],
       "additionalProperties": false,
       "properties": {
         "clusterIssuer": {
           "$ref": "#/definitions/name"
+        },
+        "certificates": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "dnsNames",
+              "usages"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "dnsNames": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/definitions/name"
+                }
+              },
+              "usages": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "enum": [
+                    "server auth",
+                    "client auth"
+                  ]
+                }
+              }
+            }
+          }
         }
       }
     },
