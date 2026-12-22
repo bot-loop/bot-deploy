@@ -1,0 +1,102 @@
+{{- /* 결정과 이유: docs/design/egress.md. 정책이 파드보다 먼저 있어야 해서 첫 단계에 둠 */ -}}
+{{- if .Values.tags.operators }}
+{{- $net := include "bot-platform.network" . | fromYaml }}
+{{- $private := list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+{{- range $name, $labels := $net.components }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-{{ $name }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels: {{- toYaml $labels | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- range $net.paths }}
+    {{- if eq .to $name }}
+    - from:
+        - podSelector:
+            matchLabels: {{- toYaml (get $net.components .from) | nindent 14 }}
+      ports:
+        {{- range .ports }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- if has $name $net.webhooks }}
+    - ports:
+        - {protocol: TCP, port: 9443}
+    {{- end }}
+  egress:
+    {{- range $net.paths }}
+    {{- if eq .from $name }}
+    - to:
+        - podSelector:
+            matchLabels: {{- toYaml (get $net.components .to) | nindent 14 }}
+      ports:
+        {{- range .ports }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- if has $name $net.kubeAPI }}
+    - to:
+        {{- range $private }}
+        - ipBlock: {cidr: {{ . }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 6443}
+    {{- end }}
+{{- end }}
+---
+# 외부로 나가는 파드는 프록시뿐. 사내 프록시와 noProxy 호스트는 사설 주소일 수 있어 그때는 사설 대역을 빼지 않음
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-proxy-external
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: egress-proxy, app.kubernetes.io/instance: {{ .Release.Name }}}}
+  policyTypes: [Egress]
+  egress:
+    {{- with .Values.egress }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: {{ if .proxyURL }}[169.254.0.0/16]{{ else }}{{ append $private "169.254.0.0/16" | toJson }}{{ end }}
+      ports:
+        {{- if .proxyURL }}
+        - {protocol: TCP, port: {{ regexFind "[0-9]+$" .proxyURL }}}
+        {{- end }}
+        {{- if or .noProxy (not .proxyURL) }}
+        - {protocol: TCP, port: 443}
+        {{- end }}
+    {{- end }}
+{{- end }}
