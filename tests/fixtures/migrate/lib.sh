@@ -14,12 +14,13 @@ need() {
   done
 }
 
-# make_chart <폴더>: 우산 차트에서 마이그레이션 템플릿만 남기고 예시 서비스 하위 차트를 넣음
+# make_chart <폴더>: 우산 차트에서 마이그레이션 템플릿과 네트워크 정책만 남기고 예시 서비스 하위 차트를 넣음
 make_chart() {
   local from=charts/bot-platform
-  mkdir -p "$1/templates" "$1/charts" &&
+  mkdir -p "$1/templates/network" "$1/charts" &&
     cp "$from/Chart.yaml" "$from/values.yaml" "$from/values.schema.json" "$1" &&
     cp -R "$from/templates/_helpers.tpl" "$from/templates/migrate" "$1/templates" &&
+    cp "$from/templates/network/_network.tpl" "$from/templates/network/policies.yaml" "$1/templates/network" &&
     cp -R "$fixtures/chart" "$1/charts/example" &&
     yq -i '.dependencies = [{"name": "example", "version": "0.1.0", "tags": ["services"]}]' "$1/Chart.yaml" &&
     yq -i -o=json '.properties.example = {"type": "object"}' "$1/values.schema.json"

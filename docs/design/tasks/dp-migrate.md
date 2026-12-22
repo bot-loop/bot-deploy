@@ -86,6 +86,7 @@
 | Compose | `compose/deploy.sh`가 마이그레이션을 먼저 돌리고 성공하면 `up` | 스크립트가 0이 아닌 코드로 끝나고 `up`을 실행하지 않음 |
 
 - 첫 설치가 두 단계에서 세 단계로 늘어남. hook은 같은 릴리스의 `Cluster`보다 먼저 돌므로 데이터 구성요소를 먼저 준비하고 서비스를 마지막에 켬. Argo CD는 이미 데이터 다음에 서비스를 동기화함
+- 기본 거부 NetworkPolicy(`docs/design/egress.md`) 아래에서 `migrate` 파드는 DNS와 `runtime-pg`, `ontology-pg`의 5432에만 닿음. hook은 같은 릴리스의 정책보다 먼저 돌므로 이 경로는 서비스가 없을 때도 첫 단계(`tags.operators`)에서 만듦
 - Compose에서 `up`만 쓰지 않는 이유: `up`은 바뀐 컨테이너를 모두 멈추고 다시 만든 뒤에 시작 단계로 넘어가고, `depends_on`은 시작 단계에서 기다림([v5.6.0의 up](https://github.com/docker/compose/blob/v5.6.0/pkg/compose/up.go), [재생성 순서](https://github.com/docker/compose/blob/v5.6.0/pkg/compose/reconcile.go)). 이 순서면 마이그레이션이 실패했을 때 옛 서비스는 이미 지워진 상태. 소스를 읽어 확인했고, 마이그레이션 반복문을 뺀 `deploy.sh`로 돌리면 `compose_failed_migration_keeps_old_service`가 실패함(구현 확인)
 - 서비스가 `migrate-<서비스>`의 완료를 기다리는 `depends_on`은 그대로 둠. 누가 `up`을 직접 실행해도 새 서비스가 옛 스키마에서 시작하지는 않음
 - Argo CD의 선택 동기화(selective sync)는 hook을 실행하지 않음([문서](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/)). 서비스 Application에는 쓰지 않음. 서비스는 필요한 열이 없으면 시작하지 않아야 함(bot-approval의 `Open`이 그렇게 함)
@@ -409,7 +410,7 @@ ENTRYPOINT ["/bot-migrate"]
 | `versions.yaml` | `images`에 `migrate`(처음 한 번)와 서비스 이미지 |
 | `compose/migrate.yaml`, `compose/services.yaml` | `migrate-install`(처음 한 번), `migrate-<서비스>`, 서비스의 `depends_on` |
 | `tools/deploy-consistency/services.yaml`, `config/migrate.schema.json` | #15의 검사가 병합돼 있으면 두 컨테이너의 짝과 위 여덟 키 |
-| `charts/bot-platform/templates/network/_network.tpl` | #10이 병합돼 있으면 `migrate` 파드에서 두 Postgres의 5432 |
+| `charts/bot-platform/templates/network/_network.tpl` | 서비스 파드가 쓰는 내부 경로. `migrate` 파드의 경로는 이미 있음 |
 
 ### 서비스 저장소가 할 일
 
@@ -497,6 +498,7 @@ MIGRATE_RELEASE=next migrate up -dir migrations
 | `renders_no_job_without_services`, `job_only_in_services_stage` | 서비스가 없거나 `tags.services=false`면 Job이 없음 |
 | `unpinned_tool_rejected`, `unknown_service_rejected`, `unknown_database_rejected` | 렌더링 거부 |
 | `databases_match_clusters` | `migrate.databases`의 호스트, 역할, Secret, DB가 CNPG `Cluster` 정의와 같음 |
+| `network_opens_only_migration_databases` | `tags.services=false`로 렌더링한 정책에서 Job 파드의 라벨로 닿는 곳이 DNS 말고는 `migrate.databases`의 두 Postgres 5432뿐이고 받는 쪽 정책도 열려 있음 |
 | `job_containers_are_restricted` | 두 컨테이너의 `securityContext`와 메모리 상한 |
 | `deploy_requires_env_file` | 인자가 없으면 종료 코드 2 |
 | `same_env_keys_in_helm_and_compose` | 두 정의의 환경 변수 키가 위 여덟 개와 같음 |
@@ -506,6 +508,7 @@ MIGRATE_RELEASE=next migrate up -dir migrations
 
 - `compose_lock_contention_keeps_old_service`(이슈의 완료 조건): 예시 서비스 v1이 자기 표에 행을 계속 넣는 상태에서 다른 연결이 표 잠금을 쥐고 v2를 배포. `deploy.sh`가 1로 끝나고, v1 컨테이너의 ID와 `StartedAt`이 그대로이며, 새 열이 없고, 잠금을 푼 뒤 행 수가 늘어야 통과. 표 잠금은 `ALTER TABLE`과 충돌하고 `INSERT`와는 충돌하지 않는 `ACCESS SHARE`(읽기 트랜잭션)를 씀
 - `kind_failed_job_keeps_old_service`는 같은 시나리오를 Helm으로 함. `helm upgrade`가 실패하고 Deployment의 이미지와 파드 UID가 그대로여야 통과
+- `kind_data_stage_enforces_policies`: 설치 2단계처럼 `tags.services=false`로 설치한 뒤 기본 거부 정책이 접속을 막기 시작하는지 확인. 뒤의 Job은 이 정책 아래에서 돎
 
 ### 작성 규칙
 
@@ -515,7 +518,7 @@ MIGRATE_RELEASE=next migrate up -dir migrations
 - Compose 시나리오는 `compose/`의 사본에서 돎. 사본의 `include`를 `postgres.yaml`과 `migrate.yaml`로 줄이고, `runtime-pg` 말고 다른 Postgres를 지우고, `migrate.yaml`을 예시 서비스로 바꿔 사본의 `deploy.sh`를 실행. `deploy.sh`에 테스트용 인자를 두지 않음
 - 프로젝트 이름은 셸의 `COMPOSE_PROJECT_NAME`으로 따로 줌. 끝나면 이 프로젝트의 컨테이너와 볼륨, 만든 이미지만 지움
 - 비밀값과 예시 파일은 `out/` 아래 임시 폴더에 둠. 맥의 컨테이너 VM은 `/var/folders`를 공유하지 않을 수 있음
-- `tests/migrate-kind.sh`: kind 클러스터를 만들고 Postgres `Deployment` 하나와, 우산 차트 사본에서 하위 차트와 `validate.yaml`을 빼고 예시 서비스 하위 차트를 넣은 차트를 설치. 이 테스트는 CI에서 돌리고 로컬은 자원이 될 때만
+- `tests/migrate-kind.sh`: kind 클러스터를 만들고 Postgres `Deployment` 하나와, 우산 차트 사본에서 마이그레이션 템플릿과 네트워크 정책만 남기고 예시 서비스 하위 차트를 넣은 차트를 설치. 이 테스트는 CI에서 돌리고 로컬은 자원이 될 때만
 - `ok <이름>`이나 `FAIL <이름>`을 출력하고 끝까지 실행한 뒤 실패가 있으면 1로 끝남. 건너뛰기 분기를 두지 않음
 
 ## 파일별 변경
@@ -530,9 +533,11 @@ MIGRATE_RELEASE=next migrate up -dir migrations
 | `images/migrate/Dockerfile` | 위 내용 |
 | `charts/bot-platform/templates/migrate/job.yaml` | 위 템플릿 |
 | `charts/bot-platform/values.yaml`, `values.schema.json` | `migrate` 키 |
+| `charts/bot-platform/templates/network/_network.tpl` | `migrate` 파드 → 두 Postgres 5432 |
 | `compose/migrate/base.yaml`, `compose/migrate.yaml`, `compose/deploy.sh` | 위 내용. `deploy.sh`는 실행 권한 |
 | `tests/migrate.sh`, `tests/migrate-kind.sh` | 위 테스트. 실행 권한 |
 | `tests/fixtures/migrate/` | 두 스크립트가 함께 쓰는 `lib.sh`, 예시 서비스의 코드와 `Dockerfile`(셸 없는 이미지), 하위 차트, `migrate.yaml`, kind용 `postgres.yaml`, SQL. 이미지 `vN`은 마이그레이션을 `0001`부터 N개 가지고 `v3`의 `0003`은 거부되는 파일 |
+| `tests/egress.sh` | 서비스가 없으면 Job 파드도 없으므로 `allow-migrate`는 「맞는 파드가 없음」 검사에서 뺌. 라벨은 `tests/migrate.sh`가 대조 |
 | `tests/schema.sh` | `versions_match_rendered_images`가 `postgres.image`처럼 `migrate.image`도 더함. `tag`가 비어 있으면 더하지 않음 |
 | `.github/workflows/ci.yml`, `.github/workflows/migrate-image.yml` | 아래 CI, 위 발행 |
 | `docs/design/tasks/dp-umbrella.md` | 「설치 명령」을 세 단계로. 「서비스 차트 추가」에 이 문서 링크 |
@@ -556,7 +561,7 @@ helm upgrade bot-platform charts/bot-platform -n bot-platform -f values-local.ya
 |---|---|---|
 | `charts/bot-platform/values.yaml`, `values.schema.json` | #9, #10, #13, #19 | 루트 키 `migrate`만 |
 | `tests/schema.sh` | #10 | `migrate.image` 줄만 |
-| `charts/bot-platform/templates/network/_network.tpl` | #10 | 두 PR 가운데 뒤에 병합되는 쪽이 `migrate` 파드 → `runtime-pg`, `ontology-pg` 5432를 더함. 파드 라벨은 위 템플릿의 `name`과 `instance` |
+| `charts/bot-platform/templates/network/_network.tpl` | #10 | #10이 먼저 병합돼 이 작업이 `migrate` 파드 → `runtime-pg`, `ontology-pg` 5432를 더함. 파드 라벨은 위 템플릿의 `name`과 `instance` |
 | `compose/postgres/entrypoint.sh`, `compose/postgres.yaml` | #24, #28 | 고치지 않음 |
 | `.github/workflows/ci.yml`, `README.md` | 여러 작업 | 자기 작업 이름과 절만 더함 |
 | `local/up.sh` | #6 | 고치지 않음. #6이 `up` 대신 `compose/deploy.sh`를 부름 |

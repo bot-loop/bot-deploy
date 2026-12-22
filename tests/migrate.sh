@@ -21,6 +21,7 @@ tag=t$$
 export COMPOSE_PROJECT_NAME=migrate-test-$$
 site=$tmp/site
 db_container=migrate-test-db-$$
+network=charts/bot-platform/templates/network
 
 dc() { docker compose --env-file "$site/env/local.env" --env-file "$site/test.env" -f "$site/compose/compose.yaml" "$@"; }
 
@@ -71,6 +72,52 @@ renders_no_job_without_services() {
   helm template bot-platform charts/bot-platform -n bot-platform -f values-local.yaml >"$tmp/real.yaml" || return 1
   is '' "$(migrate_jobs "$tmp/real.yaml")"
 }
+# hook이 돌기 전 단계(tags.services=false)에 정책이 있고, Job 파드가 DNS 말고는 두 Postgres에만 닿음
+network_opens_only_migration_databases() {
+  local want
+  helm template bot-platform charts/bot-platform -n bot-platform -f values-local.yaml \
+    --set tags.services=false >"$tmp/data-stage.yaml" || return 1
+  yq -o=json -I0 'select(.kind == "NetworkPolicy")' "$tmp/data-stage.yaml" >"$tmp/policies.json"
+  job '.spec.template.metadata.labels' | yq -o=json >"$tmp/labels.json"
+  PYTHONUTF8=1 python3 - "$tmp/policies.json" "$tmp/labels.json" >"$tmp/reach" <<'PY' || return 1
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    policies = [json.loads(line)["spec"] for line in f]
+with open(sys.argv[2], encoding="utf-8") as f:
+    job = json.load(f)
+
+
+def rules(pod, direction):
+    for p in policies:
+        if (p["podSelector"].get("matchLabels") or {}).items() <= pod.items():
+            yield from p.get(direction) or []
+
+
+def ports(rule):
+    return {p["port"] for p in rule.get("ports") or [{"port": "모든 포트"}]}
+
+
+for rule in rules(job, "egress"):
+    for peer in rule.get("to") or [{}]:
+        if "namespaceSelector" in peer:  # allow-dns
+            continue
+        target = (peer.get("podSelector") or {}).get("matchLabels")
+        if not target:
+            print("파드 라벨로 고르지 않은 대상", peer)
+            continue
+        accepted = set()
+        for r in rules(target, "ingress"):
+            if any("podSelector" in p and (p["podSelector"].get("matchLabels") or {}).items() <= job.items()
+                   for p in r.get("from") or []):
+                accepted |= ports(r)
+        for port in sorted(ports(rule), key=str):
+            print(*target.values(), port, *([] if port in accepted else ["받는 쪽이 막음"]))
+PY
+  want=$(yq '.migrate.databases[].host | sub("-rw$", "") + " 5432"' charts/bot-platform/values.yaml | sort)
+  is "$want" "$(sort "$tmp/reach")"
+}
 job_only_in_services_stage() {
   is migrate-example "$(migrate_jobs "$tmp/rendered.yaml")" || return 1
   render "${service_values[@]}" "${tool_values[@]}" --set tags.services=false >"$tmp/off.yaml" || return 1
@@ -109,7 +156,8 @@ unknown_database_rejected() {
 # make_site <폴더>: 규칙 검사에 필요한 파일의 사본. migrate.yaml은 예시 서비스
 make_site() {
   mkdir -p "$1/tests" && cp -R compose env versions.yaml "$1" && cp tests/compose.sh "$1/tests" &&
-    cp "$fixtures/migrate.yaml" "$1/compose/migrate.yaml"
+    cp "$fixtures/migrate.yaml" "$1/compose/migrate.yaml" &&
+    mkdir -p "$1/$network" && cp "$network/_egress-proxy.sh.tpl" "$1/$network"
 }
 
 compose_fixture_passes_rules() {
@@ -229,10 +277,10 @@ deploy_requires_env_file() {
 }
 
 make_chart "$tmp/chart" && render_fixture || exit 2
-run renders_no_job_without_services databases_match_clusters job_only_in_services_stage job_is_blocking_hook \
-  job_uses_service_image job_containers_are_restricted unpinned_tool_rejected unknown_service_rejected \
-  unknown_database_rejected compose_fixture_passes_rules same_env_keys_in_helm_and_compose \
-  deploy_requires_env_file go_db_tests \
+run renders_no_job_without_services databases_match_clusters network_opens_only_migration_databases \
+  job_only_in_services_stage job_is_blocking_hook job_uses_service_image job_containers_are_restricted \
+  unpinned_tool_rejected unknown_service_rejected unknown_database_rejected compose_fixture_passes_rules \
+  same_env_keys_in_helm_and_compose deploy_requires_env_file go_db_tests \
   compose_first_install compose_lock_contention_keeps_old_service compose_new_service_runs_after_success \
   old_service_runs_on_new_schema compose_failed_migration_keeps_old_service
 finish

@@ -72,6 +72,25 @@ identity() {
       -o jsonpath='{range .items[*]}{.metadata.uid}{" "}{.status.containerStatuses[0].restartCount}{end}'
 }
 
+# 정책이 막는 접속. runtime-pg 파드에서 CoreDNS의 지표 포트로
+reaches_metrics() {
+  local ip
+  ip=$(kubectl -n kube-system get pods -l k8s-app=kube-dns -o jsonpath='{.items[0].status.podIP}') && [ -n "$ip" ] &&
+    k exec deploy/runtime-pg -- timeout 3 bash -c "</dev/tcp/$ip/9153"
+}
+metrics_blocked() {
+  local out
+  out=$(reaches_metrics 2>&1) && return 1
+  grep -qF 'exit code 124' <<<"$out"
+}
+
+# 설치 2단계. 기본 거부 정책이 실제로 막기 시작한 뒤에 서비스를 켜야 Job의 경로를 확인한 것이 됨
+kind_data_stage_enforces_policies() {
+  reaches_metrics || { echo "정책 전에는 닿아야 함"; return 1; }
+  helm upgrade --install bot-platform "$tmp/chart" -n "$ns" "${service_values[@]}" --set tags.services=false \
+    --wait --timeout 180s && wait_until 60 "정책 적용" metrics_blocked
+}
+
 kind_first_install() { deploy v1 && writes "note = 'v1'"; }
 
 hold_lock() {
@@ -94,5 +113,6 @@ kind_failed_job_keeps_old_service() {
 
 kind_new_service_runs_after_success() { deploy v2 && has_source_column && writes "source = 'v2'"; }
 
-run kind_cluster_ready kind_first_install kind_failed_job_keeps_old_service kind_new_service_runs_after_success
+run kind_cluster_ready kind_data_stage_enforces_policies kind_first_install kind_failed_job_keeps_old_service \
+  kind_new_service_runs_after_success
 finish
