@@ -33,9 +33,9 @@ issue() {
   printf '%s\n' basicConstraints=critical,CA:FALSE keyUsage=critical,digitalSignature extendedKeyUsage=serverAuth \
     "subjectAltName=DNS:$host" authorityKeyIdentifier=keyid >"$tmp/ext"
   openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=edge-tls \
-    -keyout "$tmp/tls.key" -out "$tmp/csr" 2>"$tmp/log" &&
-    openssl x509 -req -in "$tmp/csr" -CA "$dir/ca.crt" -CAkey "$dir/ca.key" -days "$days" \
-      -extfile "$tmp/ext" -out "$tmp/tls.crt" 2>"$tmp/log" || { cat "$tmp/log" >&2; return 1; }
+    -keyout "$tmp/tls.key" -out "$tmp/csr" 2>/dev/null
+  openssl x509 -req -in "$tmp/csr" -CA "$dir/ca.crt" -CAkey "$dir/ca.key" -days "$days" \
+    -extfile "$tmp/ext" -out "$tmp/tls.crt"
   verify "$tmp" 0 >&2
   mkdir -p "$dir/edge-tls"
   cp "$tmp/tls.crt" "$tmp/tls.key" "$dir/edge-tls/"

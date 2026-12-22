@@ -3,7 +3,8 @@
 # 사용법: tests/ingress.sh                 전체. docker, kind, 레지스트리 접속이 필요. 만든 컨테이너와 클러스터는 끝나면 지움
 #         tests/ingress.sh github-ranges   허용 목록을 GitHub이 공개한 웹훅 발신 대역과 대조. gh가 필요
 # 테스트 함수는 마지막 run 줄에서 이름으로 부름
-# shellcheck disable=SC2329
+# 작은따옴표 안의 $는 yq 변수
+# shellcheck disable=SC2016,SC2329
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
@@ -299,7 +300,8 @@ flood() {
 
 limits_request_rate_per_path() {
   # 목록 밖 요청은 제한량을 쓰지 않고 거부됨
-  flood "$outsider" /webhooks/github && [ "$(cat "$tmp/flood")" = "403 1000" ] || { cat "$tmp/flood"; return 1; }
+  flood "$outsider" /webhooks/github || return 1
+  [ "$(cat "$tmp/flood")" = "403 1000" ] || { cat "$tmp/flood"; return 1; }
   flood "$github_ip" /webhooks/github || return 1
   send 202 "$jira_ip" /webhooks/jira || return 1
   cat "$tmp/flood"
@@ -344,10 +346,13 @@ helm_proxy_serves() {
     "spec": {"containers": [{"name": "gateway", "image": strenv(IMAGE), "args": ["--config-yaml", strenv(STUB)]}]}}' \
     >"$tmp/gateway.yaml"
   kubectl create namespace "$ns" && kubectl -n "$ns" apply -f "$tmp/gateway.yaml" -f "$tmp/apply.yaml" &&
-    kubectl -n "$ns" expose pod gateway --port 8080 &&
-    kubectl -n "$ns" wait --for=condition=Ready pod/gateway --timeout=120s &&
-    kubectl -n "$ns" rollout status deployment/edge-proxy --timeout=120s ||
-    { kubectl -n "$ns" describe pods; kubectl -n "$ns" logs deployment/edge-proxy; return 1; }
+    kubectl -n "$ns" expose pod gateway --port 8080 || return 1
+  if ! kubectl -n "$ns" wait --for=condition=Ready pod/gateway --timeout=120s ||
+    ! kubectl -n "$ns" rollout status deployment/edge-proxy --timeout=120s; then
+    kubectl -n "$ns" describe pods
+    kubectl -n "$ns" logs deployment/edge-proxy
+    return 1
+  fi
   kubectl -n "$ns" port-forward --address 127.0.0.1 service/edge-proxy :http >"$tmp/forward" 2>&1 &
   forward_pid=$!
   until port=$(sed -n 's/^Forwarding from 127.0.0.1:\([0-9]*\) .*/\1/p' "$tmp/forward") && [ -n "$port" ]; do
@@ -368,7 +373,7 @@ helm_proxy_serves() {
 
 # connects <대상>: 그 파드에서 API 서버로 연결되는지
 connects() {
-  # shellcheck disable=SC2016  # 파드의 환경 변수
+  # $KUBERNETES_SERVICE_HOST는 파드의 환경 변수
   kubectl -n "$ns" exec "$1" -- timeout 3 bash -c 'exec 3<>"/dev/tcp/$KUBERNETES_SERVICE_HOST/443"' 2>/dev/null
 }
 

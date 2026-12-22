@@ -606,7 +606,7 @@ configs:
 | `env_keys_used_or_pending` | Compose가 읽는 키는 모두 env에 있음. env에만 있는 키는 「뒤 작업이 읽는 키」 표의 목록 안에 있음. 목록의 키를 읽기 시작해도 실패하지 않음 |
 | `variables_are_required` | Compose가 읽는 변수는 모두 `${이름:?}` 형식 |
 | `company_blank_keys_match_site` | `company.env`의 빈 키와 예시 파일의 키가 같음 |
-| `company_without_site_rejected` | 예시 파일 없이 실패하고 stderr에 `RUNTIME_PG_DATA is missing a value`가 있음 |
+| `company_without_site_rejected` | 예시 파일 없이 실패하고 stderr의 `required variable <키> is missing a value`가 빈 키 가운데 하나를 가리킴 |
 | `service_defined_once` | `compose/*.yaml` 전체에서 서비스 이름이 겹치지 않음 |
 | `networks_in_root_only` | 최상위 `networks`가 `compose.yaml`에만 있음 |
 | `no_dotenv_in_compose_dir` | `compose/.env`가 없음 |

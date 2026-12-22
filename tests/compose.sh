@@ -241,7 +241,7 @@ ui() {
 }
 
 proxy_port() {
-  printf 'services:\n  proxy:%s\n    ports: !override [%s]\n' "$good" "$1"
+  printf 'services: {proxy: {ports: !override [%s]}}\n' "$1"
 }
 
 rules_pass_local() { render "${local_args[@]}" >"$tmp/local.json" && rules "$tmp/local.json"; }
@@ -461,7 +461,10 @@ company_without_site_rejected() {
     echo "렌더링이 성공함"
     return 1
   fi
-  grep -qF 'RUNTIME_PG_DATA is missing a value' "$tmp/err" || { cat "$tmp/err"; return 1; }
+  # 어느 빈 키를 먼저 알리는지는 Compose가 서비스를 읽는 순서에 달림
+  local key
+  key=$(sed -nE 's/.*required variable ([A-Z0-9_]+) is missing a value.*/\1/p' "$tmp/err")
+  grep -qxF "$key=" env/company.env || { cat "$tmp/err"; return 1; }
 }
 
 service_defined_once() {
