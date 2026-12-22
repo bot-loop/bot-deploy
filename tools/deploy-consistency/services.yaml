@@ -1,0 +1,87 @@
+# Helm과 Compose에서 이미지와 환경 변수 키가 같아야 하는 컨테이너의 짝(tools/deploy-consistency)
+# helm: <kind>/<이름>/<컨테이너>. 컨테이너가 없는 리소스는 <kind>/<이름>. *는 / 사이 한 마디. compose: 서비스 이름
+# image: versions.yaml의 name. 환경 변수 키와 형식은 config/<name>.schema.json
+# pending: 아직 정의가 없는 쪽과 그것을 만드는 이슈. 정의를 만든 PR이 지움
+services:
+  - name: postgres
+    image: postgresql
+    helm: [Cluster/runtime-pg, Cluster/ontology-pg, Cluster/temporal-pg, Cluster/langfuse-pg]
+    compose: [runtime-pg, ontology-pg, temporal-pg, langfuse-pg]
+    pending: {helm: 19}
+    # 시작할 때 불러오는 확장(ADR-0004). CNPG는 두 확장의 설정 값이 있으면 스스로 불러옴
+    extensions: {names: [pg_stat_statements, pgaudit], pending: {helm: 21}}
+  - name: temporal
+    image: server
+    helm:
+      - Deployment/bot-platform-temporal-frontend/temporal-frontend
+      - Deployment/bot-platform-temporal-history/temporal-history
+      - Deployment/bot-platform-temporal-matching/temporal-matching
+      - Deployment/bot-platform-temporal-worker/temporal-worker
+    compose: [temporal]
+  - name: temporal-schema
+    image: admin-tools
+    helm:
+      - Job/bot-platform-temporal-schema-*/manage-schema-default-store
+      - Job/bot-platform-temporal-schema-*/manage-schema-visibility-store
+    compose: [temporal-schema]
+  - name: temporal-ui
+    image: ui
+    helm: [Deployment/bot-platform-temporal-web/temporal-web]
+    compose: [temporal-ui]
+  - name: opensearch
+    image: opensearch
+    helm: [StatefulSet/opensearch-cluster-master/opensearch]
+    compose: [opensearch]
+  - name: otel-collector
+    image: opentelemetry-collector-contrib
+    helm: [Deployment/bot-platform-otel-collector/otel-collector]
+    compose: [otel-collector]
+    pending: {compose: 13}
+  - name: langfuse-web
+    image: langfuse
+    helm: [Deployment/bot-platform-langfuse-web/langfuse-web]
+    compose: [langfuse-web]
+    pending: {compose: 13}
+  - name: langfuse-worker
+    image: langfuse-worker
+    helm: [Deployment/bot-platform-langfuse-worker/langfuse-worker]
+    compose: [langfuse-worker]
+    pending: {compose: 13}
+  - name: clickhouse
+    image: clickhouse-server
+    helm: [ClickHouseCluster/bot-platform-langfuse]
+    compose: [clickhouse]
+    pending: {compose: 13}
+  - name: clickhouse-keeper
+    image: clickhouse-keeper
+    helm: [KeeperCluster/bot-platform-langfuse]
+    compose: [clickhouse-keeper]
+    pending: {compose: 13}
+  - name: valkey
+    image: valkey
+    helm: [Deployment/bot-platform-redis/bot-platform-redis]
+    compose: [valkey]
+    pending: {compose: 13}
+  - name: seaweedfs
+    image: seaweedfs
+    helm: [Deployment/bot-platform-s3-all-in-one/seaweedfs]
+    compose: [seaweedfs]
+    pending: {compose: 13}
+  - name: egress-proxy
+    image: envoy
+    helm: [Deployment/egress-gateway/envoy, Deployment/egress-worker/envoy, Deployment/egress-outbox/envoy, Deployment/egress-guard/envoy]
+    compose: [egress-gateway, egress-worker, egress-outbox, egress-guard]
+
+# 한 대상에만 있는 컨테이너. 이미지만 versions.yaml과 비교
+single:
+  - {helm: Deployment/bot-platform-cloudnative-pg/manager, image: cloudnative-pg, why: 쿠버네티스 운영자}
+  - {helm: Deployment/bot-platform-plugin-barman-cloud/barman-cloud, image: plugin-barman-cloud, why: 쿠버네티스 운영자의 플러그인}
+  - {helm: Deployment/bot-platform-clickhouse-operator-controller-manager/manager, image: clickhouse-operator, why: 쿠버네티스 운영자}
+  - {helm: Deployment/bot-platform-temporal-admintools/admin-tools, image: admin-tools, why: 사람이 들어가 쓰는 도구 파드}
+  - {helm: Job/bot-platform-temporal-schema-*/done, image: admin-tools, why: 스키마 초기화 컨테이너 뒤에 끝나는 빈 컨테이너}
+  - {helm: StatefulSet/opensearch-cluster-master/fsgroup-volume, image: busybox, why: 볼륨 소유자를 바꾸는 초기화 컨테이너}
+  - {helm: StatefulSet/opensearch-cluster-master/configfile, image: opensearch, why: 설정 파일을 만드는 초기화 컨테이너}
+  - {helm: Deployment/bot-platform-redis/bot-platform-redis-init, image: valkey, why: 설정 파일을 만드는 초기화 컨테이너}
+  - {helm: Job/bot-platform-bucket-hook/post-install-job, image: seaweedfs, why: 버킷을 만드는 설치 훅}
+  - {compose: secrets-owner, image: busybox, why: 비밀값 파일의 소유자를 맞춤. 쿠버네티스는 Secret 볼륨이 맡음}
+  - {compose: pgbouncer, image: pgbouncer, why: 쿠버네티스는 CNPG Pooler(#25)}

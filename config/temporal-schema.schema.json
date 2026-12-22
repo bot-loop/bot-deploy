@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "temporal-schema 환경 변수",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "SQL_PLUGIN": {"type": "string", "enum": ["postgres12"]},
+    "SQL_HOST": {"type": "string", "pattern": "^[A-Za-z0-9.-]+$"},
+    "SQL_PORT": {"type": "string", "pattern": "^[0-9]+$"},
+    "SQL_DATABASE": {"type": "string", "enum": ["temporal", "temporal_visibility"], "x-only": "helm", "x-why": "Compose는 한 컨테이너가 DB 둘을 차례로 처리하며 시작 명령에서 정함"},
+    "SQL_USER": {"type": "string", "pattern": "."},
+    "SQL_PASSWORD": {"type": "string", "x-runtime": true}
+  }
+}

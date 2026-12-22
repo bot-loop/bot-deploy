@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "opensearch 환경 변수",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "node.name": {"type": "string", "pattern": "^[A-Za-z0-9.-]+$"},
+    "cluster.initial_master_nodes": {"type": "string", "pattern": "^([a-z0-9-]+,)+$"},
+    "discovery.seed_hosts": {"type": "string", "pattern": "^[A-Za-z0-9.-]+$"},
+    "cluster.name": {"type": "string", "pattern": "^[A-Za-z0-9.-]+$"},
+    "network.host": {"type": "string", "pattern": "^[A-Za-z0-9.-]+$"},
+    "OPENSEARCH_JAVA_OPTS": {"type": "string", "pattern": "^-Xms[0-9]+[mg] -Xmx[0-9]+[mg]$"},
+    "node.roles": {"type": "string", "pattern": "^([a-z_]+,)+$"},
+    "OPENSEARCH_INITIAL_ADMIN_PASSWORD": {"type": "string", "x-runtime": true}
+  }
+}
