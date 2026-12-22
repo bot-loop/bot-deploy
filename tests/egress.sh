@@ -328,7 +328,8 @@ compose_target_is_up() { reaches outside "$target_ip" 443; }
 compose_worker_has_no_direct_route() {
   blocked worker "$target_ip" 443 || return 1
   local out
-  out=$(at outside 'ip route') && grep -q '^default ' <<<"$out" || { echo "대조 실패: $out"; return 1; }
+  out=$(at outside 'ip route') || return 1
+  grep -q '^default ' <<<"$out" || { echo "대조 실패: $out"; return 1; }
   out=$(at worker 'ip route') || return 1
   ! grep '^default ' <<<"$out"
 }
