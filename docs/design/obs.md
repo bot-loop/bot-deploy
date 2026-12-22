@@ -117,7 +117,7 @@ tests/obs-live.sh   # Compose로 실제 기동. 메모리 6GiB쯤 필요. CI의 
 ## 확인 못 한 것
 
 - 사내 쿠버네티스 클러스터에서의 기동. kind에서만 확인함
-- SSO 로그인과 첫 관리자 지정. 화면으로 들어오는 경로(#11)와 `langfuse-web`에서 IdP로 나가는 경로가 필요함. 뒤의 경로는 쿠버네티스의 `default-deny`와 Compose의 `internal` 네트워크가 막고 있고 아직 없음
+- SSO 로그인과 첫 관리자 지정. 화면으로 들어오는 경로와 `langfuse-web`에서 IdP로 나가는 경로가 둘 다 아직 없음. 바깥 프록시는 웹훅만 받고([웹훅 인바운드](ingress.md)), 나가는 쪽은 쿠버네티스의 `default-deny`와 Compose의 `internal` 네트워크가 막음
 - 실제 Slack 웹훅으로 보내는 알림. 시험용 서버까지 확인함
 - ClickHouse `system` 로그 테이블이 늘어나는 양
 - 사내 트래픽에서 큐 4GiB가 버티는 시간

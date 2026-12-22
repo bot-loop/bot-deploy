@@ -63,6 +63,10 @@ services:
     image: langfuse-worker
     helm: [Deployment/bot-platform-obs-daily/obs-daily]
     compose: [obs-daily]
+  - name: edge-proxy
+    image: envoy
+    helm: [Deployment/edge-proxy/envoy]
+    compose: [proxy]
   - name: egress-proxy
     image: envoy
     helm: [Deployment/egress-gateway/envoy, Deployment/egress-worker/envoy, Deployment/egress-outbox/envoy, Deployment/egress-guard/envoy, Deployment/egress-obs/envoy]

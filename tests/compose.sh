@@ -254,7 +254,7 @@ ui() {
 }
 
 proxy_port() {
-  printf 'services:\n  proxy:%s\n    ports: !override [%s]\n' "$good" "$1"
+  printf 'services: {proxy: {ports: !override [%s]}}\n' "$1"
 }
 
 rules_pass_local() { render "${local_args[@]}" >"$tmp/local.json" && rules "$tmp/local.json"; }
@@ -452,7 +452,7 @@ env_has_no_secret_keys() {
 }
 
 # 아직 읽는 Compose 파일이 없어도 되는 키. 읽는 이슈는 계약 문서의 「뒤 작업이 읽는 키」 표
-pending='PROXY_BIND_ADDRESS PROXY_HTTPS_PORT WEBHOOK_HOST TEMPORAL_HOST CODEC_HOST
+pending='TEMPORAL_HOST CODEC_HOST
 OIDC_ADMIN_GROUP OIDC_VIEWER_GROUP
 POSTGRES_BACKUP_ENDPOINT_URL POSTGRES_BACKUP_BUCKET POSTGRES_BACKUP_RETENTION_DAYS'
 
