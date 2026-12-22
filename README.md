@@ -12,9 +12,10 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `versions.yaml` | 차트·이미지·Postgres·Temporal 버전 고정 표 | 있음 |
 | `charts/cert-manager-values.yaml` | 먼저 설치하는 cert-manager의 고정값 | 있음 |
 | `tools/images.sh` | `versions.yaml`에서 뽑은 이미지 목록 | 있음 |
-| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
+| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `egress.sh`(아웃바운드 허용 목록, 프록시와 정책을 띄운 접속 확인), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
 | `values-company.yaml`, `values-local.yaml` | 두 대상에서 다른 Helm 값([계약](docs/design/tasks/dp-values.md)) | 있음 |
-| `compose/`, `env/company.env`, `env/local.env` | Compose 파일과 환경별 값([계약](docs/design/tasks/dp-compose.md)). 관측, 프록시, 아웃바운드, 마이그레이션 파일은 비어 있음 | 일부 있음 |
+| `compose/`, `env/company.env`, `env/local.env` | Compose 파일과 환경별 값([계약](docs/design/tasks/dp-compose.md)). 관측, 프록시, 마이그레이션 파일은 비어 있음 | 일부 있음 |
+| `egress-allow.yaml` | 구성요소별 외부 호스트 허용 목록([아웃바운드와 네트워크 정책](docs/design/egress.md)) | 있음 |
 | `values-diff-allow.yaml`, `tools/values-diff` | 환경별 값 차이 허용 목록과 검사기. Helm·Compose 이미지와 설정 키 일치 검사 | 일부 있음(Helm 값 키, 렌더링 허용 목록) |
 | `argocd/` | 사내 Argo CD Application. 동기화 단계, 버전 올림, 되돌림([계약](docs/design/tasks/dp-argocd.md)) | 있음. 적용은 못 해 봄 |
 | `secrets.schema.yaml` | Secret 이름·키 목록([비밀값](docs/design/secrets.md)) | 있음 |
@@ -81,6 +82,15 @@ PG_INIT=allow docker compose --env-file env/company.env --env-file env/company.p
 - 포트는 `proxy`만 열 수 있음. 다른 서비스는 `docker compose exec`로 들어감
 - Temporal에 Authorizer가 없어(#34) 아직 사내에 배포하지 않음
 
+## 아웃바운드
+
+봇 서비스는 구성요소별 프록시(`egress-<구성요소>:3128`)로만 나가고, 프록시는 `egress-allow.yaml`의 호스트만 통과시킨다. 구조와 새 서비스를 더하는 방법은 [아웃바운드와 네트워크 정책](docs/design/egress.md)에 있다.
+
+```sh
+tests/egress.sh static    # 목록 대조와 렌더링
+tests/egress.sh           # 전부. docker, crane, kind, kubectl이 필요. 만든 컨테이너와 클러스터는 끝나면 지움
+```
+
 ## 비밀값
 
 `.env`(git 밖, 권한 0600)에서 비밀값 파일이나 Secret을 만든다. 변수 이름, 사내 시크릿 저장소 연동은 [비밀값](docs/design/secrets.md)에 있다.
@@ -115,7 +125,7 @@ local/preload.sh --kind <클러스터>       # kind 노드에 적재
 - 레플리카·인스턴스 수와 자원, 보관 기간
 - 도메인과 인증서 발급자(사내 CA, 로컬 자체 서명)
 - 비밀값 출처(사내 시크릿 저장소나 서버의 0600 파일, 로컬 `.env`)
-- 아웃바운드(사내 프록시·허용 목록, 로컬 직접)
+- 아웃바운드(허용 목록 프록시 다음에 사내는 회사 프록시, 로컬은 직접)
 - IdP(사내 SSO, 로컬 개발용 OIDC)
 
 이 밖의 키가 다르면 CI가 실패한다.

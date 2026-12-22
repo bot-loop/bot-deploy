@@ -58,6 +58,7 @@ always_ok = re.compile(r"(^|;|\|\||\n)\s*((/usr)?/bin/)?(true|:|exit\s+0)\s*;?\s
 pg_dirs = ("/var/lib/postgresql/data", "/var/lib/postgresql/wal")
 sockets = ("/run/docker.sock", "/var/run/docker.sock")
 errors = []
+proxies = {n for n in project.get("networks") or {} if n.startswith("egress-")}
 
 waited = {name for s in services.values() for name, d in (s.get("depends_on") or {}).items()
           if d["condition"] == "service_completed_successfully"}
@@ -146,6 +147,15 @@ for name, s in services.items():
         bad("네트워크를 지정하지 않음")
     if "edge" in networks and name != "proxy":
         bad("edge 네트워크는 proxy만")
+    # egress-<구성요소> 프록시만 바깥 경로(egress)를 갖고 자기 네트워크 하나에서만 요청을 받음
+    own = {n for n in networks if n.startswith("egress-")}
+    if name in proxies:
+        if set(networks) != {"egress", name}:
+            bad(f"프록시의 네트워크는 egress와 {name}만")
+    elif "egress" in networks:
+        bad("egress 네트워크는 egress-* 프록시만")
+    elif len(own) > 1:
+        bad(f"egress-* 네트워크가 둘 이상: {', '.join(sorted(own))}")
 
     if "build" in s or s.get("image") not in pinned:
         bad(f"versions.yaml에 없는 이미지: {'build' if 'build' in s else s.get('image')}")
@@ -184,7 +194,7 @@ for name, s in services.items():
             bad(f"bot-platform.config 라벨이 설정 내용과 다름. 기대값 {want}")
 
 for name, network in (project.get("networks") or {}).items():
-    if name != "edge" and not network.get("internal"):
+    if name not in ("edge", "egress") and not network.get("internal"):
         errors.append(f"네트워크 {name}: internal 아님")
 
 for line in errors:
@@ -300,6 +310,15 @@ temporal-ui: depends_on pgbouncer: 헬스 조건 없음'
 }
 rejects_external_network() { rejects 'networks: {data: {internal: false}}' '네트워크 data: internal 아님'; }
 rejects_edge() { ui 'networks: {edge: {}}' 'edge 네트워크는 proxy만'; }
+rejects_external_network_on_service() { ui 'networks: {egress: {}}' 'egress 네트워크는 egress-* 프록시만'; }
+rejects_two_egress_networks() {
+  ui 'networks: {egress-worker: {}, egress-guard: {}}' 'egress-* 네트워크가 둘 이상: egress-guard, egress-worker'
+}
+accepts_one_egress_network() { accepts 'services: {temporal-ui: {networks: {egress-worker: {}}}}'; }
+rejects_shared_egress_proxy() {
+  rejects 'services: {egress-worker: {networks: {app: {}}}}' \
+    'egress-worker: 프록시의 네트워크는 egress와 egress-worker만'
+}
 rejects_default_network() {
   ui 'networks: !reset null' '네트워크를 지정하지 않음
 네트워크 default: internal 아님'
@@ -427,7 +446,7 @@ env_has_no_secret_keys() {
 
 # 아직 읽는 Compose 파일이 없어도 되는 키. 읽는 이슈는 계약 문서의 「뒤 작업이 읽는 키」 표
 pending='PROXY_BIND_ADDRESS PROXY_HTTPS_PORT WEBHOOK_HOST TEMPORAL_HOST CODEC_HOST LANGFUSE_URL
-OIDC_ISSUER_URL OIDC_ADMIN_GROUP OIDC_VIEWER_GROUP EGRESS_PROXY_URL EGRESS_NO_PROXY
+OIDC_ISSUER_URL OIDC_ADMIN_GROUP OIDC_VIEWER_GROUP
 POSTGRES_BACKUP_ENDPOINT_URL POSTGRES_BACKUP_BUCKET POSTGRES_BACKUP_RETENTION_DAYS
 OTEL_COLLECTOR_CPUS OTEL_COLLECTOR_MEMORY OTEL_COLLECTOR_DATA
 LANGFUSE_WEB_CPUS LANGFUSE_WEB_MEMORY LANGFUSE_WORKER_CPUS LANGFUSE_WORKER_MEMORY
@@ -507,7 +526,8 @@ for t in rules_pass_local rules_pass_company \
   rejects_proxy_port_on_any_address rejects_proxy_port_on_public_address \
   accepts_proxy_port_on_loopback accepts_proxy_port_on_private_address \
   rejects_missing_cpus_limit rejects_missing_memory_limit rejects_missing_pids_limit rejects_missing_deploy \
-  rejects_host_network rejects_shared_network rejects_external_network rejects_edge rejects_default_network \
+  rejects_host_network rejects_shared_network rejects_external_network rejects_edge rejects_external_network_on_service \
+  rejects_two_egress_networks accepts_one_egress_network rejects_shared_egress_proxy rejects_default_network \
   rejects_missing_cap_drop rejects_new_privileges rejects_privileged rejects_host_pid rejects_host_ipc \
   rejects_docker_socket rejects_unknown_image rejects_build rejects_restart rejects_unwaited_one_shot \
   rejects_other_log_driver rejects_unrotated_logs rejects_plain_secret \

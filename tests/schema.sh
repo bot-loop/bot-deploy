@@ -61,7 +61,7 @@ schema_rejects_unknown_tag_key() {
 # 이미지 값 경로 전부를 한 번에 틀리게 주고 경로마다 거부를 확인
 schema_rejects_tag_without_digest() {
   local path args=() wanted=()
-  for path in postgres.image.tag cloudnative-pg.image.tag \
+  for path in postgres.image.tag egress.image.tag cloudnative-pg.image.tag \
     plugin-barman-cloud.image.tag plugin-barman-cloud.sidecarImage.tag \
     clickhouse-operator.manager.image.tag \
     temporal.server.image.tag temporal.admintools.image.tag temporal.web.image.tag \
