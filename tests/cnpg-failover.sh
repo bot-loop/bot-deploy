@@ -13,6 +13,8 @@ pg=runtime-pg
 db=runtime
 # 서버 장애 RTO(ADR-0004)
 rto_ms=120000
+# 장애 전에 쌓아 둘 확인된 커밋
+min_commits=100
 node_image=kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
 mode=${1:-all}
@@ -365,7 +367,11 @@ spec:
           wait
 YAML
   k wait --for=condition=Ready pod/writer --timeout=60s >/dev/null || return 1
-  wait_until 60 "첫 커밋" confirmed_after 0
+  wait_until 120 "확인된 커밋 ${min_commits}건" enough_commits
+}
+
+enough_commits() {
+  confirmed "$tmp/now" 2>/dev/null && [ "$(wc -l <"$tmp/now")" -ge "$min_commits" ]
 }
 
 confirmed() { k exec writer -- sh -c 'cat /tmp/confirmed.*' >"$1"; }
@@ -402,7 +408,7 @@ after_fault() {
 
   before=$(awk -v t="$fault" '$2 <= t' "$tmp/confirmed" | wc -l | tr -d ' ')
   count=$(wc -l <"$tmp/confirmed" | tr -d ' ')
-  [ "$before" -gt 0 ] || { echo "장애 전에 확인된 커밋이 없음"; return 1; }
+  [ "$before" -ge "$min_commits" ] || { echo "장애 전에 확인된 커밋이 ${before}건뿐임"; return 1; }
   resumed=$(awk -v t="$promoted" '$2 > t {print $2}' "$tmp/confirmed" | sort -n | head -n 1)
   echo "측정 ${name}: ${old} -> ${new}, 승격 $((promoted - fault))ms, 쓰기 재개 $((resumed - fault))ms," \
     "확인된 커밋 ${count}건(장애 전 ${before}건) 유실 0건"
@@ -463,8 +469,7 @@ primary_node_isolation_promotes_without_loss() {
   old=$(status currentPrimary)
   node=$(node_of "$old")
   echo "주 노드 ${node}, 운영자 노드 $(k get pods -l app.kubernetes.io/name=cloudnative-pg \
-    -o jsonpath='{.items[*].spec.nodeName}'), 리더 $(k get lease -o json |
-    yq -p=json '.items[] | select(.metadata.name == "*cnpg.io") | .spec.holderIdentity')"
+    -o jsonpath='{.items[*].spec.nodeName}')"
   fault=$(now_ms) || return 1
   net -I "$node" || return 1
   after_fault "주 노드 차단" "$old" "$fault" || return 1
