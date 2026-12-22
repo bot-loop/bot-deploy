@@ -394,6 +394,31 @@ promoted_from() {
   [ -n "$now" ] && [ "$now" != "$1" ]
 }
 
+# timeline <장애 시각 ms>: 장애 뒤 승격에 관여한 이벤트와 경과 초. 이벤트 시각은 초 단위
+timeline() {
+  kubectl get events -A -o json >"$tmp/events" || return 1
+  python3 - "$1" "$tmp/events" <<'PY'
+import datetime
+import json
+import sys
+
+fault = int(sys.argv[1]) / 1000
+reasons = {"NodeNotReady", "LeaderElection", "PrimaryStatusCheckFailed", "FailingOver", "FailoverTarget"}
+with open(sys.argv[2], encoding="utf-8") as f:
+    events = json.load(f)["items"]
+rows = set()
+for e in events:
+    if e["reason"] not in reasons:
+        continue
+    stamp = e.get("firstTimestamp") or e.get("eventTime") or e["metadata"]["creationTimestamp"]
+    after = datetime.datetime.fromisoformat(stamp).timestamp() - fault
+    if after >= -1:
+        rows.add((round(after), e["reason"], e["involvedObject"]["name"]))
+for after, reason, name in sorted(rows):
+    print(f"  +{after}초 {reason} {name}")
+PY
+}
+
 # after_fault <이름> <옛 주 서버> <장애 시각 ms>: 승격, 쓰기 재개, 유실 대조
 after_fault() {
   local name=$1 old=$2 fault=$3 new promoted resumed before count
@@ -412,6 +437,7 @@ after_fault() {
   resumed=$(awk -v t="$promoted" '$2 > t {print $2}' "$tmp/confirmed" | sort -n | head -n 1)
   echo "측정 ${name}: ${old} -> ${new}, 승격 $((promoted - fault))ms, 쓰기 재개 $((resumed - fault))ms," \
     "확인된 커밋 ${count}건(장애 전 ${before}건) 유실 0건"
+  timeline "$fault" || return 1
   [ $((resumed - fault)) -le "$rto_ms" ] || { echo "쓰기 재개가 목표 ${rto_ms}ms를 넘음"; return 1; }
 }
 
