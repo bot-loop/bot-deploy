@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
 # compose/와 env/의 규칙 검사. 컨테이너와 네트워크를 쓰지 않음. 규칙은 docs/design/tasks/dp-compose.md
-# 사용법: tests/compose.sh                        전체 테스트
-#         tests/compose.sh check <env 파일>...    배포에 줄 env 파일로 렌더링해 규칙만 검사
+# 사용법: tests/compose.sh                               전체 테스트
+#         tests/compose.sh check [--pair] <env 파일>...  배포에 줄 env 파일로 렌더링해 규칙만 검사. --pair는 서버 2대 구성
 # 테스트 함수는 마지막 반복문에서 이름으로 부름
 # shellcheck disable=SC2329
 set -uo pipefail
 
-usage='사용법: tests/compose.sh [check <env 파일>...]'
+usage='사용법: tests/compose.sh [check [--pair] <env 파일>...]'
 env_args=()
+files=(-f compose/compose.yaml)
+pair=(-f compose/postgres/pair.yaml)
 if [ $# -gt 0 ]; then
   if [ "$1" != check ] || [ $# -lt 2 ]; then echo "$usage" >&2; exit 2; fi
   shift
+  if [ "$1" = --pair ]; then
+    files+=("${pair[@]}")
+    shift
+  fi
+  [ $# -gt 0 ] || { echo "$usage" >&2; exit 2; }
   for file in "$@"; do
     case $file in /*) ;; *) file=$PWD/$file ;; esac
     env_args+=(--env-file "$file")
@@ -110,7 +117,12 @@ def pg_sources(service):
             if v.get("source") and v["target"].rstrip("/") in pg_dirs}
 
 
-pg_use = Counter(source for s in services.values() for source in pg_sources(s).values())
+# 백업 컨테이너(<이름>-backup)는 자기 Postgres와 같은 볼륨을 씀
+pg_use = Counter(source for source, _ in {(source, name.removesuffix("-backup")) for name, s in services.items()
+                                          for source in pg_sources(s).values()})
+
+# 바깥 경로가 있는 네트워크와 거기에 붙을 수 있는 서비스 하나
+external = {"edge": "proxy", "backup": "backup-relay", "replication": "postgres-peer"}
 
 for name, s in services.items():
     def bad(text):
@@ -128,7 +140,7 @@ for name, s in services.items():
             bad("항상 성공하는 헬스체크")
 
     for port in s.get("ports") or []:
-        if name != "proxy":
+        if name not in ("proxy", "postgres-peer"):
             bad(f"포트 공개 금지: {port.get('published', port['target'])}")
         elif not closed_address(port.get("host_ip", "")):
             bad(f"외부에 열린 포트: {port.get('host_ip') or '0.0.0.0'}")
@@ -144,8 +156,9 @@ for name, s in services.items():
         bad(f"network_mode {mode} 금지")
     if not mode and (not networks or "default" in networks):
         bad("네트워크를 지정하지 않음")
-    if "edge" in networks and name != "proxy":
-        bad("edge 네트워크는 proxy만")
+    for network, only in external.items():
+        if network in networks and name != only:
+            bad(f"{network} 네트워크는 {only}만")
 
     if "build" in s or s.get("image") not in pinned:
         bad(f"versions.yaml에 없는 이미지: {'build' if 'build' in s else s.get('image')}")
@@ -175,7 +188,7 @@ for name, s in services.items():
 
     # 같은 경로를 두 Postgres가 써도 거부
     sources = pg_sources(s)
-    if sources and (len(sources) < len(pg_dirs) or any(pg_use[v] > 1 for v in sources.values())):
+    if sources and (len(set(sources.values())) < len(pg_dirs) or any(pg_use[v] > 1 for v in sources.values())):
         bad("데이터·WAL 볼륨이 나뉘지 않음")
 
     if s.get("configs"):
@@ -184,7 +197,7 @@ for name, s in services.items():
             bad(f"bot-platform.config 라벨이 설정 내용과 다름. 기대값 {want}")
 
 for name, network in (project.get("networks") or {}).items():
-    if name != "edge" and not network.get("internal"):
+    if name not in external and not network.get("internal"):
         errors.append(f"네트워크 {name}: internal 아님")
 
 for line in errors:
@@ -194,8 +207,13 @@ PY
 }
 
 if [ ${#env_args[@]} -gt 0 ]; then
-  render "${env_args[@]}" -f compose/compose.yaml >"$tmp/check.json" || exit 1
+  render "${env_args[@]}" "${files[@]}" >"$tmp/check.json" || exit 1
   rules "$tmp/check.json" || exit 1
+  # 서버를 잃으면 백업도 잃음(ADR-0004)
+  if [ "$(yq -p=json -oy '.services.runtime-pg.environment.POSTGRES_BACKUP_ENDPOINT_URL' "$tmp/check.json")" = none ]; then
+    echo "원격 백업 저장소 없음: POSTGRES_BACKUP_ENDPOINT_URL" >&2
+    exit 1
+  fi
   echo "규칙 통과"
   exit 0
 fi
@@ -203,6 +221,7 @@ fi
 local_args=(--env-file env/local.env -f compose/compose.yaml)
 site=tests/fixtures/compose/company-site.env
 company_args=(--env-file env/company.env --env-file "$site" -f compose/compose.yaml)
+pair_env=tests/fixtures/compose/company-pair.env
 
 # 어떤 규칙도 어기지 않는 서비스의 본문. 테스트가 이름을 붙이고 한 곳만 바꿈
 busybox=$(yq '.images[] | select(.name == "busybox") | .repository + ":" + .tag + "@" + .digest' versions.yaml)
@@ -246,6 +265,19 @@ proxy_port() {
 
 rules_pass_local() { render "${local_args[@]}" >"$tmp/local.json" && rules "$tmp/local.json"; }
 rules_pass_company() { render "${company_args[@]}" >"$tmp/company.json" && rules "$tmp/company.json"; }
+
+rules_pass_pair() {
+  render "${company_args[@]}" --env-file "$pair_env" "${pair[@]}" >"$tmp/pair.json" && rules "$tmp/pair.json"
+}
+# pair.yaml의 포트도 사설 주소에만
+rejects_replication_port_on_any_address() {
+  local port want=
+  for port in 1 2 3 4; do want="${want}${want:+$'\n'}postgres-peer: 외부에 열린 포트: 0.0.0.0"; done
+  { cat "$pair_env"; echo PG_REPLICATION_ADDRESS=0.0.0.0; } >"$tmp/open.env"
+  render "${company_args[@]}" --env-file "$tmp/open.env" "${pair[@]}" >"$tmp/open.json" || return 1
+  if rules "$tmp/open.json" 2>"$tmp/err"; then echo "통과함"; return 1; fi
+  diff <(printf '%s\n' "$want") "$tmp/err"
+}
 
 rejects_missing_healthcheck() { ui 'healthcheck: !reset null' '헬스체크 없음'; }
 rejects_disabled_healthcheck() {
@@ -300,6 +332,11 @@ temporal-ui: depends_on pgbouncer: 헬스 조건 없음'
 }
 rejects_external_network() { rejects 'networks: {data: {internal: false}}' '네트워크 data: internal 아님'; }
 rejects_edge() { ui 'networks: {edge: {}}' 'edge 네트워크는 proxy만'; }
+rejects_backup_network() { ui 'networks: {backup: {}}' 'backup 네트워크는 backup-relay만'; }
+rejects_replication_network() {
+  rejects 'services: {runtime-pg: {networks: {replication: {}}}}
+networks: {replication: {}}' 'runtime-pg: replication 네트워크는 postgres-peer만'
+}
 rejects_default_network() {
   ui 'networks: !reset null' '네트워크를 지정하지 않음
 네트워크 default: internal 아님'
@@ -359,6 +396,13 @@ rejects_shared_data_and_wal() {
   rejects 'services: {runtime-pg: {volumes: ["runtime-pg-data:/var/lib/postgresql/wal"]}}' \
     'runtime-pg: 데이터·WAL 볼륨이 나뉘지 않음'
 }
+# 다른 Postgres의 백업 컨테이너가 같은 볼륨을 붙이는 실수
+rejects_backup_of_other_postgres() {
+  rejects 'services: {ontology-pg-backup: {volumes: ["runtime-pg-data:/var/lib/postgresql/data:ro"]}}' \
+    'ontology-pg-backup: 데이터·WAL 볼륨이 나뉘지 않음
+runtime-pg: 데이터·WAL 볼륨이 나뉘지 않음
+runtime-pg-backup: 데이터·WAL 볼륨이 나뉘지 않음'
+}
 rejects_missing_wal_volume() {
   rejects 'services: {runtime-pg: {volumes: !override ["runtime-pg-data:/var/lib/postgresql/data"]}}' \
     'runtime-pg: 데이터·WAL 볼륨이 나뉘지 않음'
@@ -368,7 +412,8 @@ rejects_stale_config_label() {
   cp compose/postgres/entrypoint.sh "$tmp/entrypoint.sh"
   echo '# 바뀜' >>"$tmp/entrypoint.sh"
   local want name lines=
-  want=$( (printf 'postgres-entrypoint\0'; cat "$tmp/entrypoint.sh"; printf '\0') |
+  want=$( (printf 'postgres-entrypoint\0'; cat "$tmp/entrypoint.sh"
+    printf '\0postgres-lib\0'; cat compose/postgres/lib.sh; printf '\0') |
     python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:12])')
   for name in langfuse ontology runtime temporal; do
     lines="$lines${lines:+$'\n'}${name}-pg: bot-platform.config 라벨이 설정 내용과 다름. 기대값 $want"
@@ -428,7 +473,6 @@ env_has_no_secret_keys() {
 # 아직 읽는 Compose 파일이 없어도 되는 키. 읽는 이슈는 계약 문서의 「뒤 작업이 읽는 키」 표
 pending='PROXY_BIND_ADDRESS PROXY_HTTPS_PORT WEBHOOK_HOST TEMPORAL_HOST CODEC_HOST LANGFUSE_URL
 OIDC_ISSUER_URL OIDC_ADMIN_GROUP OIDC_VIEWER_GROUP EGRESS_PROXY_URL EGRESS_NO_PROXY
-POSTGRES_BACKUP_ENDPOINT_URL POSTGRES_BACKUP_BUCKET POSTGRES_BACKUP_RETENTION_DAYS
 OTEL_COLLECTOR_CPUS OTEL_COLLECTOR_MEMORY OTEL_COLLECTOR_DATA
 LANGFUSE_WEB_CPUS LANGFUSE_WEB_MEMORY LANGFUSE_WORKER_CPUS LANGFUSE_WORKER_MEMORY
 CLICKHOUSE_CPUS CLICKHOUSE_MEMORY CLICKHOUSE_DATA
@@ -491,27 +535,35 @@ check_command() {
   local out
   out=$(tests/compose.sh check env/company.env "$site" 2>&1) || { echo "$out"; return 1; }
   ! tests/compose.sh check env/company.env >/dev/null 2>&1 || { echo "빈 값을 통과시킴"; return 1; }
+  out=$(tests/compose.sh check --pair env/company.env "$site" "$pair_env" 2>&1) || { echo "$out"; return 1; }
+  { cat "$site"; echo POSTGRES_BACKUP_ENDPOINT_URL=none; } >"$tmp/no-remote.env"
+  if tests/compose.sh check env/company.env "$tmp/no-remote.env" >/dev/null 2>"$tmp/err"; then
+    echo "원격 저장소 없이 통과시킴"
+    return 1
+  fi
+  diff <(echo '원격 백업 저장소 없음: POSTGRES_BACKUP_ENDPOINT_URL') "$tmp/err" || return 1
   # 두 Postgres가 같은 디스크 경로를 쓰는 실수
   { cat "$site"; echo ONTOLOGY_PG_DATA=/srv/bot-platform/data/runtime-pg/; } >"$tmp/shared.env"
   if tests/compose.sh check env/company.env "$tmp/shared.env" >/dev/null 2>"$tmp/err"; then
     echo "같은 경로를 통과시킴"
     return 1
   fi
-  diff <(printf '%s\n' 'ontology-pg: 데이터·WAL 볼륨이 나뉘지 않음' 'runtime-pg: 데이터·WAL 볼륨이 나뉘지 않음') "$tmp/err"
+  diff <(printf '%s: 데이터·WAL 볼륨이 나뉘지 않음\n' ontology-pg ontology-pg-backup runtime-pg runtime-pg-backup) "$tmp/err"
 }
 
 ran=0 failed=0
-for t in rules_pass_local rules_pass_company \
+for t in rules_pass_local rules_pass_company rules_pass_pair rejects_replication_port_on_any_address \
   rejects_missing_healthcheck rejects_disabled_healthcheck rejects_noop_healthcheck \
   rejects_port_on_other_service rejects_profiled_port rejects_proxy_port_without_host_ip \
   rejects_proxy_port_on_any_address rejects_proxy_port_on_public_address \
   accepts_proxy_port_on_loopback accepts_proxy_port_on_private_address \
   rejects_missing_cpus_limit rejects_missing_memory_limit rejects_missing_pids_limit rejects_missing_deploy \
-  rejects_host_network rejects_shared_network rejects_external_network rejects_edge rejects_default_network \
+  rejects_host_network rejects_shared_network rejects_external_network rejects_edge \
+  rejects_backup_network rejects_replication_network rejects_default_network \
   rejects_missing_cap_drop rejects_new_privileges rejects_privileged rejects_host_pid rejects_host_ipc \
   rejects_docker_socket rejects_unknown_image rejects_build rejects_restart rejects_unwaited_one_shot \
   rejects_other_log_driver rejects_unrotated_logs rejects_plain_secret \
-  rejects_shared_data_and_wal rejects_missing_wal_volume rejects_stale_config_label rejects_started_dependency \
+  rejects_shared_data_and_wal rejects_backup_of_other_postgres rejects_missing_wal_volume rejects_stale_config_label rejects_started_dependency \
   render_ignores_shell_variables temporal_pool_fits_postgres temporal_shards_match_chart \
   env_same_keys env_values_differ env_has_no_secret_keys env_keys_used_or_pending variables_are_required \
   company_blank_keys_match_site company_without_site_rejected \

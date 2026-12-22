@@ -10,8 +10,12 @@ include:
   - egress.yaml
   - migrate.yaml
 
+# 서버 2대의 Postgres는 -f compose/postgres/pair.yaml을 더함
+
 # internal 네트워크에는 바깥으로 나가는 경로가 없음. 다른 파일은 이름만 참조하고 다시 선언하지 않음
 networks:
   data: {internal: true}
   app: {internal: true}
   edge: {}
+  # backup-relay가 원격 백업 저장소로 나가는 길
+  backup: {}

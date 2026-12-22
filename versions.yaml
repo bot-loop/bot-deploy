@@ -133,3 +133,11 @@ composeImages:
     repository: ghcr.io/cloudnative-pg/pgbouncer
     tag: "1.26.2-202612211230-trixie"
     digest: sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28
+  - name: pgbackrest
+    repository: docker.io/percona/percona-pgbackrest
+    tag: "2.60.1-6"
+    digest: sha256:268364d588efddc24a22e40b7e96064f88b8ee0977ea3b531208a19187f0be41
+  - name: haproxy
+    repository: docker.io/library/haproxy
+    tag: "3.4.10"
+    digest: sha256:83dffabaa2d52b0df01eb1c5bfb1e09e0264091324a9cdcc05bc2ea732b9d4ee

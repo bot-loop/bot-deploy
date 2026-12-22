@@ -1,0 +1,51 @@
+# 서버 2대 구성. 두 서버 모두 compose.yaml 뒤에 -f로 더함. 절차는 docs/runbooks/postgres-manual-promote.md
+#   PG_PEER_ADDRESS         상대 서버의 사설 주소
+#   PG_PEER_SOURCE          상대 서버가 접속해 오는 주소나 대역
+#   PG_REPLICATION_ADDRESS  이 서버의 사설 주소. 15432~15435를 엶
+x-peer: &peer
+  PG_PEER: ${PG_PEER_ADDRESS:?}
+
+services:
+  runtime-pg: {environment: *peer}
+  runtime-pg-backup: {environment: *peer}
+  ontology-pg: {environment: *peer}
+  ontology-pg-backup: {environment: *peer}
+  temporal-pg: {environment: *peer}
+  temporal-pg-backup: {environment: *peer}
+  langfuse-pg: {environment: *peer}
+  langfuse-pg-backup: {environment: *peer}
+
+  postgres-peer:
+    labels: {bot-platform.config: "86a1a2479d89"}
+    image: docker.io/library/haproxy:3.4.10@sha256:83dffabaa2d52b0df01eb1c5bfb1e09e0264091324a9cdcc05bc2ea732b9d4ee
+    environment:
+      <<: *peer
+      PG_PEER_SOURCE: ${PG_PEER_SOURCE:?}
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+    configs: [{source: postgres-peer-config, target: /usr/local/etc/haproxy/haproxy.cfg}]
+    ports:
+      - ${PG_REPLICATION_ADDRESS:?}:15432:15432
+      - ${PG_REPLICATION_ADDRESS:?}:15433:15433
+      - ${PG_REPLICATION_ADDRESS:?}:15434:15434
+      - ${PG_REPLICATION_ADDRESS:?}:15435:15435
+    networks:
+      # 인증서에 있는 이름. 상대 서버의 Postgres를 이 이름으로 부름
+      data: {aliases: [runtime-pg-r, ontology-pg-r, temporal-pg-r, langfuse-pg-r]}
+      replication: {}
+    healthcheck:
+      test: [CMD, bash, -c, ": </dev/tcp/127.0.0.1/25432"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    deploy: {resources: {limits: {cpus: "1", memory: 64M, pids: 64}}}
+
+configs:
+  postgres-peer-config:
+    file: postgres/peer.cfg
+
+networks:
+  replication: {}
