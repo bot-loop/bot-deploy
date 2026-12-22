@@ -273,7 +273,7 @@ ui() {
 }
 
 proxy_port() {
-  printf 'services:\n  proxy:%s\n    ports: !override [%s]\n' "$good" "$1"
+  printf 'services: {proxy: {ports: !override [%s]}}\n' "$1"
 }
 
 rules_pass_local() { render "${local_args[@]}" >"$tmp/local.json" && rules "$tmp/local.json"; }
@@ -495,7 +495,7 @@ env_has_no_secret_keys() {
 }
 
 # 아직 읽는 Compose 파일이 없어도 되는 키. 읽는 이슈는 계약 문서의 「뒤 작업이 읽는 키」 표
-pending='PROXY_BIND_ADDRESS PROXY_HTTPS_PORT WEBHOOK_HOST TEMPORAL_HOST CODEC_HOST LANGFUSE_URL
+pending='TEMPORAL_HOST CODEC_HOST LANGFUSE_URL
 OIDC_ISSUER_URL OIDC_ADMIN_GROUP OIDC_VIEWER_GROUP
 OTEL_COLLECTOR_CPUS OTEL_COLLECTOR_MEMORY OTEL_COLLECTOR_DATA
 LANGFUSE_WEB_CPUS LANGFUSE_WEB_MEMORY LANGFUSE_WORKER_CPUS LANGFUSE_WORKER_MEMORY
@@ -525,9 +525,7 @@ company_blank_keys_match_site() {
   diff <(pairs env/company.env | sed -n 's/=$//p') <(keys "$site") && ! pairs "$site" | grep '=$'
 }
 company_without_site_rejected() {
-  # 빈 값이 여럿이면 어느 것을 먼저 알리는지가 Compose 버전마다 달라 하나만 비움
-  grep -v '^RUNTIME_PG_DATA=' "$site" >"$tmp/one-blank.env"
-  if render --env-file env/company.env --env-file "$tmp/one-blank.env" -f compose/compose.yaml >/dev/null 2>"$tmp/err"; then
+  if render --env-file env/company.env -f compose/compose.yaml >/dev/null 2>"$tmp/err"; then
     echo "렌더링이 성공함"
     return 1
   fi

@@ -1,0 +1,115 @@
+{{- /* 결정과 이유: docs/design/ingress.md. 넘길 대상인 관문과 같은 서비스 단계에 둠 */ -}}
+{{- if .Values.tags.services }}
+{{- $script := include (print .Template.BasePath "/ingress/_edge-proxy.sh.tpl") . }}
+{{- $labels := dict "app.kubernetes.io/name" "edge-proxy" "app.kubernetes.io/instance" .Release.Name }}
+{{- with .Values.ingress }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: edge-proxy
+data:
+  edge-proxy.sh: | {{- $script | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge-proxy
+spec:
+  selector: {{- toYaml $labels | nindent 4 }}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: edge-proxy
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- toYaml $labels | nindent 6 }}
+---
+# 바깥 요청을 받는 파드가 관문과 DNS 말고 다른 곳에 닿지 못하게 함. 발신 주소는 Envoy가 검사
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: edge-proxy
+spec:
+  podSelector:
+    matchLabels: {{- toYaml $labels | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - {protocol: TCP, port: http}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway
+              app.kubernetes.io/instance: {{ $.Release.Name }}
+      ports:
+        - {protocol: TCP, port: 8080}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: edge-proxy
+spec:
+  replicas: {{ .replicas }}
+  selector:
+    matchLabels: {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- toYaml $labels | nindent 8 }}
+      annotations:
+        checksum/edge-proxy: {{ $script | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- toYaml $labels | nindent 14 }}
+      containers:
+        - name: envoy
+          image: {{ include "bot-platform.image" .image }}
+          command: [sh, /etc/edge-proxy/edge-proxy.sh]
+          env:
+            - {name: WEBHOOK_HOST, value: {{ .hosts.webhook | quote }}}
+            - {name: WEBHOOK_GITHUB_ALLOW, value: {{ join "," .allow.github | quote }}}
+            - {name: WEBHOOK_JIRA_ALLOW, value: {{ join "," .allow.jira | quote }}}
+            - {name: WEBHOOK_TRUSTED_PROXIES, value: {{ join "," .trustedProxies | quote }}}
+            # TLS는 인그레스 컨트롤러가 종료
+            - {name: PROXY_TLS, value: "off"}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            tcpSocket: {port: http}
+          livenessProbe:
+            tcpSocket: {port: http}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: script, mountPath: /etc/edge-proxy, readOnly: true}
+      volumes:
+        - name: script
+          configMap: {name: edge-proxy}
+{{- end }}
+{{- end }}

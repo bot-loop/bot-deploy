@@ -52,7 +52,7 @@ MTLS_PATHS = [
 CLUSTERS = ["runtime", "ontology", "temporal", "langfuse"]
 CLOSED_OBJECTS = [
     "postgres", "postgres.clusters", "postgres.clusters.runtime", "postgres.backup", "tls",
-    "ingress", "ingress.hosts", "egress", "oidc", "oidc.groups",
+    "ingress", "ingress.hosts", "ingress.allow", "egress", "oidc", "oidc.groups",
 ]
 # $(이름)은 kubelet이 다른 환경 변수(secretKeyRef)로 바꾸는 참조라 평문이 아님
 URL_PASSWORD = re.compile(r"://[^/@\s:'\"]*:(?!\$\(\w+\)@)[^/@\s'\"]+@")
