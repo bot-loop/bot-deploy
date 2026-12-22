@@ -1,0 +1,129 @@
+# Helm 차트, Compose, 이미지 적재 도구가 함께 읽는 버전 고정 표. 받을 이미지는 repository:tag@digest
+schemaVersion: 1
+platform:
+  postgres: "18.7"
+  temporal: "1.33.0"
+charts:
+  - name: cloudnative-pg
+    version: "0.30.0"
+    repository: oci://ghcr.io/cloudnative-pg/charts
+    sha256: 993da831f6ef8dd38b8d22da88a4c21fc4d5a520c02a1ceee4cde4f593e77c3c
+  - name: plugin-barman-cloud
+    version: "0.9.0"
+    repository: oci://ghcr.io/cloudnative-pg/charts
+    sha256: 7fb78e89f25c18737e5649ae3c5e840065052f89757d541eaf310a1706ebd7dd
+  - name: clickhouse-operator-helm
+    version: "0.0.9"
+    repository: oci://ghcr.io/clickhouse
+    sha256: d8d3907fe4fd98d3682b558f4bad9182b391714cb5c9c7a42a8e596adc9e4ae0
+  - name: temporal
+    version: "1.10.0"
+    repository: https://go.temporal.io/helm-charts
+    sha256: e384688040856592b76f52a7d35f1ea19de1ca3e1ceb7faba734e1054872b6b7
+  - name: opentelemetry-collector
+    version: "0.185.0"
+    repository: oci://ghcr.io/open-telemetry/opentelemetry-helm-charts
+    sha256: 1e08fcd694075ee659d50ff4e48e5757d08481861e2c3bd3d7785b55b430dcd1
+  - name: langfuse
+    version: "2.4.1"
+    repository: https://langfuse.github.io/langfuse-k8s
+    sha256: b199fb7bffdd3ad875cbd5b68c045213ecd37031c1697816fc9cf5020c0f3c67
+  - name: opensearch
+    version: "3.11.0"
+    repository: https://opensearch-project.github.io/helm-charts
+    sha256: ea0330deb142151c9a6378edb2e63bfdbc351b01fc62ac6d0fd1bdb2ddb9fb5d
+prerequisites:
+  - name: cert-manager
+    version: "v1.22.0"
+    repository: oci://quay.io/jetstack/charts
+    sha256: 32282a777ad6a5719960dc9792877520bfa209dd5344e27f642860f28bd19301
+    images:
+      - name: cert-manager-controller
+        repository: quay.io/jetstack/cert-manager-controller
+        tag: "v1.22.0"
+        digest: sha256:cf1702d844d598bb53e8a4dd4effe4f841b3794859283f82fb8f450dd0e46802
+      - name: cert-manager-webhook
+        repository: quay.io/jetstack/cert-manager-webhook
+        tag: "v1.22.0"
+        digest: sha256:22153db422d5069ee492b77d62891e4b8b9ab9dd11f18eaee0ff24d4af89ee5b
+      - name: cert-manager-cainjector
+        repository: quay.io/jetstack/cert-manager-cainjector
+        tag: "v1.22.0"
+        digest: sha256:bdadc8b553f396f148ad62586b573f8faf47a1e4fc4891114374e1ac387aa7ca
+      - name: cert-manager-startupapicheck
+        repository: quay.io/jetstack/cert-manager-startupapicheck
+        tag: "v1.22.0"
+        digest: sha256:311055fc234654f6a1fa2d2ab3056e4e50c78bd5bad8874122da53ff19cb151b
+      - name: cert-manager-acmesolver
+        repository: quay.io/jetstack/cert-manager-acmesolver
+        tag: "v1.22.0"
+        digest: sha256:e2ee200a9dbff9adc03965c64177513412deae42f7a5b838f75567b58c5b9cbb
+images:
+  - name: cloudnative-pg
+    repository: ghcr.io/cloudnative-pg/cloudnative-pg
+    tag: "1.31.0"
+    digest: sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e
+  - name: plugin-barman-cloud
+    repository: ghcr.io/cloudnative-pg/plugin-barman-cloud
+    tag: "v0.16.0"
+    digest: sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882
+  - name: plugin-barman-cloud-sidecar
+    repository: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar
+    tag: "v0.16.0"
+    digest: sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
+  - name: clickhouse-operator
+    repository: ghcr.io/clickhouse/clickhouse-operator
+    tag: "v0.0.9"
+    digest: sha256:4328397866ca951e114fc12c2840024315158bf08df4c52f1edb2936bf2fae0b
+  - name: postgresql
+    repository: ghcr.io/cloudnative-pg/postgresql
+    tag: "18.7-202612210809-standard-trixie"
+    digest: sha256:098d55e73d851849dc7eb0cc4d7f2c93c33c57696bcccccedbde746641e21b54
+  - name: server
+    repository: docker.io/temporalio/server
+    tag: "1.33.0"
+    digest: sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518
+  - name: admin-tools
+    repository: docker.io/temporalio/admin-tools
+    tag: "1.33.0"
+    digest: sha256:6a92ffde3fd4d949204e3216b0c749bcc536b2902ec808ea665059762fcca27f
+  - name: ui
+    repository: docker.io/temporalio/ui
+    tag: "2.61.0"
+    digest: sha256:182cf87609221e4629beb63e81642c04933b4527681f2ac0a669188e4cd2901a
+  - name: opentelemetry-collector-contrib
+    repository: docker.io/otel/opentelemetry-collector-contrib
+    tag: "0.167.0"
+    digest: sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+  - name: langfuse
+    repository: docker.io/langfuse/langfuse
+    tag: "4.98.0"
+    digest: sha256:20a501766b7b0d06e4f6f00482a6481f27d292889749918f8e504ca0041842ed
+  - name: langfuse-worker
+    repository: docker.io/langfuse/langfuse-worker
+    tag: "4.98.0"
+    digest: sha256:b1bfe08d18ca8e5347e21750228a0440e9178e5436ff25f0b0ac98ce548daf86
+  - name: valkey
+    repository: docker.io/valkey/valkey
+    tag: "8.0.14"
+    digest: sha256:26ee2f6b081262599637dc529105c70e068d35419dcb825de969874db6b153ac
+  - name: clickhouse-server
+    repository: docker.io/clickhouse/clickhouse-server
+    tag: "26.8.36.3"
+    digest: sha256:d426d2f612e1e189c90f9a3f8dcd85a03c6851273833817a296bb327e63aa7a7
+  - name: clickhouse-keeper
+    repository: docker.io/clickhouse/clickhouse-keeper
+    tag: "26.8.36.3"
+    digest: sha256:a847f2f30ac6950828d6f2413828adeeee4c9d261cb88f88eb6f1606a5f5a062
+  - name: seaweedfs
+    repository: docker.io/chrislusf/seaweedfs
+    tag: "4.23"
+    digest: sha256:c6d6fb84b081f1f09bb089184ff4b45d2f163a1bfa8b354d04cf400c6e06f242
+  - name: opensearch
+    repository: docker.io/opensearchproject/opensearch
+    tag: "3.10.1"
+    digest: sha256:e4376b22e50c281676aba06a35eefcb28c6481d956ac751c71f2a4551eb4a108
+  - name: busybox
+    repository: docker.io/library/busybox
+    tag: "1.37.0"
+    digest: sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028

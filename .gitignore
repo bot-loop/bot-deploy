@@ -2,3 +2,4 @@
 *.local.env
 out/
 *.tar
+charts/bot-platform/charts/

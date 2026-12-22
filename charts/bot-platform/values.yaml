@@ -1,0 +1,172 @@
+# 이미지는 <태그>@sha256:<다이제스트> 형식만 씀. 버전 표는 저장소 루트 versions.yaml
+# 비밀값은 두지 않고 Secret 이름만 참조함
+
+# false는 첫 설치 1단계의 --set에만 씀
+tags:
+  data: true
+
+postgres:
+  image:
+    repository: ghcr.io/cloudnative-pg/postgresql
+    tag: "18.7-202612210809-standard-trixie@sha256:098d55e73d851849dc7eb0cc4d7f2c93c33c57696bcccccedbde746641e21b54"
+
+cloudnative-pg:
+  image:
+    repository: ghcr.io/cloudnative-pg/cloudnative-pg
+    tag: "1.31.0@sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e"
+
+plugin-barman-cloud:
+  image:
+    registry: ghcr.io
+    repository: cloudnative-pg/plugin-barman-cloud
+    tag: "v0.16.0@sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882"
+  sidecarImage:
+    registry: ghcr.io
+    repository: cloudnative-pg/plugin-barman-cloud-sidecar
+    tag: "v0.16.0@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0"
+
+clickhouse-operator:
+  manager:
+    image:
+      repository: ghcr.io/clickhouse/clickhouse-operator
+      tag: "v0.0.9@sha256:4328397866ca951e114fc12c2840024315158bf08df4c52f1edb2936bf2fae0b"
+
+temporal:
+  server:
+    image:
+      repository: docker.io/temporalio/server
+      tag: "1.33.0@sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518"
+    config:
+      persistence:
+        # 만든 뒤 바꿀 수 없음(ADR-0005)
+        numHistoryShards: 512
+        datastores:
+          default:
+            sql:
+              pluginName: postgres12
+              driverName: postgres12
+              databaseName: temporal
+              connectAddr: temporal-pg-rw:5432
+              connectProtocol: tcp
+              user: temporal
+              existingSecret: temporal-pg-app
+              secretKey: password
+              createDatabase: false
+              manageSchema: true
+          visibility:
+            sql:
+              pluginName: postgres12
+              driverName: postgres12
+              databaseName: temporal_visibility
+              connectAddr: temporal-pg-rw:5432
+              connectProtocol: tcp
+              user: temporal
+              existingSecret: temporal-pg-app
+              secretKey: password
+              createDatabase: false
+              manageSchema: true
+  admintools:
+    image:
+      repository: docker.io/temporalio/admin-tools
+      tag: "1.33.0@sha256:6a92ffde3fd4d949204e3216b0c749bcc536b2902ec808ea665059762fcca27f"
+  web:
+    image:
+      repository: docker.io/temporalio/ui
+      tag: "2.61.0@sha256:182cf87609221e4629beb63e81642c04933b4527681f2ac0a669188e4cd2901a"
+  schema:
+    # hook은 같은 릴리스가 만드는 temporal-pg보다 먼저 돌아 끝나지 않음
+    useHelmHooks: false
+
+otel-collector:
+  mode: deployment
+  image:
+    repository: docker.io/otel/opentelemetry-collector-contrib
+    tag: "0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0"
+
+langfuse:
+  langfuse:
+    features:
+      telemetryEnabled: false
+    salt:
+      secretKeyRef:
+        name: langfuse-app
+        key: salt
+    encryptionKey:
+      secretKeyRef:
+        name: langfuse-app
+        key: encryption-key
+    nextauth:
+      secret:
+        secretKeyRef:
+          name: langfuse-app
+          key: nextauth-secret
+    web:
+      image:
+        registry: docker.io
+        repository: langfuse/langfuse
+        tag: "4.98.0@sha256:20a501766b7b0d06e4f6f00482a6481f27d292889749918f8e504ca0041842ed"
+    worker:
+      image:
+        registry: docker.io
+        repository: langfuse/langfuse-worker
+        tag: "4.98.0@sha256:b1bfe08d18ca8e5347e21750228a0440e9178e5436ff25f0b0ac98ce548daf86"
+  postgresql:
+    deploy: false
+    host: langfuse-pg-rw
+    auth:
+      username: langfuse
+      database: langfuse
+      existingSecret: langfuse-pg-app
+      secretKeys:
+        userPasswordKey: password
+  redis:
+    auth:
+      existingSecret: langfuse-redis-auth
+      usersExistingSecret: langfuse-redis-auth
+      existingSecretPasswordKey: default
+    image:
+      registry: docker.io
+      repository: valkey/valkey
+      tag: "8.0.14@sha256:26ee2f6b081262599637dc529105c70e068d35419dcb825de969874db6b153ac"
+  clickhouse:
+    # true면 클러스터 없이 helm template이 실패함
+    crdCheck: false
+    auth:
+      existingSecret: langfuse-clickhouse
+      existingSecretKey: password
+    cluster:
+      image:
+        repository: docker.io/clickhouse/clickhouse-server
+        tag: "26.8.36.3@sha256:d426d2f612e1e189c90f9a3f8dcd85a03c6851273833817a296bb327e63aa7a7"
+    keeper:
+      image:
+        repository: docker.io/clickhouse/clickhouse-keeper
+        tag: "26.8.36.3@sha256:a847f2f30ac6950828d6f2413828adeeee4c9d261cb88f88eb6f1606a5f5a062"
+  s3:
+    auth:
+      existingSecret: langfuse-s3
+      rootUserSecretKey: accessKey
+      rootPasswordSecretKey: secretKey
+    allInOne:
+      s3:
+        existingConfigSecret: langfuse-s3
+    image:
+      repository: docker.io/chrislusf/seaweedfs
+      tag: "4.23@sha256:c6d6fb84b081f1f09bb089184ff4b45d2f163a1bfa8b354d04cf400c6e06f242"
+
+opensearch:
+  # 다이제스트가 붙은 태그는 semver 해석에 실패하므로 버전을 따로 지정
+  majorVersion: "3"
+  image:
+    repository: docker.io/opensearchproject/opensearch
+    tag: "3.10.1@sha256:e4376b22e50c281676aba06a35eefcb28c6481d956ac751c71f2a4551eb4a108"
+  persistence:
+    # 기본값이 busybox:latest
+    image: docker.io/library/busybox
+    imageTag: "1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
+  extraEnvs:
+    - name: OPENSEARCH_INITIAL_ADMIN_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: opensearch-admin
+          key: password
