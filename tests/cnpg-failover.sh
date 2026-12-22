@@ -448,10 +448,14 @@ node_ready() {
   [ "$(kubectl get node "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]
 }
 
-# net <-I|-D> <노드>: 노드와 그 안 파드의 바깥 통신을 막거나 풂. docker exec는 계속 됨
+# net <-I|-D> <노드>: 노드와 그 안 파드의 바깥 통신을 막거나 풂. docker exec는 계속 됨.
+# kind 네트워크에는 IPv6 주소도 있어 IPv4만 막으면 kubelet이 API 서버에 계속 닿음
 net() {
-  docker exec "$2" iptables -w -t raw "$1" PREROUTING -i eth0 -j DROP &&
-    docker exec "$2" iptables -w -t mangle "$1" POSTROUTING -o eth0 -j DROP
+  local ipt
+  for ipt in iptables ip6tables; do
+    docker exec "$2" "$ipt" -w -t raw "$1" PREROUTING -i eth0 -j DROP &&
+      docker exec "$2" "$ipt" -w -t mangle "$1" POSTROUTING -o eth0 -j DROP || return 1
+  done
 }
 
 primary_node_isolation_promotes_without_loss() {
