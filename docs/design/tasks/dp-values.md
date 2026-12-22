@@ -248,6 +248,7 @@ pending:
 ### 오버레이 키를 더하거나 쓰기 시작할 때
 
 - 새 키: 두 오버레이, `values.yaml`, 스키마, 이 문서의 표를 한 PR에서 고침
+- 새 키가 `values-diff-allow.yaml`의 `values` 절에 있는 패턴에 맞지 않으면 규칙을 이유와 함께 더함. ADR-0006 「값으로만 다른 것」에 드는 키만 가능(`tools/values-diff`, #4)
 - 템플릿이 `pending`의 키를 읽기 시작하면 그 항목을 지우고, 새로 생긴 렌더링 차이를 `rendered`에 이유와 함께 더함. 일부 키만 읽기 시작했으면 남은 키로 항목을 나눔
 - 부모 값을 하위 차트의 환경 변수로 넘길 때는 우산 차트가 ConfigMap을 만들고 하위 차트의 `additionalEnvFrom`(Langfuse)이나 `additionalEnvConfigMapName`(Temporal UI)으로 참조. 비공개 파일에 같은 주소를 두 번 적는 일을 막음
 
