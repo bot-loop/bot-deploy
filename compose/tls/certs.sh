@@ -86,13 +86,14 @@ issue() {
       echo "subjectAltName=$(sans "$name" | sed 's/^/DNS:/' | paste -sd, -)"
       echo "authorityKeyIdentifier=keyid"
     } >"$tmp/ext"
-    mkdir -p "$out/$name"
+    # 서명까지 끝난 뒤에만 옮김. 서명이 실패하면 쓰던 인증서와 키가 그대로 남음
     quiet openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
       -subj "/CN=$(n=$name yq '.tls.certificates[strenv(n)].dnsNames[0]' "$values")" \
-      -keyout "$out/$name/tls.key" -out "$tmp/csr"
+      -keyout "$tmp/tls.key" -out "$tmp/csr"
     quiet openssl x509 -req -in "$tmp/csr" -CA "$out/ca.crt" -CAkey "$ca_key" -days "$days" \
-      -extfile "$tmp/ext" -out "$out/$name/tls.crt"
-    cp "$out/ca.crt" "$out/$name/ca.crt"
+      -extfile "$tmp/ext" -out "$tmp/tls.crt"
+    mkdir -p "$out/$name"
+    cp "$tmp/tls.key" "$tmp/tls.crt" "$out/ca.crt" "$out/$name/"
     echo "발급 $name"
   done
 }

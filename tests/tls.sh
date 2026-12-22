@@ -177,6 +177,16 @@ compose_issue_replaces_only_failing() {
   cmp "$tmp/compose/ca.crt" "$tmp/reissue/ca.crt" && "$certs" check "$tmp/reissue"
 }
 
+compose_failed_issue_keeps_files() {
+  CERT_DAYS=20 "$certs" issue "$tmp/unsigned" >/dev/null || return 1
+  cp -R "$tmp/unsigned" "$tmp/unsigned-before"
+  rm "$tmp/unsigned/ca.key" "$tmp/unsigned-before/ca.key"
+  if "$certs" issue "$tmp/unsigned" >/dev/null 2>&1; then
+    fail "CA 키가 없는데 발급이 성공함" || return 1
+  fi
+  diff -r "$tmp/unsigned-before" "$tmp/unsigned" && "$certs" check "$tmp/unsigned"
+}
+
 compose_uses_given_ca() {
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=test-company-ca \
     -keyout "$tmp/company-ca.key" -out "$tmp/company-ca.crt" -addext keyUsage=critical,keyCertSign 2>/dev/null &&
@@ -377,7 +387,8 @@ run() {
 for t in renders_same_certificates issuer_follows_values lifetime_is_90_days_and_renews_before_alert \
   certificates_match_consumers schema_rejects_bad_certificate compose_names_and_sans_match_chart \
   compose_keys_are_private compose_check_rejects_san_mismatch compose_check_rejects_expiring_and_expired \
-  compose_check_rejects_broken_files compose_issue_replaces_only_failing compose_uses_given_ca; do
+  compose_check_rejects_broken_files compose_issue_replaces_only_failing compose_failed_issue_keeps_files \
+  compose_uses_given_ca; do
   run "$t" "$t"
 done
 run tls_connection_compose tls_connection "$tmp/compose/runtime-pg-server-tls" runtime-pg-rw
