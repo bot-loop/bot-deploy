@@ -59,20 +59,17 @@ repo1-path=/var/lib/pgbackrest"
       if [ "$POSTGRES_BACKUP_ENDPOINT_URL" != none ]; then
         key=$(secret postgres-backup-s3-access-key)
         key_secret=$(secret postgres-backup-s3-secret-key)
-        # 사내 CA로 서명한 저장소도 검증할 수 있게 플랫폼 CA를 더함
-        cat /etc/ssl/certs/ca-certificates.crt /run/secrets/pg-tls-ca >"$run/s3-ca.crt"
-        chown postgres:postgres "$run/s3-ca.crt"
+        # 저장소까지의 TLS는 backup-relay가 맺음. 여기서 중계기까지는 internal 네트워크이고 내용은 이미 암호화됨
         echo "repo2-type=s3
 repo2-path=/pgbackrest
-repo2-s3-endpoint=$POSTGRES_BACKUP_ENDPOINT_URL
+repo2-s3-endpoint=http://${POSTGRES_BACKUP_ENDPOINT_URL#*://}
 repo2-s3-bucket=$POSTGRES_BACKUP_BUCKET
 repo2-s3-region=us-east-1
 repo2-s3-uri-style=path
 repo2-s3-key=$key
 repo2-s3-key-secret=$key_secret
 repo2-storage-host=backup-relay
-repo2-storage-port=8443
-repo2-storage-ca-file=$run/s3-ca.crt"
+repo2-storage-port=8443"
       fi
       for repo in $(repos); do
         echo "repo$repo-cipher-type=aes-256-cbc

@@ -69,30 +69,22 @@ services:
 
   # Postgres는 internal 네트워크에만 있고 원격 백업 저장소로는 이 중계를 거침
   backup-relay:
-    labels: {bot-platform.config: "6bc624b89805"}
+    labels: {bot-platform.config: "70819b24a1a4"}
     image: docker.io/library/haproxy:3.4.10@sha256:83dffabaa2d52b0df01eb1c5bfb1e09e0264091324a9cdcc05bc2ea732b9d4ee
+    user: root
     environment:
       POSTGRES_BACKUP_ENDPOINT_URL: ${POSTGRES_BACKUP_ENDPOINT_URL:?}
-    entrypoint:
-      - bash
-      - -euc
-      - |
-        case $$POSTGRES_BACKUP_ENDPOINT_URL in
-          none) address=127.0.0.1:9 ;;
-          https://*) address=$${POSTGRES_BACKUP_ENDPOINT_URL#https://} port=443 ;;
-          http://*) address=$${POSTGRES_BACKUP_ENDPOINT_URL#http://} port=80 ;;
-          *) echo "POSTGRES_BACKUP_ENDPOINT_URL은 none이나 http(s) 주소" >&2; exit 1 ;;
-        esac
-        address=$${address%%/*}
-        export S3_HOST="$${address%%:*}"
-        case $$address in *:*) port=$${address##*:} ;; esac
-        export S3_PORT="$$port"
-        exec haproxy -W -db -f /usr/local/etc/haproxy/haproxy.cfg
+    entrypoint: [/usr/local/bin/backup-relay]
     restart: unless-stopped
     cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE, SETGID, SETUID]
     security_opt: ["no-new-privileges:true"]
     logging: *logging
-    configs: [{source: backup-relay-config, target: /usr/local/etc/haproxy/haproxy.cfg}]
+    configs:
+      - {source: backup-relay-config, target: /usr/local/etc/haproxy/haproxy.cfg}
+      - {source: backup-relay-entrypoint, target: /usr/local/bin/backup-relay}
+    secrets: [{source: runtime-pg-server-tls-ca, target: platform-ca}]
+    tmpfs: [/run/backup-relay]
     networks: [data, backup]
     healthcheck:
       test: [CMD, bash, -c, ": </dev/tcp/127.0.0.1/8443"]
@@ -104,7 +96,7 @@ services:
 
   runtime-pg:
     <<: *server
-    labels: {bot-platform.config: "d1ca6d6b86ac"}
+    labels: {bot-platform.config: "157b6254860c"}
     environment:
       <<: *environment
       PG_ROLE: runtime
@@ -147,7 +139,7 @@ services:
 
   runtime-pg-backup:
     <<: *backup
-    labels: {bot-platform.config: "51e54e9c0430"}
+    labels: {bot-platform.config: "3834cce9278d"}
     environment:
       <<: *environment
       PG_ROLE: runtime
@@ -157,7 +149,6 @@ services:
       - {source: postgres-ops, target: /usr/local/bin/pg-ops}
       - {source: postgres-lib, target: /usr/local/lib/bot-postgres.sh}
     secrets:
-      - {source: runtime-pg-server-tls-ca, target: pg-tls-ca}
       - postgres-backup-cipher
       - postgres-backup-s3-access-key
       - postgres-backup-s3-secret-key
@@ -174,7 +165,7 @@ services:
 
   ontology-pg:
     <<: *server
-    labels: {bot-platform.config: "d1ca6d6b86ac"}
+    labels: {bot-platform.config: "157b6254860c"}
     environment:
       <<: *environment
       PG_ROLE: ontology
@@ -217,7 +208,7 @@ services:
 
   ontology-pg-backup:
     <<: *backup
-    labels: {bot-platform.config: "51e54e9c0430"}
+    labels: {bot-platform.config: "3834cce9278d"}
     environment:
       <<: *environment
       PG_ROLE: ontology
@@ -227,7 +218,6 @@ services:
       - {source: postgres-ops, target: /usr/local/bin/pg-ops}
       - {source: postgres-lib, target: /usr/local/lib/bot-postgres.sh}
     secrets:
-      - {source: ontology-pg-server-tls-ca, target: pg-tls-ca}
       - postgres-backup-cipher
       - postgres-backup-s3-access-key
       - postgres-backup-s3-secret-key
@@ -244,7 +234,7 @@ services:
 
   temporal-pg:
     <<: *server
-    labels: {bot-platform.config: "d1ca6d6b86ac"}
+    labels: {bot-platform.config: "157b6254860c"}
     environment:
       <<: *environment
       PG_ROLE: temporal
@@ -287,7 +277,7 @@ services:
 
   temporal-pg-backup:
     <<: *backup
-    labels: {bot-platform.config: "51e54e9c0430"}
+    labels: {bot-platform.config: "3834cce9278d"}
     environment:
       <<: *environment
       PG_ROLE: temporal
@@ -297,7 +287,6 @@ services:
       - {source: postgres-ops, target: /usr/local/bin/pg-ops}
       - {source: postgres-lib, target: /usr/local/lib/bot-postgres.sh}
     secrets:
-      - {source: temporal-pg-server-tls-ca, target: pg-tls-ca}
       - postgres-backup-cipher
       - postgres-backup-s3-access-key
       - postgres-backup-s3-secret-key
@@ -314,7 +303,7 @@ services:
 
   langfuse-pg:
     <<: *server
-    labels: {bot-platform.config: "d1ca6d6b86ac"}
+    labels: {bot-platform.config: "157b6254860c"}
     environment:
       <<: *environment
       PG_ROLE: langfuse
@@ -357,7 +346,7 @@ services:
 
   langfuse-pg-backup:
     <<: *backup
-    labels: {bot-platform.config: "51e54e9c0430"}
+    labels: {bot-platform.config: "3834cce9278d"}
     environment:
       <<: *environment
       PG_ROLE: langfuse
@@ -367,7 +356,6 @@ services:
       - {source: postgres-ops, target: /usr/local/bin/pg-ops}
       - {source: postgres-lib, target: /usr/local/lib/bot-postgres.sh}
     secrets:
-      - {source: langfuse-pg-server-tls-ca, target: pg-tls-ca}
       - postgres-backup-cipher
       - postgres-backup-s3-access-key
       - postgres-backup-s3-secret-key
@@ -391,6 +379,8 @@ configs:
     file: postgres/ops.sh
   backup-relay-config:
     file: postgres/backup-relay.cfg
+  backup-relay-entrypoint:
+    file: postgres/backup-relay.sh
 
 secrets:
   runtime-pg-app-password:

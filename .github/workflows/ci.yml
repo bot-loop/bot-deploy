@@ -47,7 +47,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: shellcheck -x compose/postgres/entrypoint.sh compose/postgres/ops.sh compose/postgres/lib.sh tests/compose.sh
+      - run: shellcheck -x compose/postgres/entrypoint.sh compose/postgres/ops.sh compose/postgres/lib.sh compose/postgres/backup-relay.sh tests/compose.sh
       - run: docker compose --env-file env/local.env -f compose/compose.yaml config -q
       - run: tests/compose.sh
 

@@ -499,7 +499,9 @@ company_blank_keys_match_site() {
   diff <(pairs env/company.env | sed -n 's/=$//p') <(keys "$site") && ! pairs "$site" | grep '=$'
 }
 company_without_site_rejected() {
-  if render --env-file env/company.env -f compose/compose.yaml >/dev/null 2>"$tmp/err"; then
+  # 빈 값이 여럿이면 어느 것을 먼저 알리는지가 Compose 버전마다 달라 하나만 비움
+  grep -v '^RUNTIME_PG_DATA=' "$site" >"$tmp/one-blank.env"
+  if render --env-file env/company.env --env-file "$tmp/one-blank.env" -f compose/compose.yaml >/dev/null 2>"$tmp/err"; then
     echo "렌더링이 성공함"
     return 1
   fi
