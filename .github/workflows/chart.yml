@@ -25,3 +25,4 @@ jobs:
           helm dependency build charts/bot-platform
       - run: helm lint charts/bot-platform
       - run: tests/schema.sh
+      - run: tests/render-same.sh

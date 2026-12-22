@@ -3,3 +3,4 @@
 out/
 *.tar
 charts/bot-platform/charts/
+*.private.yaml

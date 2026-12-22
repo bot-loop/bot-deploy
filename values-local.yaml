@@ -1,0 +1,203 @@
+# 로컬 배포의 값. 두 대상이 같은 값은 charts/bot-platform/values.yaml에 둠
+# 자원 값은 추정
+
+postgres:
+  storageClass: standard
+  clusters:
+    runtime:
+      instances: 1
+      storageSize: 2Gi
+      walStorageSize: 1Gi
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          cpu: "1"
+          memory: 512Mi
+    ontology:
+      instances: 1
+      storageSize: 2Gi
+      walStorageSize: 1Gi
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          cpu: "1"
+          memory: 512Mi
+    temporal:
+      instances: 1
+      storageSize: 2Gi
+      walStorageSize: 1Gi
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          cpu: "1"
+          memory: 512Mi
+    langfuse:
+      instances: 1
+      storageSize: 2Gi
+      walStorageSize: 1Gi
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          cpu: "1"
+          memory: 512Mi
+  backup:
+    endpointURL: http://bot-platform-s3-all-in-one:8333
+    bucket: postgres-backup
+    retentionPolicy: 7d
+
+tls:
+  clusterIssuer: local-ca
+
+ingress:
+  className: none
+  hosts:
+    webhook: webhook.localhost
+    temporal: temporal.localhost
+    codec: codec.localhost
+
+egress:
+  proxyURL: ""
+  noProxy: []
+
+oidc:
+  issuerURL: http://dev-oidc.dev-oidc.svc:5556
+  groups:
+    admin: bot-platform-admin
+    viewer: bot-platform-viewer
+
+cloudnative-pg:
+  replicaCount: 1
+
+plugin-barman-cloud:
+  replicaCount: 1
+
+clickhouse-operator:
+  manager:
+    replicas: 1
+
+temporal:
+  server:
+    frontend:
+      replicaCount: 1
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+    history:
+      replicaCount: 1
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+    matching:
+      replicaCount: 1
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+    worker:
+      replicaCount: 1
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+  web:
+    replicaCount: 1
+
+otel-collector:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+langfuse:
+  langfuse:
+    nextauth:
+      url: http://langfuse.localhost:3000
+    web:
+      replicas: 1
+      resources:
+        requests:
+          cpu: 200m
+          memory: 768Mi
+        limits:
+          memory: 1536Mi
+    worker:
+      replicas: 1
+      resources:
+        requests:
+          cpu: 200m
+          memory: 768Mi
+        limits:
+          memory: 1536Mi
+  clickhouse:
+    cluster:
+      replicas: 1
+      storage:
+        size: 10Gi
+      resources:
+        requests:
+          cpu: 300m
+          memory: 1536Mi
+        limits:
+          memory: 2Gi
+    keeper:
+      replicas: 1
+      storage:
+        size: 1Gi
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+  redis:
+    dataStorage:
+      requestedSize: 1Gi
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+  s3:
+    allInOne:
+      data:
+        size: 5Gi
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          memory: 1Gi
+
+opensearch:
+  replicas: 1
+  opensearchJavaOpts: -Xms768m -Xmx768m
+  resources:
+    requests:
+      cpu: 300m
+      memory: 1536Mi
+    limits:
+      memory: 1536Mi
+  persistence:
+    size: 5Gi

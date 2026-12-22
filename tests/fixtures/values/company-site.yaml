@@ -1,0 +1,32 @@
+# values-company.private.yaml의 예시. example.com 값만 둠
+# 복사해 실제 값으로 채운 뒤 values-company.yaml 다음에 -f로 줌. tests/render-same.sh의 렌더링 입력이기도 함
+postgres:
+  storageClass: example-storage-class
+  backup:
+    endpointURL: https://backup.example.com
+    bucket: example-postgres-backup
+
+tls:
+  clusterIssuer: example-cluster-issuer
+
+ingress:
+  className: example-ingress-class
+  hosts:
+    webhook: webhook.example.com
+    temporal: temporal.example.com
+    codec: codec.example.com
+
+egress:
+  proxyURL: http://proxy.example.com:3128
+  noProxy: [internal.example.com]
+
+oidc:
+  issuerURL: https://sso.example.com
+  groups:
+    admin: example-admin-group
+    viewer: example-viewer-group
+
+langfuse:
+  langfuse:
+    nextauth:
+      url: https://langfuse.example.com
