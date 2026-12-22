@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "seaweedfs 환경 변수",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "POD_IP": {"type": "string", "x-runtime": true},
+    "POD_NAME": {"type": "string", "x-runtime": true},
+    "NAMESPACE": {"type": "string", "x-runtime": true},
+    "SEAWEEDFS_FULLNAME": {"type": "string", "pattern": "^[A-Za-z0-9.-]+$"},
+    "WEED_CLUSTER_DEFAULT": {"type": "string", "pattern": "."},
+    "WEED_CLUSTER_SW_MASTER": {"type": "string", "pattern": "^[A-Za-z0-9.-]+:[0-9]+$"},
+    "WEED_CLUSTER_SW_FILER": {"type": "string", "pattern": "^[A-Za-z0-9.-]+:[0-9]+$"}
+  }
+}

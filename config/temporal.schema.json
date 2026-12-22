@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "temporal 환경 변수",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "POD_IP": {"type": "string", "x-runtime": true},
+    "SERVICES": {"type": "string", "pattern": "^[a-z]+(,[a-z]+)*$"},
+    "TEMPORAL_SERVICES": {"type": "string", "pattern": "^[a-z]+(,[a-z]+)*$"},
+    "TEMPORAL_SERVER_CONFIG_FILE_PATH": {"type": "string", "pattern": "^/"},
+    "TEMPORAL_DEFAULT_STORE_PASSWORD": {"type": "string", "x-runtime": true},
+    "TEMPORAL_VISIBILITY_STORE_PASSWORD": {"type": "string", "x-runtime": true}
+  }
+}

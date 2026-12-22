@@ -269,7 +269,7 @@ helm dependency build charts/bot-platform
 ### 서비스 차트 추가
 
 - 조건: 서비스 저장소가 이미지 다이제스트와 `oci://ghcr.io/bot-loop/charts/<서비스>` 차트를 냄
-- 한 PR에서 함께 고침: `Chart.yaml`(`tags: [services]`)과 `Chart.lock`, `values.yaml`, `values.schema.json`(루트 키와 하위 차트 최상위 키), `versions.yaml`(차트와 이미지)
+- 한 PR에서 함께 고침: `Chart.yaml`(`tags: [services]`)과 `Chart.lock`, `values.yaml`, `values.schema.json`(루트 키와 하위 차트 최상위 키), `versions.yaml`(차트와 이미지), `tools/deploy-consistency/services.yaml`과 `config/<서비스>.schema.json`(Compose 서비스와의 짝, 환경 변수 키)
 - `services` 태그: Argo CD가 서비스를 데이터 다음 단계로 동기화(`dp-argocd.md`). 직접 설치의 1단계에서도 `--set tags.services=false`를 함께 줌
 
 ## 오류 종류와 실패 때 동작

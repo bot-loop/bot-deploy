@@ -15,7 +15,8 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
 | `values-company.yaml`, `values-local.yaml` | 두 대상에서 다른 Helm 값([계약](docs/design/tasks/dp-values.md)) | 있음 |
 | `compose/`, `env/company.env`, `env/local.env` | Compose 파일과 환경별 값([계약](docs/design/tasks/dp-compose.md)). 관측, 프록시, 아웃바운드, 마이그레이션 파일은 비어 있음 | 일부 있음 |
-| `values-diff-allow.yaml`, `tools/values-diff` | 환경별 값 차이 허용 목록과 검사기. Helm·Compose 이미지와 설정 키 일치 검사 | 일부 있음(Helm 값 키, 렌더링 허용 목록) |
+| `values-diff-allow.yaml`, `tools/values-diff` | 환경별 값 차이 허용 목록과 검사기 | 있음 |
+| `config/`, `tools/deploy-consistency` | 서비스별 환경 변수 키와 형식, Helm·Compose 이미지와 환경 변수 키 일치 검사 | 있음. 관측 구성요소의 Compose 쪽과 CNPG 클러스터는 정의가 들어오면 비교 |
 | `argocd/` | 사내 Argo CD Application. 동기화 단계, 버전 올림, 되돌림([계약](docs/design/tasks/dp-argocd.md)) | 있음. 적용은 못 해 봄 |
 | `secrets.schema.yaml` | Secret 이름·키 목록([비밀값](docs/design/secrets.md)) | 있음 |
 | `local/` | `preload.sh`(이미지 사전 적재), `secrets.sh`(비밀값 파일·Secret 생성). Compose·kind 기동은 계획 | 일부 있음 |
@@ -36,6 +37,8 @@ tests/schema.sh
 tests/render-same.sh
 go test ./tools/values-diff/...
 go run ./tools/values-diff
+go test ./tools/deploy-consistency/...   # docker compose도 필요. 컨테이너는 띄우지 않음
+go run ./tools/deploy-consistency
 tests/argocd.sh
 ```
 
@@ -44,6 +47,22 @@ tests/argocd.sh
 - `values-company.yaml`과 `values-local.yaml` 가운데 한쪽에만 있는 키. `null`은 없는 키로 본다
 - `values-diff-allow.yaml`의 `values` 절에 없는데 값이 다른 키
 - 두 렌더링의 kind·이름 목록 차이
+
+## Helm과 Compose 일치 검사
+
+`tools/deploy-consistency`는 `helm template`과 `docker compose config`의 결과를 사내 예시 값과 로컬 값으로 각각 뽑아 비교한다. 다음 중 하나라도 있으면 실패한다(종료 코드 1). 렌더링이나 설정 파일 읽기에 실패하면 2다.
+
+- `versions.yaml`과 다른 이미지. 태그와 다이제스트를 모두 본다
+- `config/<서비스>.schema.json`에 없는 환경 변수, 스키마에 있는데 빠진 환경 변수, 형식이 다른 값
+- `tools/deploy-consistency/services.yaml`에 없는 컨테이너. `helm test`로만 실행되는 파드는 뺀다
+- Postgres가 시작할 때 불러오는 확장이 `services.yaml`의 목록과 다름. 두 대상의 이미지 다이제스트가 같아 버전과 설치된 확장은 이미지 비교로 확인한다
+
+서비스를 더하거나 바꿀 때
+
+- 두 대상에 있는 서비스는 `services.yaml`의 `services`에 짝을 적고 `config/<서비스>.schema.json`을 만든다. 한 대상에만 있으면 `single`에 이유와 함께 적는다
+- 비밀값과 파드 주소처럼 시작할 때 정해지는 값은 스키마에 `x-runtime: true`로 적는다. Helm은 `valueFrom`, Compose는 빈 값이어야 한다
+- 한 대상에만 있는 환경 변수는 `x-only`(`helm`이나 `compose`)와 이유 `x-why`를 적는다
+- 한쪽 정의를 뒤 이슈가 만들면 `pending`에 그 이슈 번호를 적는다. 정의가 모두 들어왔는데 `pending`이 남아 있으면 실패한다
 
 설치는 두 단계다. 명령은 [계약 문서](docs/design/tasks/dp-umbrella.md#설치-명령)에 있다. 클러스터 설치는 아직 돌려 보지 못했다.
 
