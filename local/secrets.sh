@@ -44,7 +44,7 @@ while [ $# -gt 0 ]; do
     *" $1 "*) ;;
     *) die "${cmd}에 없는 인자가 있음"$'\n'"$usage" ;;
   esac
-  [ $# -ge 2 ] && [ -n "$2" ] || die "$1 뒤에 값이 없음"
+  if [ $# -lt 2 ] || [ -z "$2" ]; then die "$1 뒤에 값이 없음"; fi
   case $1 in
     --env) env_file=$2 ;;
     --out) out=$2 ;;
@@ -195,7 +195,7 @@ apply_k8s() {
   for name in $(cut -d'|' -f1 <<<"$entries" | uniq); do
     args=()
     while IFS='|' read -r secret key var derive by; do
-      [ "$secret" = "$name" ] && [ -z "$by" ] || continue
+      if [ "$secret" != "$name" ] || [ -n "$by" ]; then continue; fi
       args+=("--from-file=$key=$work/$secret/$key")
     done <<<"$entries"
     [ ${#args[@]} -gt 0 ] || continue

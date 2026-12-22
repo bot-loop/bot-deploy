@@ -223,7 +223,7 @@ missing_keys_are_rejected() {
   rm -rf "$tmp/out" "$tmp/apply.args"
   fails '없거나 빈 키: LANGFUSE_SALT OPENSEARCH_ADMIN_PASSWORD' files --env "$tmp/missing.env" --out "$tmp/out" || return 1
   fails '없거나 빈 키' k8s --context fake --env "$tmp/missing.env" || return 1
-  [ ! -e "$tmp/out" ] && [ ! -e "$tmp/apply.args" ] || { echo "일부를 만듦"; return 1; }
+  if [ -e "$tmp/out" ] || [ -e "$tmp/apply.args" ]; then echo "일부를 만듦"; return 1; fi
 }
 
 env_file_must_be_0600() {
@@ -236,7 +236,7 @@ env_file_must_be_0600() {
     fails '권한이 0600이 아님' k8s --context fake --env "$tmp/wide.env" || return 1
     chmod 600 "$tmp/wide.env"
   done
-  [ ! -e "$tmp/out" ] && [ ! -e "$tmp/apply.args" ] || { echo "일부를 만듦"; return 1; }
+  if [ -e "$tmp/out" ] || [ -e "$tmp/apply.args" ]; then echo "일부를 만듦"; return 1; fi
   fails '비밀값 파일이 없음' files --env "$tmp/none.env" --out "$tmp/out"
 }
 
