@@ -68,7 +68,7 @@ repo2-s3-region=us-east-1
 repo2-s3-uri-style=path
 repo2-s3-key=$key
 repo2-s3-key-secret=$key_secret
-repo2-storage-host=backup-relay
+repo2-storage-host=http://backup-relay
 repo2-storage-port=8443"
       fi
       for repo in $(repos); do
