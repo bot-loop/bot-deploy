@@ -50,15 +50,19 @@
 
 ### 장애 조치 측정
 
-`tests/cnpg-failover.sh`가 PR마다 CI에서 잼. 아래는 2026-12-23 두 번의 실행([1](https://github.com/bot-loop/bot-deploy/actions/runs/51158667620), [2](https://github.com/bot-loop/bot-deploy/actions/runs/51160128042)).
+`tests/cnpg-failover.sh`가 PR마다 CI에서 잼. 아래는 2026-12-23의 실행 네 번([1](https://github.com/bot-loop/bot-deploy/actions/runs/51158667620), [2](https://github.com/bot-loop/bot-deploy/actions/runs/51160128042), [3](https://github.com/bot-loop/bot-deploy/actions/runs/51161718438), [4](https://github.com/bot-loop/bot-deploy/actions/runs/51163318784)).
 
-| 장애 | 승격 | 쓰기 재개 | 확인된 커밋 유실 |
+| 장애 | 승격(초) | 쓰기 재개(초) | 확인된 커밋 유실 |
 |---|---|---|---|
-| 주 파드 삭제(`--grace-period=1`) | 17.9초, 14.0초 | 21.6초, 17.1초 | 0건(대조 45건, 183건) |
-| 주 노드 차단(들어오고 나가는 통신 전부) | 65.8초, 73.5초 | 73.2초, 79.0초 | 0건(대조 348건, 566건) |
+| 주 파드 삭제(`--grace-period=1`) | 17.9, 14.0, 13.7, 14.1 | 21.6, 17.1, 16.7, 16.6 | 0건(대조 45, 183, 187, 210건) |
+| 주 노드 차단(들어오고 나가는 통신 전부) | 65.8, 73.5, 95.0, 100.2 | 73.2, 79.0, 103.7, 109.0 | 0건(대조 348, 566, 488, 594건) |
 
 - 조건: GitHub Actions 러너의 kind, 쿠버네티스 1.37.0, 워커 3대, `runtime-pg` 3인스턴스, 인스턴스당 메모리 상한 512Mi, 빈 DB에 작은 `INSERT`를 넷이 반복. 시각은 장애를 넣은 때부터
-- 노드 차단은 쿠버네티스가 노드를 `Unknown`으로 바꾸는 시간(`--node-monitor-grace-period`, 1.32부터 기본 50초)이 대부분. 사내 클러스터가 이 값을 늘렸으면 RTO 2분을 다시 확인해야 함
+- 노드 차단의 쓰기 재개는 RTO 2분 안이지만 가장 느린 실행의 여유가 11초
+  - 4번 실행의 이벤트: 53초에 노드 `NotReady`, 83초에 장애 조치 시작, 100초에 승격
+  - 53초는 쿠버네티스의 `--node-monitor-grace-period`(1.32부터 기본 50초). 사내 클러스터가 이 값을 늘렸으면 RTO 2분을 넘을 수 있음
+  - 그 뒤 30초는 끊긴 주 서버의 상태를 묻는 운영자 요청의 타임아웃으로 추정. CNPG 1.31.0 소스에 30초로 고정돼 있고 요청 시점에 따라 0~30초가 더해짐
+  - 마지막 17초에는 새 주 서버가 lease를 넘겨받는 대기(`leaseDurationSeconds` 15초)가 들어감
 - 대기 둘을 멈추면 `INSERT`가 끝나지 않고 기다리는 것도 같은 테스트가 확인
 - 사내 스토리지와 운영 크기의 DB에서는 재지 않음. 분기 리허설에서 잼
 
@@ -188,6 +192,7 @@
 - PostgreSQL: https://www.postgresql.org/support/versioning/, https://www.postgresql.org/docs/current/runtime-config-replication.html, https://www.postgresql.org/docs/current/runtime-config-wal.html
 - CloudNativePG: https://github.com/cloudnative-pg/cloudnative-pg/tree/release-1.31/docs/src
 - CNPG 장애 조치 정족수 판정: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.31.0/internal/controller/replicas_quorum.go
+- CNPG 인스턴스 상태 요청의 타임아웃: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.31.0/pkg/management/postgres/webserver/client/remote/instance.go
 - pgBackRest: https://pgbackrest.org/user-guide.html
 - PgBouncer: https://www.pgbouncer.org/config.html, https://github.com/pgbouncer/pgbouncer/blob/master/NEWS.md
 - postgres_exporter와 경보 예시: https://github.com/prometheus-community/postgres_exporter, https://samber.github.io/awesome-prometheus-alerts/rules#postgresql
