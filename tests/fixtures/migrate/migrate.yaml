@@ -1,0 +1,39 @@
+# 첫 서비스 PR이 채울 compose/migrate.yaml의 예. 테스트가 이미지 문자열을 바꿔 씀
+services:
+  migrate-install:
+    extends: {file: migrate/base.yaml, service: install}
+    image: test.invalid/migrate:test@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  migrate-example:
+    extends: {file: migrate/base.yaml, service: up}
+    image: &example test.invalid/example:test@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    environment:
+      MIGRATE_SERVICE: example
+      MIGRATE_RELEASE: *example
+      PGHOST: runtime-pg-rw
+      PGDATABASE: runtime
+      PGUSER: runtime
+    secrets: [{source: runtime-pg-app-password, target: migrate-password}]
+    depends_on:
+      migrate-install: {condition: service_completed_successfully}
+      runtime-pg: {condition: service_healthy}
+
+  example:
+    image: *example
+    user: "0:0"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+    environment: {PGHOST: runtime-pg-rw, PGPORT: "5432", PGDATABASE: runtime, PGUSER: runtime, PGSSLMODE: prefer}
+    secrets: [{source: runtime-pg-app-password, target: example-password}]
+    networks: [data]
+    depends_on:
+      migrate-example: {condition: service_completed_successfully}
+      runtime-pg: {condition: service_healthy}
+    healthcheck: {test: [CMD, /example, health], interval: 2s, timeout: 5s, retries: 10}
+    deploy: {resources: {limits: {cpus: "0.25", memory: 64M, pids: 32}}}
+
+volumes:
+  migrate-bin:

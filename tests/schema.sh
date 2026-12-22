@@ -134,7 +134,9 @@ rendered_images_pinned() {
 versions_match_rendered_images() {
   local found
   found=$(images "$tmp/$1.yaml") || return 1
-  { printf '%s\n' "$found"; yq '.postgres.image | .repository + ":" + .tag' "$chart/values.yaml"; } |
+  { printf '%s\n' "$found"
+    # 기본 렌더링에 나오지 않는 이미지. migrate는 첫 발행 전이면 태그가 비어 있음
+    yq '(.postgres.image, .migrate.image) | select(.tag != "") | .repository + ":" + .tag' "$chart/values.yaml"; } |
     sort -u >"$tmp/rendered"
   yq '.images[] | .repository + ":" + .tag + "@" + .digest' versions.yaml | sort -u >"$tmp/pinned"
   diff "$tmp/pinned" "$tmp/rendered" || return 1

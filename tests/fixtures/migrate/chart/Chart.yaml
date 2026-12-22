@@ -1,0 +1,4 @@
+apiVersion: v2
+name: example
+description: 마이그레이션 테스트의 예시 서비스
+version: 0.1.0

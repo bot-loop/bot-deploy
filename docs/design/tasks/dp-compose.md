@@ -6,7 +6,7 @@
 
 ## 목표
 
-- `docker compose --env-file env/<대상>.env -f compose/compose.yaml up -d` 하나로 쿠버네티스 없는 서버와 개인 맥에 같은 구성을 띄움
+- `compose/deploy.sh env/<대상>.env` 하나로 쿠버네티스 없는 서버와 개인 맥에 같은 구성을 띄움
 - 헬스체크, 자원 상한, 재시작 정책, 로그 회전이 빠진 서비스와 바깥에 열린 포트를 병합과 배포 전에 거부
 - 뒤 작업은 자기 구성요소 파일만 고침
 
@@ -40,7 +40,7 @@
 | `compose/obs.yaml` | `otel-collector`, `langfuse-web`, `langfuse-worker`, `clickhouse`, `clickhouse-keeper`, `valkey`, `seaweedfs` | main에 있으면 아래 규칙에 맞게 고침, 없으면 빈 파일 | #13 |
 | `compose/proxy.yaml` | `proxy` | 같음 | #11 |
 | `compose/egress.yaml` | #10이 정함 | 같음 | #10 |
-| `compose/migrate.yaml` | #23이 정함 | 같음 | #23 |
+| `compose/migrate.yaml` | `migrate-install`, `migrate-<서비스>`. 첫 서비스 PR이 채움(`dp-migrate.md`) | 빈 목록과 볼륨 `migrate-bin` | #23 |
 
 - 빈 파일은 `# 소유: #<번호>` 한 줄과 `services: {}`. `include`에 없는 파일이 있으면 `config`가 실패하므로(시제품 확인) 목록과 파일을 처음부터 다 둠. 뒤 작업은 `compose.yaml`을 고치지 않음
 - 다른 파일의 서비스, 네트워크, `secrets`는 이름으로 참조할 수 있음(시제품 확인)
@@ -147,13 +147,14 @@ networks:
 local/preload.sh
 local/secrets.sh files
 compose/tls/certs.sh issue out/secrets
-docker compose --env-file env/local.env -f compose/compose.yaml up -d --wait
+compose/deploy.sh env/local.env
 
 # 사내 서버. 회사 값은 env/company.private.env(git 밖). 뒤의 파일이 우선함
 tests/compose.sh check env/company.env env/company.private.env
-PG_INIT=allow docker compose --env-file env/company.env --env-file env/company.private.env \
-  -f compose/compose.yaml up -d --wait     # 첫 설치에만 PG_INIT=allow
+PG_INIT=allow compose/deploy.sh env/company.env env/company.private.env     # 첫 설치에만 PG_INIT=allow
 ```
+
+- `compose/deploy.sh`는 `migrate-*`를 먼저 실행하고 모두 성공하면 `up -d --wait`. `up`을 바로 쓰면 마이그레이션이 실패했을 때 옛 서비스가 이미 지워진 뒤임(`dp-migrate.md`)
 
 - `local/secrets.sh`는 #8, `compose/tls/certs.sh`는 #9가 만듦. 서버에서는 파일 소유자가 바뀐 뒤 `certs.sh`를 root로 실행해야 함
 - 셸에 있는 같은 이름의 변수가 env 파일보다 우선함([우선순위](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/), 시제품 확인). 테스트와 `check`는 `env -i`로 환경을 비우고 렌더링. 첫 설치의 `PG_INIT=allow`는 이 우선순위를 씀

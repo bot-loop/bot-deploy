@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# 마이그레이션 Job 렌더링, 도구의 DB 테스트, Compose 배포 시나리오. 계약은 docs/design/tasks/dp-migrate.md
+# Postgres 컨테이너와 Compose 프로젝트를 띄우고 끝나면 자기가 만든 것만 지움
+# 테스트 함수는 run이 이름으로 부름
+# shellcheck disable=SC2329
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 2
+# shellcheck source=tests/fixtures/migrate/lib.sh
+. tests/fixtures/migrate/lib.sh
+need docker helm yq python3 go openssl
+docker compose version >/dev/null 2>&1 || { echo "docker compose 없음" >&2; exit 2; }
+while read -r archive; do
+  [ -f "charts/bot-platform/charts/$archive" ] ||
+    { echo "helm dependency build charts/bot-platform 먼저 실행" >&2; exit 2; }
+done < <(yq '.dependencies[] | .name + "-" + .version + ".tgz"' charts/bot-platform/Chart.yaml)
+
+# 맥의 컨테이너 VM은 임시 폴더를 공유하지 않을 수 있어 저장소 안에 둠
+mkdir -p out
+tmp=$(mktemp -d "$PWD/out/migrate-test.XXXXXX")
+tag=t$$
+export COMPOSE_PROJECT_NAME=migrate-test-$$
+site=$tmp/site
+db_container=migrate-test-db-$$
+
+dc() { docker compose --env-file "$site/env/local.env" --env-file "$site/test.env" -f "$site/compose/compose.yaml" "$@"; }
+
+cleanup() {
+  docker rm -f "$db_container" >/dev/null 2>&1
+  [ ! -f "$site/test.env" ] || dc down -v -t 1 --remove-orphans >/dev/null 2>&1
+  docker image rm "test.invalid/migrate:$tag" "test.invalid/example:$tag"-v{1,2,3} >/dev/null 2>&1
+  rm -rf "${tmp:?}"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# --- 렌더링
+
+zeros=$(printf '0%.0s' $(seq 64))
+tool_values=(--set-string "migrate.image.tag=test@sha256:$zeros")
+
+render() { helm template bot-platform "$tmp/chart" -n bot-platform "$@"; }
+jobs() { yq -N 'select(.kind == "Job" and .metadata.name == "migrate-*") | .metadata.name'; }
+
+render_fixture() {
+  render "${service_values[@]}" "${tool_values[@]}" >"$tmp/rendered.yaml" &&
+    yq 'select(.kind == "Job")' "$tmp/rendered.yaml" >"$tmp/job.yaml"
+}
+job() { yq "$1" "$tmp/job.yaml"; }
+# is <기대값> <실제 값>
+is() { [ "$1" = "$2" ] || { echo "기대값 $1"; echo "실제 값 $2"; return 1; }; }
+
+# rejects <stderr에 있어야 하는 말> <helm template 인자>...
+rejects() {
+  local want=$1
+  shift
+  ! render "$@" >/dev/null 2>"$tmp/err" || { echo "렌더링이 성공함"; return 1; }
+  grep -qF -- "$want" "$tmp/err" || { cat "$tmp/err"; return 1; }
+}
+
+renders_no_job_without_services() {
+  helm template bot-platform charts/bot-platform -n bot-platform -f values-local.yaml >"$tmp/real.yaml" || return 1
+  is '' "$(jobs <"$tmp/real.yaml")"
+}
+job_only_in_services_stage() {
+  is migrate-example "$(jobs <"$tmp/rendered.yaml")" || return 1
+  render "${service_values[@]}" "${tool_values[@]}" --set tags.services=false >"$tmp/off.yaml" || return 1
+  is '' "$(jobs <"$tmp/off.yaml")"
+}
+job_is_blocking_hook() {
+  is 'pre-install,pre-upgrade before-hook-creation' \
+    "$(job '.metadata.annotations | .["helm.sh/hook"] + " " + .["helm.sh/hook-delete-policy"]')" &&
+    is '0 1200 Never' \
+      "$(job '.spec | [.backoffLimit, .activeDeadlineSeconds, .template.spec.restartPolicy] | join(" ")')"
+}
+job_uses_service_image() {
+  local service
+  service=$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[0].image' "$tmp/rendered.yaml")
+  is "test.invalid/example:test@sha256:$zeros" "$service" &&
+    is "$service" "$(job '.spec.template.spec.containers[0].image')" &&
+    is "$service" "$(job '.spec.template.spec.containers[0].env[] | select(.name == "MIGRATE_RELEASE") | .value')" &&
+    is "ghcr.io/bot-loop/migrate:test@sha256:$zeros" "$(job '.spec.template.spec.initContainers[0].image')"
+}
+job_containers_are_restricted() {
+  is 2 "$(job '[.spec.template.spec | (.initContainers[], .containers[]) | select(
+    .securityContext.allowPrivilegeEscalation == false and .securityContext.readOnlyRootFilesystem == true and
+    .securityContext.capabilities.drop[0] == "ALL" and .resources.limits.memory != null)] | length')"
+}
+unpinned_tool_rejected() { rejects '이미지 "ghcr.io/bot-loop/migrate" 태그 ""' "${service_values[@]}"; }
+unknown_service_rejected() {
+  rejects '이미지 "<nil>"' "${tool_values[@]}" --set migrate.services.nosuch.database=runtime
+}
+unknown_database_rejected() {
+  rejects "at '/migrate/services/example/database': value must be one of" "${tool_values[@]}" \
+    --set migrate.services.example.database=temporal
+}
+
+# --- Compose 구성
+
+# make_site <폴더>: 규칙 검사에 필요한 파일의 사본. migrate.yaml은 예시 서비스
+make_site() {
+  mkdir -p "$1/tests" && cp -R compose env versions.yaml "$1" && cp tests/compose.sh "$1/tests" &&
+    cp "$fixtures/migrate.yaml" "$1/compose/migrate.yaml"
+}
+
+compose_fixture_passes_rules() {
+  local rules=$tmp/rules
+  make_site "$rules" || return 1
+  tag=test digest=sha256:$zeros yq -i '.images += [
+    {"name": "migrate", "repository": "test.invalid/migrate", "tag": strenv(tag), "digest": strenv(digest)},
+    {"name": "example", "repository": "test.invalid/example", "tag": strenv(tag), "digest": strenv(digest)}]' \
+    "$rules/versions.yaml" || return 1
+  "$rules/tests/compose.sh" check "$rules/env/local.env"
+}
+
+same_env_keys_in_helm_and_compose() {
+  local want
+  want=$(printf '%s\n' MIGRATE_PASSWORD_FILE MIGRATE_RELEASE MIGRATE_SERVICE \
+    PGDATABASE PGHOST PGPORT PGSSLMODE PGUSER)
+  is "$want" "$(job '.spec.template.spec.containers[0].env[].name' | LC_ALL=C sort)" || return 1
+  docker compose --env-file "$tmp/rules/env/local.env" -f "$tmp/rules/compose/compose.yaml" \
+    config --format json >"$tmp/compose.json" || return 1
+  is "$want" "$(yq -p=json -oy '.services.migrate-example.environment | keys | .[]' "$tmp/compose.json" | LC_ALL=C sort)"
+}
+
+# --- DB 테스트
+
+postgres_image=$(yq '.images[] | select(.name == "postgresql") | .repository + ":" + .tag + "@" + .digest' versions.yaml)
+
+db_psql() { docker exec "$db_container" psql -qXAt -v ON_ERROR_STOP=1 -h /tmp -U postgres "$@"; }
+db_ready() { docker exec "$db_container" pg_isready -q -h 127.0.0.1; }
+
+go_db_tests() {
+  local address
+  docker run -d --name "$db_container" -p 127.0.0.1::5432 --entrypoint bash "$postgres_image" -euc '
+    initdb -D /tmp/pg -U postgres --auth-local=trust --auth-host=scram-sha-256 >/dev/null
+    echo "host all all all scram-sha-256" >>/tmp/pg/pg_hba.conf
+    exec postgres -D /tmp/pg -c listen_addresses="*" -c unix_socket_directories=/tmp' || return 1
+  wait_until 60 "Postgres 시작" db_ready || { docker logs "$db_container"; return 1; }
+  # 운영의 마이그레이션 역할처럼 superuser가 아님
+  openssl rand -hex 16 | tr -d '\n' >"$tmp/db-password"
+  db_psql -c "CREATE ROLE migrator LOGIN CREATEDB PASSWORD '$(cat "$tmp/db-password")'" || return 1
+  address=$(docker port "$db_container" 5432/tcp) || return 1
+  PGHOST=${address%:*} PGPORT=${address##*:} PGUSER=migrator MIGRATE_PASSWORD_FILE=$tmp/db-password \
+    go test -race -count=1 -tags integration ./tools/migrate/...
+}
+
+# --- Compose 배포. 위에서 아래로 이어지는 한 시나리오
+
+deploy() { "$site/compose/deploy.sh" "$site/env/local.env" "$site/test.env"; }
+pg() { dc ps -q runtime-pg; }
+sql() { docker exec -u postgres "$(pg)" psql -qXAt -v ON_ERROR_STOP=1 -d runtime -c "$1"; }
+example() { docker inspect -f "$1" "$(dc ps -q example)"; }
+identity() { example '{{.Id}} {{.State.StartedAt}}'; }
+hold_lock() {
+  docker exec -d -u postgres -e PGAPPNAME=holder "$(pg)" \
+    psql -d runtime -c BEGIN -c 'SELECT count(*) FROM items' -c 'SELECT pg_sleep(600)' &&
+    wait_until 10 "표 잠금" lock_held
+}
+
+# use_version <v1|v2|v3>: 배포할 서비스 이미지를 바꿈
+use_version() {
+  sed -e "s|test.invalid/migrate:test@sha256:$zeros|test.invalid/migrate:$tag|" \
+    -e "s|test.invalid/example:test@sha256:$zeros|test.invalid/example:$tag-$1|" \
+    "$fixtures/migrate.yaml" >"$site/compose/migrate.yaml"
+}
+runs_version() { is "test.invalid/example:$tag-$1" "$(example '{{.Config.Image}}')"; }
+
+# fails_to_deploy <출력에 있어야 하는 말>: 1로 끝나고 도는 서비스는 그대로여야 함
+fails_to_deploy() {
+  local before rc
+  before=$(identity) || return 1
+  deploy >"$tmp/deploy" 2>&1
+  rc=$?
+  cat "$tmp/deploy"
+  is 1 "$rc" && grep -qF -- "$1" "$tmp/deploy" && is "$before" "$(identity)"
+}
+
+compose_first_install() {
+  build_images "$tmp/build" "$tag" && make_site "$site" || return 1
+  mkdir -p "$tmp/secrets/runtime-pg-app"
+  (umask 077 && openssl rand -hex 16 | tr -d '\n' >"$tmp/secrets/runtime-pg-app/password")
+  echo "BOT_SECRETS_DIR=$tmp/secrets" >"$site/test.env"
+  yq -i '.include = ["postgres.yaml", "migrate.yaml"]' "$site/compose/compose.yaml" &&
+    yq -i '.services |= pick(["runtime-pg"])' "$site/compose/postgres.yaml" || return 1
+  use_version v1
+  deploy && runs_version v1 && writes "note = 'v1'"
+}
+
+compose_lock_contention_keeps_old_service() {
+  hold_lock || return 1
+  use_version v2
+  fails_to_deploy 'canceling statement due to lock timeout (SQLSTATE 55P03)' || return 1
+  ! has_source_column || { echo "새 열이 생김"; return 1; }
+  release_lock && writes "note = 'v1'"
+}
+
+compose_new_service_runs_after_success() {
+  # 앞 배포의 도구를 지워 두면 이번 배포가 도구를 다시 설치해야만 성공함
+  docker run --rm --user 0:0 --entrypoint rm -v "${COMPOSE_PROJECT_NAME}_migrate-bin:/bin-volume" "$postgres_image" \
+    /bin-volume/bot-migrate || return 1
+  deploy && runs_version v2 && has_source_column && writes "source = 'v2'"
+}
+
+old_service_runs_on_new_schema() {
+  use_version v1
+  deploy && runs_version v1 && has_source_column && writes "note = 'v1'"
+}
+
+compose_failed_migration_keeps_old_service() {
+  use_version v3
+  fails_to_deploy '옛 서비스를 깨뜨리는 변경: public.items.note: 열이 사라짐' && writes "note = 'v1'"
+}
+
+deploy_requires_env_file() {
+  local rc
+  compose/deploy.sh 2>"$tmp/err"
+  rc=$?
+  is 2 "$rc" && grep -qF '사용법' "$tmp/err"
+}
+
+make_chart "$tmp/chart" && render_fixture || exit 2
+run renders_no_job_without_services job_only_in_services_stage job_is_blocking_hook job_uses_service_image \
+  job_containers_are_restricted unpinned_tool_rejected unknown_service_rejected unknown_database_rejected \
+  compose_fixture_passes_rules same_env_keys_in_helm_and_compose deploy_requires_env_file \
+  go_db_tests \
+  compose_first_install compose_lock_contention_keeps_old_service compose_new_service_runs_after_success \
+  old_service_runs_on_new_schema compose_failed_migration_keeps_old_service
+finish

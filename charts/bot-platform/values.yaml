@@ -63,6 +63,24 @@ postgres:
     bucket: postgres-backup
     retentionPolicy: 7d
 
+# 스키마 마이그레이션 Job(docs/design/tasks/dp-migrate.md). 서비스 이미지는 하위 차트의 <서비스>.image를 읽음
+migrate:
+  # 첫 발행 전이라 비어 있음. services가 있으면 렌더링이 실패함
+  image:
+    repository: ghcr.io/bot-loop/migrate
+    tag: ""
+  databases:
+    runtime:
+      host: runtime-pg-rw
+      user: runtime
+      secretName: runtime-pg-app
+    ontology:
+      host: ontology-pg-rw
+      user: ontology
+      secretName: ontology-pg-app
+  # <서비스 하위 차트의 키>: {database: runtime}
+  services: {}
+
 tls:
   clusterIssuer: local-ca
 

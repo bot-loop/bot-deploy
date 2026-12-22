@@ -72,7 +72,7 @@ helm template bot-platform charts/bot-platform -n bot-platform \
   -f values-company.yaml -f values-company.private.yaml
 ```
 
-- 두 단계 설치 순서는 `dp-umbrella.md`의 「설치 명령」과 같음. 사내는 두 단계 모두 `-f` 둘을 줌
+- 세 단계 설치 순서는 `dp-umbrella.md`의 「설치 명령」과 같음. 사내는 단계마다 `-f` 둘을 줌
 
 ### 플랫폼 키
 
