@@ -50,11 +50,16 @@ rendered:
   - {resource: StatefulSet/opensearch-cluster-master, path: "spec/template/spec/containers/*/env/[OPENSEARCH_JAVA_OPTS]/value", why: 힙 크기}
   - {resource: StatefulSet/opensearch-cluster-master, path: "spec/template/spec/containers/*/env/[cluster.initial_master_nodes]/value", why: 차트가 레플리카 수에서 계산}
   - {resource: "Deployment/bot-platform-langfuse-*", path: "spec/template/spec/containers/*/env/[NEXTAUTH_URL]/value", why: 도메인}
+  - {resource: "Cluster/*-pg", path: spec/instances, why: 인스턴스 수}
+  - {resource: "Cluster/*-pg", path: spec/enablePDB, why: 템플릿이 인스턴스 수에서 계산}
+  - {resource: "Cluster/*-pg", path: "spec/postgresql/synchronous/*", why: 1인스턴스에는 동기 복제를 둘 수 없음}
+  - {resource: "Cluster/*-pg", path: "spec/resources/*/*", why: 자원}
+  - {resource: "Cluster/*-pg", path: "spec/*torage/size", why: 디스크 크기}
+  - {resource: "Cluster/*-pg", path: "spec/*torage/storageClass", why: 디스크 종류}
+  - {resource: "Cluster/*-pg", path: spec/postgresql/parameters/max_slot_wal_keep_size, why: 템플릿이 WAL 볼륨 크기에서 계산}
   - {resource: Secret/bot-platform-s3-sftp-secret, path: "stringData/*", why: 렌더링마다 무작위. 읽는 파드 없음}
 # 아직 읽는 템플릿이 없는 오버레이 키. 템플릿을 만드는 이슈가 지움
 pending:
-  - {key: postgres.storageClass, issues: [19]}
-  - {key: postgres.clusters, issues: [19]}
   - {key: postgres.backup, issues: [20]}
   - {key: tls, issues: [9]}
   - {key: ingress, issues: [11, 32, 35]}

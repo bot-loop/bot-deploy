@@ -12,7 +12,7 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `versions.yaml` | 차트·이미지·Postgres·Temporal 버전 고정 표 | 있음 |
 | `charts/cert-manager-values.yaml` | 먼저 설치하는 cert-manager의 고정값 | 있음 |
 | `tools/images.sh` | `versions.yaml`에서 뽑은 이미지 목록 | 있음 |
-| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트 참조 대조), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
+| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트 참조 대조), `cnpg-failover.sh`(Postgres 클러스터 렌더링, kind 장애 조치), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
 | `values-company.yaml`, `values-local.yaml` | 두 대상에서 다른 Helm 값([계약](docs/design/tasks/dp-values.md)) | 있음 |
 | `compose/`, `env/company.env`, `env/local.env` | Compose 파일과 환경별 값 | 계획 |
 | `values-diff-allow.yaml`, `tools/values-diff` | 환경별 값 차이 허용 목록과 검사기. Helm·Compose 이미지와 설정 키 일치 검사 | 일부 있음(Helm 값 키, 렌더링 허용 목록) |
@@ -46,6 +46,13 @@ tests/argocd.sh
 - 두 렌더링의 kind·이름 목록 차이
 
 설치는 두 단계다. 명령은 [계약 문서](docs/design/tasks/dp-umbrella.md#설치-명령)에 있다. 클러스터 설치는 아직 돌려 보지 못했다.
+
+Postgres 장애 조치 테스트는 `docker`, `kind`, `kubectl`, `crane`도 필요하다. 노드 4개짜리 kind 클러스터를 새로 만들고 끝나면 지운다.
+
+```sh
+tests/cnpg-failover.sh          # 렌더링 검사, 주 파드 삭제, 주 노드 차단, 확인된 커밋 대조
+tests/cnpg-failover.sh render   # 렌더링 검사만
+```
 
 ## 값 파일
 

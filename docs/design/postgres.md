@@ -42,6 +42,9 @@
 | 영역 안티 어피니티 | preferred | 영역이 셋 미만이어도 배치됨 |
 | PodDisruptionBudget | 3인스턴스만 | 1인스턴스에 걸면 노드 drain이 막힘 |
 
+- `failoverQuorum`의 대가: 주 서버와 대기 하나가 함께 죽으면 남은 대기로 자동 승격하지 않음. CNPG의 판정식은 `R + W > N`(승격할 수 있는 동기 대기 수 + 1 > 2)이라 대기 둘이 모두 준비 상태여야 승격함. 대기 하나를 점검하는 동안 주 서버가 죽어도 같음
+  - 이때 쓰기는 주 서버나 다른 대기가 돌아올 때까지 멈추고 RTO 2분을 지키지 못함. 남은 대기를 올리면 확인된 커밋을 잃을 수 있어 사람이 판단함. 절차는 「자동 장애 조치 실패, 주 서버 없음」 런북에 둠
+- CNPG 운영자 둘은 `topologySpreadConstraints`로 서로 다른 노드에 둠. 주 서버의 노드에 운영자가 모두 있으면 그 노드가 죽을 때 승격을 지시할 운영자가 없음
 - `switchoverDelay` 안에 종료 체크포인트가 끝나지 않으면 immediate shutdown으로 넘어가고, 새 주 서버에 도달하지 못한 WAL은 잃을 수 있음
 - `temporal_visibility`는 CNPG `Database` 리소스로 만듦
 
@@ -170,6 +173,7 @@
 
 - PostgreSQL: https://www.postgresql.org/support/versioning/, https://www.postgresql.org/docs/current/runtime-config-replication.html, https://www.postgresql.org/docs/current/runtime-config-wal.html
 - CloudNativePG: https://github.com/cloudnative-pg/cloudnative-pg/tree/release-1.31/docs/src
+- CNPG 장애 조치 정족수 판정: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.31.0/internal/controller/replicas_quorum.go
 - pgBackRest: https://pgbackrest.org/user-guide.html
 - PgBouncer: https://www.pgbouncer.org/config.html, https://github.com/pgbouncer/pgbouncer/blob/master/NEWS.md
 - postgres_exporter와 경보 예시: https://github.com/prometheus-community/postgres_exporter, https://samber.github.io/awesome-prometheus-alerts/rules#postgresql
