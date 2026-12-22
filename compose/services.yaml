@@ -1,0 +1,80 @@
+services:
+  # 비밀값 파일의 소유자를 그 값을 읽는 컨테이너 사용자로 바꿈. 봇 서비스도 이 파일에 둠
+  secrets-owner:
+    image: docker.io/library/busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+    command:
+      - sh
+      - -euc
+      - |
+        cd /secrets
+        own() {
+          uid=$$1; shift
+          for dir; do
+            [ -d "$$dir" ] || continue
+            chown "$$uid" "$$dir"/*
+            chmod 0600 "$$dir"/*
+          done
+        }
+        own 101 edge-tls
+        own 1000 temporal-pg-app temporal-internode-tls temporal-frontend-tls temporal-web-tls temporal-web-oidc opensearch-admin
+        own 1001 langfuse-app langfuse-pg-app langfuse-redis-auth langfuse-clickhouse langfuse-s3 langfuse-oidc
+    restart: "no"
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+    volumes: [{type: bind, source: "${BOT_SECRETS_DIR:?}", target: /secrets, bind: {create_host_path: false}}]
+    deploy: {resources: {limits: {cpus: "0.25", memory: 32M, pids: 16}}}
+
+  pgbouncer:
+    labels: {bot-platform.config: "e9e784dba937"}
+    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.2-202612211230-trixie@sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28
+    user: root
+    entrypoint:
+      - sh
+      - -euc
+      - |
+        umask 077
+        for role in runtime ontology; do
+          printf '"%s" "%s"\n' "$$role" "$$(cat "/run/secrets/$$role-pg-app-password")"
+        done >/run/pgbouncer/userlist.txt
+        chown -R pgbouncer:pgbouncer /run/pgbouncer
+        exec setpriv --reuid=pgbouncer --regid=pgbouncer --init-groups pgbouncer /etc/pgbouncer/bot.ini
+    restart: unless-stopped
+    stop_signal: SIGINT
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+    configs: [{source: pgbouncer-config, target: /etc/pgbouncer/bot.ini}]
+    secrets: [runtime-pg-app-password, ontology-pg-app-password]
+    tmpfs: [/run/pgbouncer]
+    depends_on:
+      runtime-pg: {condition: service_healthy}
+      ontology-pg: {condition: service_healthy}
+    networks: [data, app]
+    healthcheck:
+      test: [CMD, pg_isready, -q, -h, 127.0.0.1, -p, "6432"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    deploy: {resources: {limits: {cpus: "${PGBOUNCER_CPUS:?}", memory: "${PGBOUNCER_MEMORY:?}", pids: 64}}}
+
+configs:
+  pgbouncer-config:
+    content: |
+      [databases]
+      runtime = host=runtime-pg-rw pool_size=20
+      ontology = host=ontology-pg-rw pool_size=10
+
+      [pgbouncer]
+      listen_addr = *
+      listen_port = 6432
+      unix_socket_dir =
+      auth_type = scram-sha-256
+      auth_file = /run/pgbouncer/userlist.txt
+      pool_mode = transaction
+      max_prepared_statements = 200
+      max_client_conn = 1000

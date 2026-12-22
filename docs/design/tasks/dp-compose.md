@@ -2,7 +2,7 @@
 
 - 작업: `dp.compose` (#14). 구현은 `dp.compose.impl`
 - 근거: ADR-0004(형태 C), ADR-0005, ADR-0006, `docs/design/postgres.md`, `docs/design/infra-sizing.md`, `docs/design/tasks/dp-values.md`
-- 확인 표시: 「시제품 확인」은 2026-12-22에 저장소 밖 사본에 이 계약대로 만들어 Docker Compose 5.6.0, Docker Engine 29.5.2(arm64 리눅스 VM)에서 돌려 본 결과
+- 확인 표시: 「시제품 확인」은 2026-12-22에 저장소 밖 사본에 이 계약대로 만들어 Docker Compose 5.6.0, Docker Engine 29.5.2(arm64 리눅스 VM)에서 돌려 본 결과. 「구현 확인」은 2026-12-23에 GitHub Actions `ubuntu-24.04`(amd64, 메모리 16GB, Docker Engine 28.0.4, Compose 2.38.2)에서 `env/local.env`로 전체를 띄운 결과
 
 ## 목표
 
@@ -248,7 +248,7 @@ PG_INIT=allow docker compose --env-file env/company.env --env-file env/company.p
 | `pgbouncer` | `pg_isready -q -h 127.0.0.1 -p 6432` | 시제품 확인 |
 | `temporal` | `nc -z 127.0.0.1 7233`. Helm 프로브와 같은 TCP 확인 | 시제품 확인 |
 | `temporal-ui` | `wget -q -O /dev/null http://127.0.0.1:8080/healthz` | 시제품 확인 |
-| `opensearch` | 아래 | 도구만 확인 |
+| `opensearch` | 아래 | 구현 확인 |
 | `otel-collector` | 아래 | 시제품 확인 |
 | `langfuse-web` | `wget -q -O /dev/null http://127.0.0.1:3000/api/public/ready` | 도구만 확인. 경로는 Helm 프로브 |
 | `langfuse-worker` | `wget -q -O /dev/null http://127.0.0.1:3030/api/ready` | 같음 |
@@ -287,7 +287,7 @@ healthcheck:
 
 ### `compose/postgres.yaml`
 
-`runtime-pg` 하나만 적음. 나머지 셋은 이름만 다르고 `temporal-pg`의 `PG_DATABASES`는 `temporal temporal_visibility`. 라벨 값은 구현한 파일로 다시 계산
+`runtime-pg` 하나만 적음. 나머지 셋은 이름만 다르고 `temporal-pg`의 `PG_DATABASES`는 `temporal temporal_visibility`. 라벨 값은 따옴표로 감쌈. 숫자로 읽히는 해시(`1e1234567890`)가 다른 문자열로 바뀌는 것을 막음
 
 ```yaml
 x-logging: &logging
@@ -310,7 +310,7 @@ x-postgres: &postgres
 services:
   runtime-pg:
     <<: *postgres
-    labels: {bot-platform.config: 9ff537dd839e}
+    labels: {bot-platform.config: "9ff537dd839e"}
     environment:
       PG_ROLE: runtime
       PG_DATABASES: runtime
@@ -438,7 +438,7 @@ services:
     deploy: {resources: {limits: {cpus: "0.25", memory: 32M, pids: 16}}}
 
   pgbouncer:
-    labels: {bot-platform.config: e9e784dba937}
+    labels: {bot-platform.config: "e9e784dba937"}
     image: ghcr.io/cloudnative-pg/pgbouncer:1.26.2-202612211230-trixie@sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28
     user: root
     entrypoint:
@@ -534,6 +534,7 @@ configs:
 - `tests/compose.sh check <env 파일>...`: 실제 배포에 줄 env 파일로 렌더링해 아래 규칙만 검사. 사내 배포 전에 실행
 - 규칙을 어긴 곳마다 stderr에 `<서비스>: <문구>` 한 줄. 끝까지 검사한 뒤 하나라도 있으면 1로 끝남
 - 도구는 `docker compose`, `yq`(mikefarah v4), `python3`. bash 3.2에서 동작
+- `--profile '*'`로 렌더링. 주지 않으면 `profiles`가 붙은 서비스가 결과에서 빠져 규칙을 피함
 
 ## 오류 종류와 실패 때 동작
 
@@ -542,7 +543,7 @@ configs:
 | 회사 값을 채우지 않음 | Compose | `required variable <키> is missing a value` | `config`와 `up`이 1로 끝남. 돌던 컨테이너는 그대로 |
 | 비밀값 파일 누락 | Docker | `bind source path does not exist` | `up` 실패 |
 | 헬스체크가 없거나 비활성화됨 | 규칙 검사 | `<서비스>: 헬스체크 없음` | 1로 끝남 |
-| 항상 성공하는 헬스체크(`true`, `exit 0`, `:`) | 규칙 검사 | `항상 성공하는 헬스체크` | 같음 |
+| 항상 성공하는 헬스체크(`true`, `exit 0`, `:`로 끝나는 명령. `\|\| true` 포함) | 규칙 검사 | `항상 성공하는 헬스체크` | 같음 |
 | `proxy`가 아닌 서비스의 포트 | 규칙 검사 | `포트 공개 금지: <포트>` | 같음 |
 | 주소 생략, `0.0.0.0`, `::`, 공인 주소 | 규칙 검사 | `외부에 열린 포트: <주소>` | 같음 |
 | 자원 상한 누락이나 0 | 규칙 검사 | `CPU 상한 없음`, `메모리 상한 없음`, `프로세스 수 상한 없음` | 같음 |
@@ -550,9 +551,9 @@ configs:
 | `versions.yaml`에 없는 이미지, `build` | 규칙 검사 | `versions.yaml에 없는 이미지: <이미지>` | 같음 |
 | 재시작 정책이 다르거나 아무도 기다리지 않는 일회성 서비스 | 규칙 검사 | `재시작 정책이 unless-stopped가 아님` | 같음 |
 | 환경 변수의 비밀값 | 규칙 검사 | `환경 변수에 비밀값: <키>`. 값은 출력하지 않음 | 같음 |
-| `cap_drop` 누락, `privileged`·`pid`·`ipc` 공유, `docker.sock` 마운트 | 규칙 검사 | `cap_drop ALL 없음`, `privileged·pid·ipc 공유 금지`, `docker.sock 마운트 금지` | 같음 |
+| `cap_drop`·`no-new-privileges` 누락, `privileged`·`pid`·`ipc` 공유, `docker.sock`이나 그 상위 폴더 마운트, `use_api_socket` | 규칙 검사 | `cap_drop ALL 없음`, `no-new-privileges 없음`, `privileged·pid·ipc 공유 금지`, `docker.sock 마운트 금지` | 같음 |
 | 네트워크 규칙 위반 | 규칙 검사 | `네트워크를 지정하지 않음`, `edge 네트워크는 proxy만`, `네트워크 <이름>: internal 아님` | 같음 |
-| 로그 회전 누락, 헬스 조건 없는 의존, 같은 데이터·WAL 볼륨 | 규칙 검사 | `로그 회전 없음`, `depends_on <이름>: 헬스 조건 없음`, `데이터·WAL 볼륨이 나뉘지 않음` | 같음 |
+| 로그 회전 누락, 헬스 조건 없는 의존, 같은 데이터·WAL 볼륨(다른 Postgres와 같은 경로 포함) | 규칙 검사 | `로그 회전 없음`, `depends_on <이름>: 헬스 조건 없음`, `데이터·WAL 볼륨이 나뉘지 않음` | 같음 |
 | 라벨을 고치지 않은 설정 변경 | 규칙 검사 | `bot-platform.config 라벨이 설정 내용과 다름. 기대값 <12자리>` | 같음 |
 | 빈 데이터 볼륨, `PG_INIT=deny` | 진입 스크립트 | `데이터 볼륨이 비어 있음` | 컨테이너가 1로 끝나고 재시작을 반복. 기록하지 않음 |
 | WAL만 남은 볼륨 | 진입 스크립트 | `WAL 볼륨에 기록이 있는데 데이터 볼륨이 비어 있음` | 같음 |
@@ -575,18 +576,19 @@ configs:
 | 자원 상한 없는 서비스 거부 | 상한 검사 삭제 | `rejects_missing_cpus_limit`, `rejects_missing_memory_limit`, `rejects_missing_pids_limit` |
 | host 네트워크 금지 | `network_mode` 검사 삭제 | `rejects_host_network` |
 | 바깥 경로 차단 | `internal` 검사, `edge` 검사, 기본 네트워크 검사 삭제 | `rejects_external_network`, `rejects_edge`, `rejects_default_network` |
-| 컨테이너 권한 축소 | `cap_drop` 검사, `privileged`·`pid`·`ipc` 검사, `docker.sock` 검사 삭제 | `rejects_missing_cap_drop`, `rejects_privileged`, `rejects_host_pid`, `rejects_docker_socket` |
-| 고정한 이미지만 허용 | 이미지 목록 대조 삭제 | `rejects_unknown_image` |
+| 컨테이너 권한 축소 | `cap_drop` 검사, `no-new-privileges` 검사, `privileged`·`pid`·`ipc` 검사, `docker.sock` 검사 삭제 | `rejects_missing_cap_drop`, `rejects_new_privileges`, `rejects_privileged`, `rejects_host_pid`, `rejects_host_ipc`, `rejects_docker_socket` |
+| 고정한 이미지만 허용 | 이미지 목록 대조, `build` 검사 삭제 | `rejects_unknown_image`, `rejects_build` |
 | 재시작 정책 | 정책 검사 삭제 | `rejects_restart`, `rejects_unwaited_one_shot` |
 | 로그 회전 | 드라이버 조건, 옵션 조건 삭제 | `rejects_other_log_driver`, `rejects_unrotated_logs` |
 | 환경 변수의 비밀값 거부 | 키 이름 검사 삭제 | `rejects_plain_secret` |
-| 데이터·WAL 볼륨 분리 | 두 출처 비교 삭제 | `rejects_shared_data_and_wal` |
+| 데이터·WAL 볼륨 분리 | 두 출처 비교, 볼륨 누락 검사 삭제 | `rejects_shared_data_and_wal`, `check_command`, `rejects_missing_wal_volume` |
+| `profiles`가 붙은 서비스 검사 | `--profile '*'` 삭제 | `rejects_profiled_port` |
 | 설정 변경 때 재생성 | 라벨 비교 삭제 | `rejects_stale_config_label` |
 | 헬스 조건 없는 의존 거부 | 조건 검사 삭제 | `rejects_started_dependency` |
 | 셸 변수 차단 | `env -i` 삭제 | `render_ignores_shell_variables` |
 | Temporal 연결 상한 | `maxConns`를 20으로 변경 | `temporal_pool_fits_postgres` |
 
-- 시제품에서 45개 테스트가 모두 통과했고, 표의 조건을 하나씩 뺐을 때 해당 테스트가 실패하는 것을 확인. 로그 옵션 조건(`max-size`, `max-file`)과 `ipc` 조건은 따로 빼 보지 않음
+- 구현에서 표의 조건을 하나씩 뺐을 때 해당 테스트가 실패하는 것을 확인
 - `rejects_other_log_driver`는 `!override`로 `max-size`와 `max-file`을 남긴 채 드라이버만 바꿈. 일반 병합은 드라이버가 바뀌면 옵션을 버려서 드라이버 조건을 빼도 통과함(시제품 확인)
 
 ### 나머지 테스트
@@ -598,12 +600,14 @@ configs:
 | `env_same_keys`, `env_values_differ` | 두 env의 키가 같고 값이 모두 다름 |
 | `env_has_no_secret_keys` | env 키 이름에 비밀값 이름이 없음 |
 | `env_keys_used_or_pending` | Compose가 읽는 키는 모두 env에 있음. env에만 있는 키는 「뒤 작업이 읽는 키」 표의 목록 안에 있음. 목록의 키를 읽기 시작해도 실패하지 않음 |
+| `variables_are_required` | Compose가 읽는 변수는 모두 `${이름:?}` 형식 |
 | `company_blank_keys_match_site` | `company.env`의 빈 키와 예시 파일의 키가 같음 |
 | `company_without_site_rejected` | 예시 파일 없이 실패하고 stderr에 `RUNTIME_PG_DATA is missing a value`가 있음 |
 | `service_defined_once` | `compose/*.yaml` 전체에서 서비스 이름이 겹치지 않음 |
 | `networks_in_root_only` | 최상위 `networks`가 `compose.yaml`에만 있음 |
 | `no_dotenv_in_compose_dir` | `compose/.env`가 없음 |
 | `temporal_shards_match_chart` | `numHistoryShards`가 `charts/bot-platform/values.yaml`과 같음 |
+| `check_command` | `check`가 회사 예시 값은 통과시키고 빈 값과 두 Postgres가 같은 경로를 쓰는 값은 거부 |
 | `memory_limits_fit_server` | 두 env의 `*_MEMORY` 합계가 상한 안 |
 
 ### 작성 규칙
@@ -614,23 +618,22 @@ configs:
 
 ## 파일별 변경
 
-| 파일 | 내용 | `dp.compose.impl`의 touches |
-|---|---|---|
-| `compose/compose.yaml`, `compose/services.yaml`, `compose/data.yaml` | 위 계약 | 있음 |
-| `env/company.env`, `env/local.env` | 위 키 표 | 있음 |
-| `tests/compose.sh` | 위 테스트. 실행 권한 | 있음 |
-| `docs/design/tasks/dp-compose.md` | 구현하며 달라진 것 | 있음(`docs/**`) |
-| `compose/postgres.yaml`, `compose/postgres/entrypoint.sh` | Postgres 넷 | 없음 |
-| `compose/obs.yaml`, `compose/proxy.yaml`, `compose/egress.yaml`, `compose/migrate.yaml` | 빈 파일. main에 있으면 규칙에 맞게 고침 | 없음 |
-| `tests/fixtures/compose/company-site.env` | 회사 예시 값 | 없음 |
-| `versions.yaml` | `composeImages` 목록 | 없음 |
-| `tools/images.sh`, `tests/images.sh` | `composeImages` 출력과 개수 검사 | 없음 |
-| `secrets.schema.yaml`, `tests/secrets.sh`, `docs/design/secrets.md` | `runtime-pg-app`·`ontology-pg-app`의 `password` 추가. #8이 만든 파일 | 앞의 둘은 없음 |
-| `.gitignore` | `*.private.env` 한 줄 | 없음 |
-| `.github/workflows/ci.yml` | 아래 CI | 공통 예외 |
-| `README.md` | 폴더 표의 상태, 기동 명령 | 공통 예외 |
+| 파일 | 내용 |
+|---|---|
+| `compose/compose.yaml`, `compose/services.yaml`, `compose/data.yaml` | 위 계약 |
+| `env/company.env`, `env/local.env` | 위 키 표 |
+| `tests/compose.sh` | 위 테스트. 실행 권한 |
+| `docs/design/tasks/dp-compose.md` | 구현하며 달라진 것 |
+| `compose/postgres.yaml`, `compose/postgres/entrypoint.sh` | Postgres 넷 |
+| `compose/obs.yaml`, `compose/proxy.yaml`, `compose/egress.yaml`, `compose/migrate.yaml` | 빈 파일. main에 있으면 규칙에 맞게 고침 |
+| `tests/fixtures/compose/company-site.env` | 회사 예시 값 |
+| `versions.yaml` | `composeImages` 목록 |
+| `tools/images.sh`, `tests/images.sh` | `composeImages` 출력과 개수 검사 |
+| `secrets.schema.yaml`, `tests/secrets.sh`, `docs/design/secrets.md` | `runtime-pg-app`·`ontology-pg-app`의 `password` 추가. Compose 참조와 스키마 대조 |
+| `.gitignore` | `*.private.env` 한 줄 |
+| `.github/workflows/ci.yml` | 아래 CI |
+| `README.md` | 폴더 표의 상태, 기동 명령 |
 
-- 「없음」 항목은 구현을 시작하기 전에 작업 정의의 touches에 더해야 함. `charts/**`와 `values-*.yaml`은 고칠 것이 없음
 - 뒤 작업의 touches에도 모자란 것이 있음: #28은 `compose/postgres/entrypoint.sh`, #10과 #11은 새 이미지를 넣을 `versions.yaml`, #10은 바깥 네트워크를 더할 `compose/compose.yaml`과 `tests/compose.sh`
 - 구현 순서: `versions.yaml`과 `tools/images.sh` → `compose/` → `env/` → `tests/compose.sh` → CI
 
@@ -653,14 +656,20 @@ tests/images.sh
 - `temporal-ui`와 `runtime-pg`의 프로세스를 SIGKILL로 끝낸 뒤 `RestartCount`가 1이 되고 헬스로 돌아옴
 - 비밀값 파일을 리눅스 파일시스템에 두고 소유자를 다른 uid로 바꾼 상태에서 같은 확인
 
+구현 확인
+
+- 서비스 8개와 일회성 2개가 이미지 내려받기를 포함해 65초 만에 모두 healthy. `up -d --wait`를 두 번 더 해도 0, `too many clients` 0건
+- 비밀값 폴더의 소유자를 uid 4242로 바꾼 뒤 기동해도 통과. `docker inspect` 출력에 `.env`의 값이 없음. 호스트에 열린 포트 없음
+- 8개 프로세스를 하나씩 SIGKILL하면 `RestartCount`가 1이 되고 6~7초 뒤 healthy. OpenSearch는 37초
+- Docker 데몬을 재시작하면 38초 뒤 8개 모두 healthy
+- PgBouncer 경유 접속은 되고, 원격 superuser 접속과 다른 DB 접속은 `pg_hba.conf`에서 거부
+- 데이터 볼륨만 지운 경우와 `PG_INIT=deny`에서 초기화를 거부
+
 ## 확인 못 한 것
 
-- OpenSearch 기동과 헬스체크: 테스트한 VM의 부하가 높아 7분 안에 포트가 열리지 않음(오류 로그와 OOM은 없음). 구현이나 #16에서 확인
 - Langfuse와 ClickHouse 서버의 헬스체크: 이미지에 `wget`이 있는 것까지 확인
-- CI 러너의 Compose 2.38.2([러너 이미지 목록](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md))에서 규칙 검사와 `include` 동작: 구현 PR의 CI가 확인
-- 비밀값 변수를 `environment`에 빈 값으로 적은 형태의 기동: 이 줄을 더하기 전 구성으로 띄웠고, 더한 뒤에는 렌더링과 규칙 검사만 실행
-- 구성요소 전체를 한 번에 띄우는 것과 메모리 상한의 적정성: 메모리 10GiB VM이 필요
-- 서버 재부팅 뒤 복귀: Docker 데몬이 컨테이너를 다시 시작할 때 `depends_on` 순서를 지키는지 확인하지 못함. 순서가 어긋나면 `temporal`이 DB 접속에 실패하고 재시작으로 회복할 것으로 예상
-- amd64 이미지에서의 동작: 다이제스트는 같은 인덱스지만 arm64만 실행
+- Langfuse, ClickHouse 등 `compose/obs.yaml`의 구성요소까지 함께 띄우는 것과 부하 중 메모리 상한의 적정성: 파일이 비어 있음(#13)
+- 이 구현을 arm64에서 띄우는 것: arm64는 시제품으로만 확인
+- 데몬 재시작이 아닌 실제 서버 재부팅
 - Temporal 연결 상한 10의 부하 중 성능: #30의 부하 테스트에서 확인
 - 사내 서버의 디스크 경로, 바인딩 주소, 파일시스템 종류

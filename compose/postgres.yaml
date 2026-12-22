@@ -1,0 +1,158 @@
+# Postgres 넷. 이름, DB 목록, 자원만 다름
+x-logging: &logging
+  driver: json-file
+  options: {max-size: 10m, max-file: "5"}
+
+x-postgres: &postgres
+  image: ghcr.io/cloudnative-pg/postgresql:18.7-202612210809-standard-trixie@sha256:098d55e73d851849dc7eb0cc4d7f2c93c33c57696bcccccedbde746641e21b54
+  user: root
+  entrypoint: [/usr/local/bin/bot-postgres]
+  restart: unless-stopped
+  stop_signal: SIGINT
+  stop_grace_period: 2m
+  shm_size: 256m
+  cap_drop: [ALL]
+  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+  security_opt: ["no-new-privileges:true"]
+  logging: *logging
+
+services:
+  runtime-pg:
+    <<: *postgres
+    labels: {bot-platform.config: "9ff537dd839e"}
+    environment:
+      PG_ROLE: runtime
+      PG_DATABASES: runtime
+      PG_INIT: ${PG_INIT:?}
+    command:
+      - -clisten_addresses=*
+      - -cmax_connections=100
+      - -cshared_buffers=${RUNTIME_PG_SHARED_BUFFERS:?}
+      - -cshared_preload_libraries=pg_stat_statements,pgaudit
+    configs: [{source: postgres-entrypoint, target: /usr/local/bin/bot-postgres}]
+    secrets: [{source: runtime-pg-app-password, target: pg-app-password}]
+    volumes:
+      - ${RUNTIME_PG_DATA:?}:/var/lib/postgresql/data
+      - ${RUNTIME_PG_WAL:?}:/var/lib/postgresql/wal
+    networks:
+      data: {aliases: [runtime-pg-rw]}
+    healthcheck:
+      test: [CMD, pg_isready, -q, -h, 127.0.0.1, -U, runtime, -d, runtime]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    deploy:
+      resources:
+        limits: {cpus: "${RUNTIME_PG_CPUS:?}", memory: "${RUNTIME_PG_MEMORY:?}", pids: 512}
+
+  ontology-pg:
+    <<: *postgres
+    labels: {bot-platform.config: "9ff537dd839e"}
+    environment:
+      PG_ROLE: ontology
+      PG_DATABASES: ontology
+      PG_INIT: ${PG_INIT:?}
+    command:
+      - -clisten_addresses=*
+      - -cmax_connections=100
+      - -cshared_buffers=${ONTOLOGY_PG_SHARED_BUFFERS:?}
+      - -cshared_preload_libraries=pg_stat_statements,pgaudit
+    configs: [{source: postgres-entrypoint, target: /usr/local/bin/bot-postgres}]
+    secrets: [{source: ontology-pg-app-password, target: pg-app-password}]
+    volumes:
+      - ${ONTOLOGY_PG_DATA:?}:/var/lib/postgresql/data
+      - ${ONTOLOGY_PG_WAL:?}:/var/lib/postgresql/wal
+    networks:
+      data: {aliases: [ontology-pg-rw]}
+    healthcheck:
+      test: [CMD, pg_isready, -q, -h, 127.0.0.1, -U, ontology, -d, ontology]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    deploy:
+      resources:
+        limits: {cpus: "${ONTOLOGY_PG_CPUS:?}", memory: "${ONTOLOGY_PG_MEMORY:?}", pids: 512}
+
+  temporal-pg:
+    <<: *postgres
+    labels: {bot-platform.config: "9ff537dd839e"}
+    environment:
+      PG_ROLE: temporal
+      PG_DATABASES: temporal temporal_visibility
+      PG_INIT: ${PG_INIT:?}
+    command:
+      - -clisten_addresses=*
+      - -cmax_connections=100
+      - -cshared_buffers=${TEMPORAL_PG_SHARED_BUFFERS:?}
+      - -cshared_preload_libraries=pg_stat_statements,pgaudit
+    configs: [{source: postgres-entrypoint, target: /usr/local/bin/bot-postgres}]
+    secrets: [{source: temporal-pg-app-password, target: pg-app-password}]
+    volumes:
+      - ${TEMPORAL_PG_DATA:?}:/var/lib/postgresql/data
+      - ${TEMPORAL_PG_WAL:?}:/var/lib/postgresql/wal
+    networks:
+      data: {aliases: [temporal-pg-rw]}
+    healthcheck:
+      test: [CMD, pg_isready, -q, -h, 127.0.0.1, -U, temporal, -d, temporal]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    deploy:
+      resources:
+        limits: {cpus: "${TEMPORAL_PG_CPUS:?}", memory: "${TEMPORAL_PG_MEMORY:?}", pids: 512}
+
+  langfuse-pg:
+    <<: *postgres
+    labels: {bot-platform.config: "9ff537dd839e"}
+    environment:
+      PG_ROLE: langfuse
+      PG_DATABASES: langfuse
+      PG_INIT: ${PG_INIT:?}
+    command:
+      - -clisten_addresses=*
+      - -cmax_connections=100
+      - -cshared_buffers=${LANGFUSE_PG_SHARED_BUFFERS:?}
+      - -cshared_preload_libraries=pg_stat_statements,pgaudit
+    configs: [{source: postgres-entrypoint, target: /usr/local/bin/bot-postgres}]
+    secrets: [{source: langfuse-pg-app-password, target: pg-app-password}]
+    volumes:
+      - ${LANGFUSE_PG_DATA:?}:/var/lib/postgresql/data
+      - ${LANGFUSE_PG_WAL:?}:/var/lib/postgresql/wal
+    networks:
+      data: {aliases: [langfuse-pg-rw]}
+    healthcheck:
+      test: [CMD, pg_isready, -q, -h, 127.0.0.1, -U, langfuse, -d, langfuse]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    deploy:
+      resources:
+        limits: {cpus: "${LANGFUSE_PG_CPUS:?}", memory: "${LANGFUSE_PG_MEMORY:?}", pids: 512}
+
+configs:
+  postgres-entrypoint:
+    file: postgres/entrypoint.sh
+
+secrets:
+  runtime-pg-app-password:
+    file: ${BOT_SECRETS_DIR:?}/runtime-pg-app/password
+  ontology-pg-app-password:
+    file: ${BOT_SECRETS_DIR:?}/ontology-pg-app/password
+  temporal-pg-app-password:
+    file: ${BOT_SECRETS_DIR:?}/temporal-pg-app/password
+  langfuse-pg-app-password:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-pg-app/password
+
+volumes:
+  runtime-pg-data:
+  runtime-pg-wal:
+  ontology-pg-data:
+  ontology-pg-wal:
+  temporal-pg-data:
+  temporal-pg-wal:
+  langfuse-pg-data:
+  langfuse-pg-wal:

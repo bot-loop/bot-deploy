@@ -1,0 +1,17 @@
+# 쿠버네티스 없는 서버와 개인 맥의 구성. 계약은 docs/design/tasks/dp-compose.md
+name: bot-platform
+
+include:
+  - postgres.yaml
+  - data.yaml
+  - obs.yaml
+  - services.yaml
+  - proxy.yaml
+  - egress.yaml
+  - migrate.yaml
+
+# internal 네트워크에는 바깥으로 나가는 경로가 없음. 다른 파일은 이름만 참조하고 다시 선언하지 않음
+networks:
+  data: {internal: true}
+  app: {internal: true}
+  edge: {}
