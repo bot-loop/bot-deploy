@@ -12,11 +12,11 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `versions.yaml` | 차트·이미지·Postgres·Temporal 버전 고정 표 | 있음 |
 | `charts/cert-manager-values.yaml` | 먼저 설치하는 cert-manager의 고정값 | 있음 |
 | `tools/images.sh` | `versions.yaml`에서 뽑은 이미지 목록 | 있음 |
-| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `images.sh`(이미지 목록과 적재), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
+| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
 | `values-company.yaml`, `values-local.yaml` | 두 대상에서 다른 Helm 값([계약](docs/design/tasks/dp-values.md)) | 있음 |
 | `compose/`, `env/company.env`, `env/local.env` | Compose 파일과 환경별 값 | 계획 |
 | `values-diff-allow.yaml`, `tools/values-diff` | 환경별 값 차이 허용 목록과 검사기. Helm·Compose 이미지와 설정 키 일치 검사 | 일부 있음(Helm 값 키, 렌더링 허용 목록) |
-| `argocd/` | 사내 Argo CD Application | 계획 |
+| `argocd/` | 사내 Argo CD Application. 동기화 단계, 버전 올림, 되돌림([계약](docs/design/tasks/dp-argocd.md)) | 있음. 적용은 못 해 봄 |
 | `local/` | `preload.sh`(이미지 사전 적재). Compose·kind 기동과 `.env` → Secret 스크립트는 계획 | 일부 있음 |
 | `temporal-server/` | Authorizer·ClaimMapper를 넣은 Temporal 서버 빌드 | 계획 |
 | `docs/decisions/`, `docs/design/`, `docs/runbooks/`, `docs/measurements/` | 결정, 설계, 런북, 측정 | 일부 있음 |
@@ -35,6 +35,7 @@ tests/schema.sh
 tests/render-same.sh
 go test ./tools/values-diff/...
 go run ./tools/values-diff
+tests/argocd.sh
 ```
 
 `tools/values-diff`는 다음 셋 중 하나라도 있으면 실패한다(종료 코드 1). 검사 자체를 못 하면 2다.

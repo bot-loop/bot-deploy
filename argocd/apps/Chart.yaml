@@ -1,0 +1,5 @@
+apiVersion: v2
+name: bot-platform-apps
+description: 동기화 단계별 Argo CD Application
+type: application
+version: 0.1.0
