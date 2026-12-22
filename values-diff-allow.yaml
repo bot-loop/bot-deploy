@@ -11,6 +11,7 @@ values:
   - {key: "tls.clusterIssuer", why: "인증서 발급자"}
   - {key: "ingress.className", why: "도메인: 그 도메인을 받는 인그레스 컨트롤러"}
   - {key: "ingress.hosts.*", why: "도메인"}
+  - {key: "egress.replicas", why: "레플리카 수"}
   - {key: "egress.proxyURL", why: "아웃바운드"}
   - {key: "egress.noProxy", why: "아웃바운드"}
   - {key: "oidc.issuerURL", why: "IdP"}
@@ -50,6 +51,10 @@ rendered:
   - {resource: StatefulSet/opensearch-cluster-master, path: "spec/template/spec/containers/*/env/[OPENSEARCH_JAVA_OPTS]/value", why: 힙 크기}
   - {resource: StatefulSet/opensearch-cluster-master, path: "spec/template/spec/containers/*/env/[cluster.initial_master_nodes]/value", why: 차트가 레플리카 수에서 계산}
   - {resource: "Deployment/bot-platform-langfuse-*", path: "spec/template/spec/containers/*/env/[NEXTAUTH_URL]/value", why: 도메인}
+  - {resource: "Deployment/egress-*", path: "spec/template/spec/containers/*/env/[EGRESS_PROXY_URL]/value", why: 아웃바운드}
+  - {resource: "Deployment/egress-*", path: "spec/template/spec/containers/*/env/[EGRESS_NO_PROXY]/value", why: 아웃바운드}
+  - {resource: NetworkPolicy/egress-proxy-external, path: "spec/egress/*/ports/*/*", why: "아웃바운드: 사내 프록시의 포트"}
+  - {resource: NetworkPolicy/egress-proxy-external, path: "spec/egress/*/to/*/ipBlock/except/*", why: "아웃바운드: 사내 프록시의 사설 주소"}
   - {resource: "Cluster/*-pg", path: spec/instances, why: 인스턴스 수}
   - {resource: "Cluster/*-pg", path: spec/enablePDB, why: 템플릿이 인스턴스 수에서 계산}
   - {resource: "Cluster/*-pg", path: "spec/postgresql/synchronous/*", why: 1인스턴스에는 동기 복제를 둘 수 없음}
@@ -63,5 +68,4 @@ rendered:
 pending:
   - {key: postgres.backup, issues: [20]}
   - {key: ingress, issues: [11, 32, 35]}
-  - {key: egress, issues: [10]}
   - {key: oidc, issues: [13, 32]}

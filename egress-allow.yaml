@@ -1,0 +1,21 @@
+# 구성요소별로 나갈 수 있는 외부 호스트. 모두 443 포트이고 와일드카드와 IP 주소는 쓰지 않음
+# 여기에 없는 호스트는 프록시가 거부함. 호스트를 더하는 PR은 why에 이유를 적음. 설명은 docs/design/egress.md
+schemaVersion: 1
+groups:
+  # Slack 이벤트 수신
+  gateway:
+    - {host: slack.com, why: "Web API(apps.connections.open)"}
+    - {host: wss.slack.com, why: "Socket Mode WebSocket. Slack이 연결할 때 호스트를 정함"}
+    - {host: wss-primary.slack.com, why: "Socket Mode WebSocket"}
+    - {host: wss-backup.slack.com, why: "Socket Mode WebSocket"}
+    - {host: wss-mobile.slack.com, why: "Socket Mode WebSocket"}
+  # 모델을 부르고 에이전트를 실행하는 워커. 신뢰할 수 없는 입력을 읽음
+  worker:
+    - {host: api.anthropic.com, why: "모델 API"}
+  # 워커 출력 게시
+  outbox:
+    - {host: slack.com, why: "Web API(chat.postMessage)"}
+    - {host: api.github.com, why: "PR 댓글"}
+  # bot-guard 실행기. 변경 토큰을 쥠. worker와 겹치는 호스트를 두지 않음
+  guard:
+    - {host: api.github.com, why: "이슈, PR, 저장소 변경"}

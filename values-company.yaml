@@ -64,6 +64,7 @@ ingress:
     codec: codec-host.invalid
 
 egress:
+  replicas: 2
   proxyURL: http://egress-proxy.invalid:3128
   noProxy: [egress-no-proxy.invalid]
 
