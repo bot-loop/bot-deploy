@@ -11,7 +11,7 @@ data:
   dashboards.json: |
     {{- $dashboards | nindent 4 }}
 ---
-# CronJob이 아닌 이유는 docs/design/obs.md. 한 번이라도 실패하면 준비 안 됨으로 바뀜
+# CronJob이 아닌 이유는 docs/design/obs.md. 25시간 안에 통과한 적이 없으면 준비 안 됨으로 바뀜
 apiVersion: apps/v1
 kind: Deployment
 metadata:

@@ -120,7 +120,7 @@
 | `temporal.server.config.persistence.datastores.default.sql` | `pluginName`·`driverName` `postgres12`, `databaseName` `temporal`, `connectAddr` `temporal-pg-rw:5432`, `connectProtocol` `tcp`, `user` `temporal`, `existingSecret` `temporal-pg-app`, `secretKey` `password`, `createDatabase` `false`, `manageSchema` `true` | CNPG 서비스 이름 `<클러스터>-rw`와 앱 Secret 이름 `<클러스터>-app` |
 | `temporal.server.config.persistence.datastores.visibility.sql` | 위와 같고 `databaseName` `temporal_visibility` | DB 분리 |
 | `temporal.schema.useHelmHooks` | `false` | 위 결정 |
-| `otel-collector.mode` | `deployment` | 차트 필수값 |
+| `otel-collector.mode` | `statefulset` | 디스크 큐를 파드별 볼륨에 둠([관측 구성](../obs.md#디스크-큐)) |
 | `langfuse.langfuse.features.telemetryEnabled` | `false` | 외부로 사용 통계를 보내지 않음 |
 | `langfuse.postgresql` | `deploy` `false`, `host` `langfuse-pg-rw`, `auth.username`·`auth.database` `langfuse`, `auth.existingSecret` `langfuse-pg-app`, `auth.secretKeys.userPasswordKey` `password` | CNPG 사용 |
 | `langfuse.clickhouse.crdCheck` | `false` | 클러스터 없는 렌더링 |
@@ -137,6 +137,8 @@
 | `temporal-pg-app` | `password` | 두 datastore의 `existingSecret` | CNPG 운영자 |
 | `langfuse-pg-app` | `password` | `langfuse.postgresql.auth.existingSecret` | CNPG 운영자 |
 | `langfuse-app` | `salt`, `encryption-key`, `nextauth-secret` | `langfuse.langfuse.salt`, `encryptionKey`, `nextauth.secret`의 `secretKeyRef` | `dp.secrets` |
+| `langfuse-app` | `project-public-key`, `project-secret-key`, `alert-webhook-url` | `langfuse.langfuse.web.pod.additionalEnv`, `otel-collector.extraVolumes`, `templates/obs/daily.yaml` | `dp.secrets` |
+| `langfuse-oidc` | `client-id`, `client-secret` | `langfuse.langfuse.web.pod.additionalEnv` | `dp.secrets` |
 | `langfuse-redis-auth` | `default` | `langfuse.redis.auth.existingSecret`과 `usersExistingSecret`, `existingSecretPasswordKey: default` | `dp.secrets` |
 | `langfuse-clickhouse` | `password` | `langfuse.clickhouse.auth.existingSecret`, `existingSecretKey: password` | `dp.secrets` |
 | `langfuse-s3` | `accessKey`, `secretKey`, `seaweedfs_s3_config` | `langfuse.s3.auth.existingSecret`(`rootUserSecretKey: accessKey`, `rootPasswordSecretKey: secretKey`), `langfuse.s3.allInOne.s3.existingConfigSecret` | `dp.secrets` |

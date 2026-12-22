@@ -1,0 +1,118 @@
+# 관측 구성
+
+실행 기록은 OpenTelemetry trace 하나로 모으고 Langfuse 화면에서 본다. 사내와 로컬, Helm과 Compose가 같은 Collector 설정과 같은 일일 작업 스크립트를 쓴다.
+
+```text
+봇, 에이전트 ─OTLP/HTTP 4318─▶ Collector: memory_limiter → 가림 → 디스크 큐 → failover ─▶ Langfuse web
+                                                                                         ├ SeaweedFS(수신 원본)
+일일 작업 ─ 가짜 개인정보 trace, 보관 기간, 대시보드, 알림                                   ├ Valkey(작업 큐) → worker
+                                                                                         └ ClickHouse(trace)
+```
+
+| 파일 | 내용 |
+|---|---|
+| `charts/bot-platform/values.yaml`의 `otel-collector.alternateConfig` | Collector 설정. `compose/obs/otel-collector.yaml`은 같은 내용의 사본이고 `tests/obs.sh`가 대조 |
+| `charts/bot-platform/templates/obs/_daily.mjs.tpl` | 일일 작업 스크립트. Compose도 이 파일을 읽음 |
+| `charts/bot-platform/templates/obs/_dashboards.json.tpl` | 대시보드 「봇 실행」의 정의 |
+| `compose/obs.yaml`, `compose/obs/` | Compose 서비스와 ClickHouse, Langfuse 시작 설정 |
+
+## 보내는 쪽
+
+- 주소는 쿠버네티스 `http://bot-platform-otel-collector:4318`, Compose `http://otel-collector:4318`(`app` 네트워크). OTLP/HTTP만 받음
+- Langfuse에 바로 보내지 않음. 프로젝트 키는 Collector와 일일 작업만 가짐
+- 503은 큐가 찼거나 메모리 상한에 걸렸다는 뜻. SDK의 재시도에 맡김
+
+## 디스크 큐
+
+- Collector는 `StatefulSet`이고 파드마다 볼륨 `queue`(10Gi)를 가짐. `Deployment`의 파드는 교체될 때 볼륨을 이어받지 못함. `emptyDir`은 파드와 함께 지워짐
+- 큐에 쓴 뒤에 받았다고 답함(`fsync`). `batch` 프로세서는 메모리에 쌓은 것을 받았다고 답하므로 쓰지 않음
+- 큐는 4GiB까지. 볼륨의 절반 이하로 둠. 넘치면 새 trace를 503으로 거절하고 쌓인 것은 지우지 않음
+- 재시도에 기한이 없음. 성공하거나 거부 응답을 받을 때까지 보냄
+
+`otlp_http`는 429, 502, 503, 504만 재시도하고 나머지 오류에서는 trace를 버린다. Langfuse는 web이 떠 있어도 Valkey, ClickHouse, SeaweedFS가 멈추면 500을 낸다. 그래서 큐에서 나온 요청을 같은 프로세스의 `127.0.0.1:4319`로 다시 받아 `failover` 커넥터를 거쳐 보낸다. 갈 곳이 하나뿐인 `failover`는 그곳이 실패하면 일시 오류를 돌려주고, 큐는 이것을 503으로 보고 다시 보낸다.
+
+| Langfuse 응답 | 동작 |
+|---|---|
+| 연결 실패, 429, 5xx, 401, 403 | 큐에 남기고 다시 보냄 |
+| 400, 413 등 나머지 4xx | 버림. Collector 로그에 `Dropping data` |
+
+- 특정 trace에만 500이 계속 나면 그 trace가 큐에 남아 5초 간격의 재시도를 나눠 씀. 일일 작업의 확인용 trace가 늦어지면 알림이 감
+
+## 개인정보 가림
+
+봇의 SDK가 먼저 가리고 Collector가 한 번 더 가린다. SDK가 가림을 껐거나 다른 언어로 만든 에이전트가 보내도 저장 전에 걸린다.
+
+| 대상 | 예 |
+|---|---|
+| 휴대전화, 유선전화, 인터넷전화 | `010-1234-5678`, `+82 10-1234-5678`, `02-123-4567` |
+| 주민등록번호, 외국인등록번호 | `900101-1234567` |
+| 이메일, 카드번호 | `name@example.com`, `4111-1111-1111-1111` |
+| API 키와 토큰 | `sk-`, `ghp_`, `glpat-`, `AKIA`, JWT, `Bearer`, PEM 개인 키 |
+| 이름이 `password`, `secret`, `api_key`, `authorization` 등인 속성 | 값 전체 |
+
+- 리소스, scope, span, 이벤트의 속성과 span 이름, 상태 메시지, 이벤트 이름을 봄. `redaction` 프로세서는 속성만 보므로 이름은 속성으로 옮겨 가린 뒤 되돌림
+- 가린 자리는 `****`. trace ID, 토큰 수, 시각은 그대로
+
+놓치거나 지나치게 가리는 경우
+
+- 영문자에 붙은 번호(`tel01012345678`), 구분자 없는 유선전화는 놓침
+- 사람 이름, 주소, 계좌번호는 형식으로 가려낼 수 없어 보지 않음
+- `0.01012345678`처럼 휴대전화와 같은 소수는 가림
+- 13자리 밀리초 시각은 2027-01-26부터 일부가 주민등록번호 형식과 겹쳐 가려질 수 있음. 시각은 OTLP의 시각 필드에 적음
+- JSON 문자열 안의 숫자 값을 가리면 JSON이 깨져 화면에 문자열로 보임
+
+## 일일 작업
+
+`bot-platform-obs-daily`(Compose `obs-daily`)가 시작할 때와 하루 한 번 아래를 한다. 실패하면 한 시간 뒤 다시 한다.
+
+| 순서 | 하는 일 | 실패로 보는 때 |
+|---|---|---|
+| 보관 기간 | ClickHouse 테이블 다섯 개의 TTL을 보관 일수로 맞춤 | 바꾼 뒤에도 다름 |
+| 대시보드 | 정의 파일대로 위젯과 대시보드를 만들거나 고침 | API 오류 |
+| LLM 연결 | Langfuse에 저장된 공급사 연결을 셈 | 1개 이상 |
+| 개인정보 가림 | 가짜 전화번호, 주민등록번호, 이메일, 카드번호가 든 trace를 SDK 없이 Collector로 보내고 ClickHouse에서 읽음 | 원래 값이 남아 있음, 도착하지 않음, 내용이 비어 있음 |
+
+- CronJob 대신 계속 떠 있는 파드 하나. 설치 직후에 바로 돌고, 통과해야 준비 상태가 되고, Compose와 스크립트와 주기가 같음
+- 25시간 안에 통과한 적이 없으면 준비 상태에서 빠짐
+- 실패하면 `OBS_ALERT_WEBHOOK_URL`로 `{"text": "..."}`를 POST. 알림에는 개인정보 종류와 trace ID만 적음. 값이 `none`이면 로그에만 남음
+- 확인용 trace는 환경 이름이 `canary`이고 확인 뒤 지움. 대시보드의 집계에서 빠짐
+- 손으로 한 번 돌리기: `kubectl exec deploy/bot-platform-obs-daily -- node /opt/obs/daily.mjs once`, Compose는 `docker compose ... run --rm obs-daily once`. 실패하면 종료 코드 1
+- 대시보드를 화면에서 고치면 다음 실행 때 파일의 내용으로 돌아감. 바꿀 때는 정의 파일을 고침. 이름이 다른 대시보드는 건드리지 않음
+
+## 보관 기간
+
+| 대상 | company | local | 지우는 쪽 |
+|---|---|---|---|
+| ClickHouse의 trace, observation, score | 90일 | 7일 | 테이블 TTL |
+| 버킷 `langfuse-events`(수신 원본, 내보내기) | 90일 | 7일 | SeaweedFS 버킷 TTL |
+| 버킷 `langfuse`(첨부 파일) | 지우지 않음 | 지우지 않음 | 없음 |
+
+- Langfuse의 보관 기간 기능은 유료 라이선스에서만 동작해 저장소의 TTL을 씀
+- Helm은 `langfuse.s3.allInOne.s3.createBuckets`의 `langfuse-events` `ttl` 하나, Compose는 `LANGFUSE_RETENTION_DAYS` 하나에서 두 TTL을 정함. 1일에서 255일까지
+- 버킷 TTL은 새로 쓰는 객체에만 걸림
+
+## 접근과 비밀값
+
+- 로그인은 SSO만. 비밀번호 로그인은 꺼짐. 처음 로그인한 사용자는 `VIEWER`
+- 첫 관리자는 화면에서 지정할 수 없음. 로그인한 뒤 `langfuse-pg`의 `organization_memberships`에서 그 사용자의 `role`을 `OWNER`로 바꿈. 다음 관리자부터는 화면에서 지정
+- `langfuse-app`의 `project-public-key`(`pk-lf-`로 시작), `project-secret-key`(`sk-lf-`로 시작)로 첫 시작 때 프로젝트 `bot-platform`을 만듦. [비밀값](secrets.md)
+- 모델 호출은 게이트웨이가 맡으므로 Langfuse의 LLM 연결에 공급사 API 키를 넣지 않음
+- Langfuse 이미지는 3.167.0 이상. 낮은 태그는 렌더링과 `tests/obs.sh`에서 실패
+- IdP 주소를 바꾸면 `bot-platform-langfuse-web`을 다시 시작해야 반영됨. ConfigMap이 바뀌어도 하위 차트의 파드는 다시 뜨지 않음
+
+## 검사
+
+```sh
+tests/obs.sh        # 렌더링과 설정, 가짜 서버로 일일 작업. 컨테이너를 띄우지 않음
+tests/obs-live.sh   # Compose로 실제 기동. 메모리 6GiB쯤 필요. CI의 obs 작업이 돌림
+```
+
+`tests/obs-live.sh`는 bot-record의 예제 실행을 보내 대시보드 질의에 나오는지 보고, Langfuse, Collector, Postgres, Valkey, ClickHouse, SeaweedFS를 하나씩 멈춘 동안 받은 trace가 도착하는지, 가림을 뺀 Collector에서 일일 작업이 알림을 보내는지 본다.
+
+## 확인 못 한 것
+
+- 사내와 로컬 쿠버네티스 클러스터에서의 기동. CNPG 클러스터(#19)가 있어야 Langfuse가 뜸
+- SSO 로그인과 첫 관리자 지정. IdP와 프록시 경로(#11)가 필요함
+- Compose에서 바깥 웹훅으로 나가는 알림. `obs-daily`는 내부 네트워크에만 붙어 있어 아웃바운드 프록시(#10)가 필요함
+- ClickHouse `system` 로그 테이블이 늘어나는 양
+- 사내 트래픽에서 큐 4GiB가 버티는 시간

@@ -16,7 +16,7 @@
 |---|---|
 | `compose/obs.yaml`의 내용(OTel Collector, Langfuse, ClickHouse, Keeper, Valkey, SeaweedFS) | #13 |
 | `compose/proxy.yaml`의 내용(TLS 종료, 웹훅 경로) | #11 |
-| Langfuse와 Temporal UI의 SSO, 프록시 경로 | #13, #32 |
+| Temporal UI의 SSO, Langfuse와 Temporal UI의 프록시 경로 | #32, #11 |
 | `compose/egress.yaml`의 내용(아웃바운드 프록시) | #10 |
 | `compose/migrate.yaml`의 내용(마이그레이션 일회성 서비스) | #23 |
 | pgBackRest, 스트리밍 대기, Postgres TLS, pgAudit 규칙 | #28 |
@@ -37,7 +37,7 @@
 | `compose/postgres.yaml` | `runtime-pg`, `ontology-pg`, `temporal-pg`, `langfuse-pg` | 구현 | #28 |
 | `compose/data.yaml` | `temporal-schema`, `temporal`, `temporal-ui`, `opensearch` | 구현 | #32, #33, #34 |
 | `compose/services.yaml` | `secrets-owner`, `pgbouncer` | 구현 | #14. 봇 서비스가 여기에 들어감 |
-| `compose/obs.yaml` | `otel-collector`, `langfuse-web`, `langfuse-worker`, `clickhouse`, `clickhouse-keeper`, `valkey`, `seaweedfs` | main에 있으면 아래 규칙에 맞게 고침, 없으면 빈 파일 | #13 |
+| `compose/obs.yaml` | `otel-collector`, `langfuse-web`, `langfuse-worker`, `clickhouse`, `clickhouse-keeper`, `valkey`, `seaweedfs`, `obs-daily`, 일회성 `otel-probe`, `langfuse-buckets`([관측 구성](../obs.md)) | main에 있으면 아래 규칙에 맞게 고침, 없으면 빈 파일 | #13 |
 | `compose/proxy.yaml` | `proxy` | 같음 | #11 |
 | `compose/egress.yaml` | #10이 정함 | 같음 | #10 |
 | `compose/migrate.yaml` | #23이 정함 | 같음 | #23 |
@@ -203,8 +203,9 @@ PG_INIT=allow docker compose --env-file env/company.env --env-file env/company.p
 | `CODEC_HOST` | 빈 값 | `codec.localhost` | #35 |
 | `LANGFUSE_URL` | 빈 값 | `https://langfuse.localhost:8443` | #13 |
 | `OIDC_ISSUER_URL` | 빈 값 | `http://dev-oidc:5556` | #13, #32 |
-| `OIDC_ADMIN_GROUP` | 빈 값 | `bot-platform-admin` | #13, #32 |
-| `OIDC_VIEWER_GROUP` | 빈 값 | `bot-platform-viewer` | #13, #32 |
+| `OIDC_ADMIN_GROUP` | 빈 값 | `bot-platform-admin` | #32 |
+| `OIDC_VIEWER_GROUP` | 빈 값 | `bot-platform-viewer` | #32 |
+| `LANGFUSE_RETENTION_DAYS` | `90` | `7` | #13 |
 | `EGRESS_PROXY_URL` | 빈 값 | `none` | #10 |
 | `EGRESS_NO_PROXY` | 빈 값 | `none` | #10 |
 | `POSTGRES_BACKUP_ENDPOINT_URL` | 빈 값 | `http://seaweedfs:8333` | #28 |
@@ -667,8 +668,7 @@ tests/images.sh
 
 ## 확인 못 한 것
 
-- Langfuse와 ClickHouse 서버의 헬스체크: 이미지에 `wget`이 있는 것까지 확인
-- Langfuse, ClickHouse 등 `compose/obs.yaml`의 구성요소까지 함께 띄우는 것과 부하 중 메모리 상한의 적정성: 파일이 비어 있음(#13)
+- 관측 구성요소와 Temporal, OpenSearch까지 한 번에 띄우는 것과 부하 중 메모리 상한의 적정성: `tests/obs-live.sh`는 `compose/obs.yaml`과 `langfuse-pg`만 띄움
 - 이 구현을 arm64에서 띄우는 것: arm64는 시제품으로만 확인
 - 데몬 재시작이 아닌 실제 서버 재부팅
 - Temporal 연결 상한 10의 부하 중 성능: #30의 부하 테스트에서 확인
