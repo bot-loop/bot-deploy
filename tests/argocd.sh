@@ -2,7 +2,7 @@
 # argocd/의 Application과 단계별 렌더링 검사. 클러스터와 네트워크를 쓰지 않음
 # 계약: docs/design/tasks/dp-argocd.md
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 2
 
 for tool in git helm yq python3; do
   command -v "$tool" >/dev/null || { echo "${tool} 없음" >&2; exit 2; }
