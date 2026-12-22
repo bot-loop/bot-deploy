@@ -16,7 +16,7 @@ verify() {
   local crt=$1/tls.crt key=$1/tls.key
   if [ ! -f "$crt" ] || [ ! -f "$key" ]; then echo "edge-tls: 파일 없음"; return 1; fi
   openssl x509 -in "$crt" -noout -checkend "$2" >/dev/null || { echo "edge-tls: 만료됐거나 ${2}초 안에 만료"; return 1; }
-  openssl x509 -in "$crt" -noout -checkhost "$host" | grep -qF 'does match' ||
+  openssl x509 -in "$crt" -noout -checkhost "$host" | grep -F 'does match' >/dev/null ||
     { echo "edge-tls: 도메인이 다름: $host"; return 1; }
   [ "$(openssl x509 -in "$crt" -noout -pubkey)" = "$(openssl pkey -in "$key" -pubout)" ] ||
     { echo "edge-tls: 키와 인증서가 짝이 아님"; return 1; }

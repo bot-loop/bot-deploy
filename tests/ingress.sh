@@ -314,7 +314,8 @@ limits_request_rate_per_path() {
 
 log_has_address_without_query() {
   compose logs --no-log-prefix proxy >"$tmp/log" 2>&1
-  grep -F "\"client\":\"$jira_ip\"" "$tmp/log" | grep -qF '"path":"/webhooks/jira"' ||
+  # grep -q는 먼저 끝나 앞의 grep을 SIGPIPE로 실패시킴
+  grep -F "\"client\":\"$jira_ip\"" "$tmp/log" | grep -F '"path":"/webhooks/jira"' >/dev/null ||
     fail "발신 주소와 경로가 로그에 없음" || return 1
   ! grep -F query-secret "$tmp/log" || fail "질의 문자열이 로그에 남음"
 }
