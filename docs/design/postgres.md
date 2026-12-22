@@ -50,18 +50,19 @@
 
 ### 장애 조치 측정
 
-`tests/cnpg-failover.sh`가 PR마다 CI에서 잼. 아래는 2026-12-23의 실행 네 번([1](https://github.com/bot-loop/bot-deploy/actions/runs/51158667620), [2](https://github.com/bot-loop/bot-deploy/actions/runs/51160128042), [3](https://github.com/bot-loop/bot-deploy/actions/runs/51161718438), [4](https://github.com/bot-loop/bot-deploy/actions/runs/51163318784)).
+`tests/cnpg-failover.sh`가 PR마다 CI에서 잼. 아래는 2026-12-23의 실행 다섯 번([1](https://github.com/bot-loop/bot-deploy/actions/runs/51158667620), [2](https://github.com/bot-loop/bot-deploy/actions/runs/51160128042), [3](https://github.com/bot-loop/bot-deploy/actions/runs/51161718438), [4](https://github.com/bot-loop/bot-deploy/actions/runs/51163318784), [5](https://github.com/bot-loop/bot-deploy/actions/runs/51167449903)).
 
 | 장애 | 승격(초) | 쓰기 재개(초) | 확인된 커밋 유실 |
 |---|---|---|---|
-| 주 파드 삭제(`--grace-period=1`) | 17.9, 14.0, 13.7, 14.1 | 21.6, 17.1, 16.7, 16.6 | 0건(대조 45, 183, 187, 210건) |
-| 주 노드 차단(들어오고 나가는 통신 전부) | 65.8, 73.5, 95.0, 100.2 | 73.2, 79.0, 103.7, 109.0 | 0건(대조 348, 566, 488, 594건) |
+| 주 파드 삭제(`--grace-period=1`) | 17.9, 14.0, 13.7, 14.1, 15.3 | 21.6, 17.1, 16.7, 16.6, 17.1 | 0건(대조 45, 183, 187, 210, 169건) |
+| 주 노드 차단(들어오고 나가는 통신 전부) | 65.8, 73.5, 95.0, 100.2, 66.3 | 73.2, 79.0, 103.7, 109.0, 72.9 | 0건(대조 348, 566, 488, 594, 645건) |
 
 - 조건: GitHub Actions 러너의 kind, 쿠버네티스 1.37.0, 워커 3대, `runtime-pg` 3인스턴스, 인스턴스당 메모리 상한 512Mi, 빈 DB에 작은 `INSERT`를 넷이 반복. 시각은 장애를 넣은 때부터
 - 노드 차단의 쓰기 재개는 RTO 2분 안이지만 가장 느린 실행의 여유가 11초
   - 4번 실행의 이벤트: 53초에 노드 `NotReady`, 83초에 장애 조치 시작, 100초에 승격
   - 53초는 쿠버네티스의 `--node-monitor-grace-period`(1.32부터 기본 50초). 사내 클러스터가 이 값을 늘렸으면 RTO 2분을 넘을 수 있음
   - 그 뒤 30초는 끊긴 주 서버의 상태를 묻는 운영자 요청의 타임아웃으로 추정. CNPG 1.31.0 소스에 30초로 고정돼 있고 요청 시점에 따라 0~30초가 더해짐
+  - 5번 실행에서는 리더였던 운영자가 주 서버와 같은 노드에서 끊겨 18초에 다른 운영자가 리더가 됐고, `NotReady`(45초) 뒤 4초 만에 장애 조치를 시작함
   - 마지막 17초에는 새 주 서버가 lease를 넘겨받는 대기(`leaseDurationSeconds` 15초)가 들어감
 - 대기 둘을 멈추면 `INSERT`가 끝나지 않고 기다리는 것도 같은 테스트가 확인
 - 사내 스토리지와 운영 크기의 DB에서는 재지 않음. 분기 리허설에서 잼
