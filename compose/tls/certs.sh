@@ -40,7 +40,10 @@ usages() { n=$1 yq '.tls.certificates[strenv(n)].usages[]' "$values"; }
 # verify <디렉터리> <이름> <남아 있어야 하는 초>
 verify() {
   local d=$1/$2 at usage want got
-  [ -f "$d/tls.crt" ] && [ -f "$d/tls.key" ] && [ -f "$d/ca.crt" ] || { echo "$2: 파일 없음"; return 1; }
+  local file
+  for file in tls.crt tls.key ca.crt; do
+    [ -f "$d/$file" ] || { echo "$2: 파일 없음"; return 1; }
+  done
   cmp -s "$d/ca.crt" "$1/ca.crt" || { echo "$2: ca.crt가 현재 CA와 다름"; return 1; }
   at=$(($(date +%s) + $3))
   while read -r usage; do

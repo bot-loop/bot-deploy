@@ -2,7 +2,7 @@
 # 인증서 발급·갱신·만료 경보와 Compose 발급 스크립트 검사
 # docker, kind, 레지스트리 접속이 필요함. 만든 kind 클러스터는 끝날 때 지우고 사용자 kubeconfig는 건드리지 않음
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 2
 
 chart=charts/bot-platform
 certs=compose/tls/certs.sh
@@ -124,7 +124,7 @@ schema_rejects_bad_certificate() {
 
 compose_names_and_sans_match_chart() {
   "$certs" issue "$tmp/compose" && "$certs" check "$tmp/compose" || return 1
-  diff <(cert_names local | sort) <(cd "$tmp/compose" && ls -d -- */ | tr -d / | sort) || return 1
+  diff <(cert_names local | sort) <(find "$tmp/compose" -mindepth 1 -maxdepth 1 -type d | sed 's|.*/||' | sort) || return 1
   local name
   for name in $(cert_names local); do
     diff <(cert local "$name" '.spec.dnsNames[]' | sort) \
@@ -170,8 +170,10 @@ compose_issue_replaces_only_failing() {
   cp -R "$tmp/compose" "$tmp/reissue"
   rm "$tmp/reissue/temporal-web-tls/tls.key"
   "$certs" issue "$tmp/reissue" >"$tmp/issued" || return 1
-  [ "$(grep -c '^유지 ' "$tmp/issued")" -eq 6 ] && grep -qx '발급 temporal-web-tls' "$tmp/issued" ||
-    { cat "$tmp/issued"; return 1; }
+  if [ "$(grep -c '^유지 ' "$tmp/issued")" -ne 6 ] || ! grep -qx '발급 temporal-web-tls' "$tmp/issued"; then
+    cat "$tmp/issued"
+    return 1
+  fi
   cmp "$tmp/compose/ca.crt" "$tmp/reissue/ca.crt" && "$certs" check "$tmp/reissue"
 }
 
