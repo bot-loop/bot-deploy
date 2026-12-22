@@ -11,12 +11,13 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `charts/bot-platform/` | 우산 Helm 차트, `values.schema.json`. 운영자와 데이터 구성요소([계약](docs/design/tasks/dp-umbrella.md)) | 일부 있음 |
 | `versions.yaml` | 차트·이미지·Postgres·Temporal 버전 고정 표 | 있음 |
 | `charts/cert-manager-values.yaml` | 먼저 설치하는 cert-manager의 고정값 | 있음 |
-| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조) | 있음 |
+| `tools/images.sh` | `versions.yaml`에서 뽑은 이미지 목록 | 있음 |
+| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `images.sh`(이미지 목록과 적재) | 있음 |
 | `values-company.yaml`, `values-local.yaml` | Helm 값 | 계획 |
 | `compose/`, `env/company.env`, `env/local.env` | Compose 파일과 환경별 값 | 계획 |
 | `values-diff-allow.yaml`, `tools/values-diff` | 환경별 값 차이 허용 목록과 검사기. Helm·Compose 이미지와 설정 키 일치 검사 | 계획 |
 | `argocd/` | 사내 Argo CD Application | 계획 |
-| `local/` | Compose·kind 기동, 이미지 사전 적재, `.env` → Secret 스크립트 | 계획 |
+| `local/` | `preload.sh`(이미지 사전 적재). Compose·kind 기동과 `.env` → Secret 스크립트는 계획 | 일부 있음 |
 | `temporal-server/` | Authorizer·ClaimMapper를 넣은 Temporal 서버 빌드 | 계획 |
 | `docs/decisions/`, `docs/design/`, `docs/runbooks/`, `docs/measurements/` | 결정, 설계, 런북, 측정 | 일부 있음 |
 
@@ -34,6 +35,24 @@ tests/schema.sh
 ```
 
 설치는 두 단계다. 명령은 [계약 문서](docs/design/tasks/dp-umbrella.md#설치-명령)에 있다. 클러스터 설치는 아직 돌려 보지 못했다.
+
+## 이미지 사전 적재
+
+VM 안에서 레지스트리에 못 나가는 환경이 있어 호스트에서 `crane`으로 받아 넣는다. `crane`, `docker`, `yq`(mikefarah v4)가 필요하고 kind에는 `kind`도 필요하다.
+
+```sh
+tools/images.sh                          # repository:tag@digest 목록
+local/preload.sh                         # docker(Compose)에 적재
+local/preload.sh --kind <클러스터>       # kind 노드에 적재
+```
+
+- 받은 index, manifest, config, layer의 sha256이 고정 다이제스트에서 이어지지 않으면 적재하지 않는다
+- 이미 그 다이제스트가 있으면 받지 않는다
+- docker는 containerd 이미지 저장소가 필요하다. 예전 저장소는 적재한 이미지를 다이제스트로 찾지 못해 스크립트가 실패한다
+- kind에는 `kind load image-archive` 대신 노드의 `ctr images import`를 쓴다. 이 기기 플랫폼만 담은 아카이브라 모든 플랫폼을 요구하는 `kind load`는 실패한다
+- 목록에는 `prerequisites`의 cert-manager 이미지도 들어간다
+
+검사는 `tests/images.sh`이고 네트워크와 docker 데몬을 쓰지 않는다.
 
 ## 환경별로 달라도 되는 값
 
