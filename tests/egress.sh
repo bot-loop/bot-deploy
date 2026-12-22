@@ -339,8 +339,8 @@ compose_worker_cannot_reach_host() {
     out=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "${project}_$net") || return 1
     out=${out%.*}.1
     case $net in
-      egress) out=$(at outside "direct $out 1" 2>&1); grep -q refused <<<"$out" || { echo "대조 실패: $out"; return 1; } ;;
-      *) out=$(at worker "direct $out 1" 2>&1); ! grep -q refused <<<"$out" || { echo "$net: $out"; return 1; } ;;
+      egress) out=$(at outside "wget -T 3 -O - http://$out:1/" 2>&1); grep -q refused <<<"$out" || { echo "대조 실패: $out"; return 1; } ;;
+      *) out=$(at worker "wget -T 3 -O - http://$out:1/" 2>&1); ! grep -q refused <<<"$out" || { echo "$net: $out"; return 1; } ;;
     esac
   done
 }
