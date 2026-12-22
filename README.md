@@ -11,8 +11,9 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `charts/bot-platform/` | 우산 Helm 차트, `values.schema.json`. 운영자와 데이터 구성요소([계약](docs/design/tasks/dp-umbrella.md)) | 일부 있음 |
 | `versions.yaml` | 차트·이미지·Postgres·Temporal 버전 고정 표 | 있음 |
 | `charts/cert-manager-values.yaml` | 먼저 설치하는 cert-manager의 고정값 | 있음 |
+| `compose/tls/` | cert-manager `ClusterIssuer`와 Compose용 인증서 발급·검사([TLS 인증서](docs/design/tls.md)) | 있음 |
 | `tools/images.sh` | `versions.yaml`에서 뽑은 이미지 목록 | 있음 |
-| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
+| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
 | `values-company.yaml`, `values-local.yaml` | 두 대상에서 다른 Helm 값([계약](docs/design/tasks/dp-values.md)) | 있음 |
 | `compose/`, `env/company.env`, `env/local.env` | Compose 파일과 환경별 값([계약](docs/design/tasks/dp-compose.md)). 관측, 프록시, 아웃바운드, 마이그레이션 파일은 비어 있음 | 일부 있음 |
 | `values-diff-allow.yaml`, `tools/values-diff` | 환경별 값 차이 허용 목록과 검사기 | 있음 |

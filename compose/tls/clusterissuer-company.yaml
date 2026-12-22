@@ -1,0 +1,12 @@
+# 사내 CA 발급자. 먼저 CA 인증서와 키를 cert-manager 네임스페이스에 둠(키는 git 밖)
+#   kubectl -n cert-manager create secret tls company-ca --cert=<CA 인증서> --key=<CA 키>
+# 이름은 values-company.private.yaml의 tls.clusterIssuer로 바꿔 적용
+#   NAME=<이름> yq '.metadata.name = strenv(NAME)' compose/tls/clusterissuer-company.yaml | kubectl apply -f -
+# 사내에 이미 ClusterIssuer가 있으면 적용하지 않고 그 이름만 값에 적음
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: tls-cluster-issuer.invalid
+spec:
+  ca:
+    secretName: company-ca

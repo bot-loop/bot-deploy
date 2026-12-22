@@ -51,12 +51,12 @@ rendered:
   - {resource: StatefulSet/opensearch-cluster-master, path: "spec/template/spec/containers/*/env/[cluster.initial_master_nodes]/value", why: 차트가 레플리카 수에서 계산}
   - {resource: "Deployment/bot-platform-langfuse-*", path: "spec/template/spec/containers/*/env/[NEXTAUTH_URL]/value", why: 도메인}
   - {resource: Secret/bot-platform-s3-sftp-secret, path: "stringData/*", why: 렌더링마다 무작위. 읽는 파드 없음}
+  - {resource: "Certificate/*", path: spec/issuerRef/name, why: 인증서 발급자}
 # 아직 읽는 템플릿이 없는 오버레이 키. 템플릿을 만드는 이슈가 지움
 pending:
   - {key: postgres.storageClass, issues: [19]}
   - {key: postgres.clusters, issues: [19]}
   - {key: postgres.backup, issues: [20]}
-  - {key: tls, issues: [9]}
   - {key: ingress, issues: [11, 32, 35]}
   - {key: egress, issues: [10]}
   - {key: oidc, issues: [13, 32]}

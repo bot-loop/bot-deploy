@@ -40,7 +40,7 @@
 
 - `langfuse-s3`의 `seaweedfs_s3_config`는 위 두 S3 키로 조립함. 구조는 Langfuse 차트가 만드는 것과 같음
 - 값의 형식과 강도(길이, 16진수 여부)는 스크립트가 검사하지 않음. 틀리면 해당 구성요소가 시작할 때 실패함
-- `temporal-internode-tls`, `temporal-frontend-tls`, `temporal-web-tls`는 cert-manager가 발급(#9). `.env`에 넣지 않음
+- `temporal-internode-tls`, `temporal-frontend-tls`, `temporal-web-tls`, `<클러스터>-pg-server-tls` 넷은 cert-manager가 발급([TLS 인증서](tls.md)). `.env`에 넣지 않음
 
 ## 비밀값 파일
 
