@@ -1,0 +1,160 @@
+# Postgres 운영 구성
+
+결정은 ADR-0004에 있다. 형태 A는 사내 쿠버네티스의 CloudNativePG 전용 클러스터, B는 사내 공용 PG, C는 쿠버네티스 없는 서버의 Docker Compose다. 쿠버네티스를 쓸 수 있으면 A를 추천하고, 서버가 1~2대면 C를 쓴다.
+
+## 데이터베이스 나눔
+
+| 클러스터 | 담는 것 | 나눈 이유 |
+|---|---|---|
+| `runtime-pg` | inbox, 소비자 커서, 예산 카운터, bot-approval 상태 | 이벤트 수신이 여기에 걸림. 다른 부하와 섞지 않음 |
+| `ontology-pg` | 객체·링크·이력, 액션 기록, 아웃박스 | 감사 근거. 보관 13개월 |
+| `temporal-pg` | `temporal`, `temporal_visibility` 두 DB | 쓰기가 가장 많음 |
+| `langfuse-pg` | Langfuse 메타데이터 | 제품 버전에 묶인 스키마 |
+
+- C에서는 컨테이너 넷이 서버의 CPU·메모리·디스크를 나눠 쓴다. 컨테이너별 자원 상한을 걸고 `runtime-pg`의 WAL 볼륨을 따로 둔다
+- Postgres 18로 시작한다. 19는 2026-11-19에 나왔고 마이너 두 번 뒤나 6개월 뒤에 올린다
+
+## 고가용성과 동기 복제
+
+| 항목 | A 쿠버네티스 | C 서버 2대 | C 서버 1대 |
+|---|---|---|---|
+| 인스턴스 | 3(주 1, 대기 2) | 2(주 1, 대기 1) | 1 |
+| 동기 복제 | `method: any`, `number: 1`, `dataDurability: required` | `ANY 1`(대기 하나) | 없음 |
+| 대기 하나가 멈출 때 | 쓰기 계속 | 쓰기 멈춤. 런북으로 동기 해제하면 재개되고 그동안 RPO 0이 아님 | 해당 없음 |
+| 주 서버 장애 | 자동 승격 | 사람이 옛 주 서버를 격리한 뒤 승격 | 새 서버에 원격 백업 복구 |
+| 배치 | 노드·영역 안티 어피니티, PodDisruptionBudget | 두 서버를 다른 랙·전원에 | 디스크 미러 |
+
+- `synchronous_commit`은 `on`. 커밋이 대기 디스크에 flush된 뒤 성공을 돌려준다
+- C 서버 2대에서 자동 승격은 두지 않는다. 다수결을 할 셋째 노드가 없어 두 주 서버가 생길 수 있다
+- 서버 3대 이상인데 쿠버네티스가 없으면 k3s + A, 또는 Patroni + etcd 3노드를 검토한다
+
+## 백업과 시점 복구
+
+| 항목 | A | C |
+|---|---|---|
+| 도구 | Barman Cloud Plugin + 볼륨 스냅샷 | pgBackRest 저장소 둘(같은 서버의 다른 디스크, 원격지 S3 호환) |
+| 기본 백업 | 매일 | 주 1회 전체, 매일 차등 |
+| WAL | 원격지 연속 보관 | 비동기 아카이브로 두 저장소에 |
+| 시점 복구 범위 | 35일 | 35일 |
+| 암호화 | 저장소 서버 측 암호화와 TLS | 저장소 암호화와 TLS |
+| 검증 | 주간 복구 리허설 | 매일 `verify`, 주간 복구 리허설 |
+
+- `archive_timeout`은 60초다. 쓰기가 전혀 없으면 WAL 세그먼트가 바뀌지 않으므로 클러스터마다 1분에 한 번 heartbeat 행을 쓴다. 아카이브 나이 경보가 조용한 시간에 잘못 울리지 않게 하고, 복구한 시각을 이 행으로 확인한다
+- A와 C의 백업 형식은 서로 읽지 못한다. C에서 A로 옮길 때는 논리 복제나 `pg_dump`를 쓴다
+- 액션 기록은 매일 논리 덤프를 Object Lock(compliance 모드) 저장소에 5년 둔다. 제품은 Object Lock 지원을 확인하고 고른다(Ceph RGW는 S3 API 문서에 GOVERNANCE·COMPLIANCE 모드가 있음). MinIO 커뮤니티판은 유지보수가 끝나 쓰지 않는다
+
+### 복구 리허설
+
+| 주기 | 내용 | 확인 |
+|---|---|---|
+| 매주 자동 | 원격지 백업을 별도 인스턴스에 최신 시점으로 복구 | 걸린 시간, 표별 행 수, heartbeat 시각, 액션 기록 해시 연쇄, Temporal DB 열림 |
+| 분기 | 임의 시각 시점 복구, 주 서버 장애 조치 | 승격 시간, 확인된 커밋 유실 0건 |
+| 반기 | 데이터센터 장애 전환 | 잃은 구간, 전환 시간 |
+
+## RPO·RTO 달성 여부
+
+| 장애 | A | C 서버 2대 | C 서버 1대 |
+|---|---|---|---|
+| 프로세스 | 0 / 2분. 달성 가능 | 0 / 1분. 컨테이너 재시작 | 0 / 1분 |
+| 서버 하나 | 0 / 2분. 리허설로 승격 시간 확인 필요 | 0 / 30분. 호출 응답과 수동 승격 | 약 1~5분 / 수 시간. 새 서버 준비가 대부분 |
+| 데이터센터 | 5분 / 4시간. 원격지 replica cluster가 있어야 함 | 5분 / 복구 리허설 값 | 같음 |
+| 잘못된 쓰기 | 직전 시각 / 2시간 | 직전 시각 / 2시간 | 같음 |
+
+- RPO 5분의 근거: 아카이브 간격 60초 + 전송 시간이고, 아카이브 나이 5분에 호출 경보가 울린다. 원격지 회선이 WAL 생성량을 따라가야 한다. 3단계 추정 WAL은 하루 약 20GB(평균 초당 2Mbit)다
+- RTO 2시간의 근거: 330GB를 초당 200MB로 복구하면 약 28분이고 WAL 재생과 확인을 더한다(추정). 저장소가 초당 50MB면 복사만 약 1시간 50분이라 달성하지 못한다. 복구 속도를 리허설에서 잰다
+- B는 이 표의 A 열을 운영 팀과 합의한다
+
+## 연결 풀
+
+- PgBouncer 1.26.2 이상(그 아래 버전에 transaction 모드 관련 CVE가 있음), transaction 모드, `max_prepared_statements` 200(1.24부터 기본값)
+- A는 CNPG `Pooler`, B·C는 PgBouncer 컨테이너. 쓰기 풀은 주 서버, 읽기 풀은 대기로 간다
+- 시작값: 서버 연결 풀 `runtime` 20, `ontology` 쓰기 10·읽기 20, Postgres `max_connections` 100(추정). Temporal은 자체 연결 풀이 있어 PgBouncer를 거치지 않고 상한을 서비스 설정으로 건다
+- 세션 기능(advisory lock, `LISTEN`)은 transaction 모드에서 쓸 수 없다. 마이그레이션 Job은 Postgres에 직접 연결한다
+
+## 모니터링과 경보
+
+| 경보 | 조건 | 등급 |
+|---|---|---|
+| 주 서버 없음 | 1분 | 호출 |
+| 동기 대기 없음 | 5분(C 2대는 쓰기가 멈추므로 1분) | 호출 |
+| WAL 아카이브 나이 | 5분 초과 | 호출 |
+| 디스크 사용률 | 80% / 90% | 티켓 / 호출 |
+| 복제 지연 | 30초를 5분 넘게 | 티켓 |
+| 연결 사용률 | 80%를 2분 넘게 | 티켓 |
+| 기본 백업 나이 | 26시간 초과 | 티켓 |
+| 트랜잭션 ID 나이 | 10억 초과 | 티켓 |
+| 복구 리허설 | 실패 1회 / 연속 2회 | 티켓 / 호출 |
+| 디스크 가득 참 예상 | 14일 추세로 30일 안 | 티켓 |
+
+- 지표: A는 CNPG 내장 exporter(9187, `cnpg_collector_*`), B·C는 postgres_exporter(`pg_up`, `pg_replication_lag_seconds`, `pg_stat_database_numbackends`). 지표 이름이 달라 기록 규칙으로 공통 이름을 만들고 경보 규칙은 하나로 둔다
+- 임계값은 시작값이다. 첫 달 운영 기록으로 고친다
+
+## 보안
+
+- 연결: `hostssl`만 허용, `scram-sha-256`, 클라이언트 `sslmode=verify-full`. 인증서 유효 90일, 만료 14일 전 경보
+- 역할: 서비스마다 로그인 역할 하나, 객체·열 단위 `GRANT`. DDL은 마이그레이션 역할만. 액션 기록 표는 어떤 서비스 역할에도 `UPDATE`, `DELETE`를 주지 않는다
+- 감사: pgAudit `pgaudit.log = 'ddl, role'`, 액션 기록 표는 객체 감사. 로그는 DB 서버 밖으로 보내 13개월 보관한다
+- 비상 접속: 시간 제한 역할을 두 사람 승인으로 발급하고 세션을 기록한다
+- 비밀값: A는 Secret, C는 권한 0600 파일을 읽기 전용으로 붙인다
+
+## 업그레이드
+
+| 대상 | A | C |
+|---|---|---|
+| 마이너(분기마다, 보안 수정은 바로) | 이미지 변경, 대기부터 롤링, 스위치오버 | 대기 서버 먼저. 1대면 재시작 동안 중단 |
+| 메이저(지원 종료 1년 전까지) | `pg_upgrade --link` in-place(중단 있음) 또는 새 클러스터로 논리 복제 뒤 전환 | 새 컨테이너로 논리 복제 뒤 전환 |
+
+- 순서: 로컬 리허설 → 백업 확인 → 확장 호환 확인 → 업그레이드 → 통계 갱신 → 질의 지연 비교
+- `--link` 방식은 새 버전으로 쓰기 시작하면 옛 데이터 디렉터리로 돌아갈 수 없다. 되돌리기는 직전 백업 복구다
+
+## 용량
+
+- 산정 가정과 월 증가량은 `docs/design/infra-sizing.md`에 있다
+- 3단계 인스턴스당 볼륨: `temporal-pg` 600GB, `ontology-pg` 400GB, `runtime-pg` 100GB, `langfuse-pg` 50GB. 2단계는 합쳐서 100GB로 시작한다
+- 복제 슬롯이 WAL을 무한히 붙잡지 않게 `max_slot_wal_keep_size`를 WAL 볼륨의 절반으로 둔다
+
+## 사내 공용 PG 요구 조건
+
+운영 팀에 보내 항목마다 수락·거부를 받는 표다(형태 B).
+
+| 항목 | 요구 |
+|---|---|
+| 버전 | Postgres 18 이상, 마이너는 분기 안에 반영, 업그레이드 2주 전 공지 |
+| 복제 | 커밋이 대기 디스크 flush 뒤 성공하는 동기 복제 |
+| 복구 | 시점 복구 35일, 원격지 백업, 주간 복구 리허설 결과 공유 |
+| 감사 | pgAudit `ddl`·`role`, 액션 기록 표 객체 감사, 로그 13개월 |
+| 권한 | 서비스별 로그인 역할, 열 단위 `GRANT`, RLS, 마이그레이션 역할의 DDL |
+| 연결 | TLS, `scram-sha-256`, 연결 150개(PgBouncer 합계와 Temporal) |
+| 확장 | `pgaudit`, `pg_stat_statements` |
+| 분리 | Temporal DB는 다른 업무와 다른 인스턴스. 쓰기 부하가 큼 |
+| 지표 | 복제 지연, 연결, WAL 아카이브 나이, 백업 나이 조회 |
+| 연락 | 24시간 호출 경로, 응답 15분, 장애 보고서 공유 |
+| 목표 | 서버 장애 RPO 0·RTO 2분, 데이터센터 장애 RPO 5분·RTO 4시간 |
+
+## 장애 런북 목록
+
+| 런북 | 해당 형태 |
+|---|---|
+| 자동 장애 조치 실패, 주 서버 없음 | A |
+| 수동 승격과 옛 주 서버 격리 | C(2대) |
+| 서버 교체 후 원격 백업 복구 | C(1대) |
+| 동기 대기 없음, 동기 해제와 복원 | A, C(2대) |
+| 복제 지연과 복제 슬롯 WAL 적체 | A, C(2대) |
+| WAL 아카이브 실패 | A, C |
+| 디스크 가득 참 | A, C |
+| 연결 고갈 | A, B, C |
+| 잘못된 쓰기와 시점 복구 | A, B, C |
+| 데이터센터 전환 | A, C |
+| 인증서 만료 | A, B, C |
+| CNPG 운영자 장애 | A |
+| 운영 팀 연락과 우리 쪽 확인 | B |
+
+## 출처
+
+- PostgreSQL: https://www.postgresql.org/support/versioning/, https://www.postgresql.org/docs/current/runtime-config-replication.html, https://www.postgresql.org/docs/current/runtime-config-wal.html
+- CloudNativePG: https://github.com/cloudnative-pg/cloudnative-pg/tree/release-1.31/docs/src
+- pgBackRest: https://pgbackrest.org/user-guide.html
+- PgBouncer: https://www.pgbouncer.org/config.html, https://github.com/pgbouncer/pgbouncer/blob/master/NEWS.md
+- postgres_exporter와 경보 예시: https://github.com/prometheus-community/postgres_exporter, https://samber.github.io/awesome-prometheus-alerts/rules#postgresql
+- pgAudit: https://github.com/pgaudit/pgaudit
+- Ceph RGW Object Lock: https://docs.ceph.com/en/latest/radosgw/s3/bucketops/, https://docs.ceph.com/en/latest/radosgw/s3/objectops/
