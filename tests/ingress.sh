@@ -220,11 +220,12 @@ compose_proxy_starts() {
     up "$peer/32" "$jira"
 }
 
-# send <기대 상태 코드> <발신 IP> <경로> <curl 인자>...: 202는 관문까지 가고 나머지는 가지 않아야 함
+# send <기대 상태 코드> <발신 IP> <경로> <curl 인자>...: 202는 관문까지 가고 나머지는 가지 않아야 함. 본문은 body
+body='{}'
 send() {
   local want=$1 from=$2 path=$3 got reached
   shift 3
-  got=$(curl -s -m 20 -D "$tmp/headers" -o /dev/null -w '%{http_code}' "${curl_args[@]}" --path-as-is -X POST -d '{}' \
+  got=$(curl -s -m 20 -D "$tmp/headers" -o /dev/null -w '%{http_code}' "${curl_args[@]}" --path-as-is -X POST --data-binary "$body" \
     ${from:+-H "X-Forwarded-For: $from"} "$@" "$base$path")
   reached=$(tr -d '\r' <"$tmp/headers" | sed -n 's/^x-gateway-path: //p')
   [ "$got" = "$want" ] || fail "$path ($from) $*: $got, 기대값 $want" || return 1
@@ -279,15 +280,17 @@ rejects_forged_left_entries() {
 }
 
 limits_body_size() {
-  local path from
+  local path from body
   head -c 2097152 /dev/zero >"$tmp/max"
   head -c 2097153 /dev/zero >"$tmp/over"
   for path in github jira; do
     from=$github_ip
     [ "$path" = github ] || from=$jira_ip
-    send 202 "$from" "/webhooks/$path" --data-binary "@$tmp/max" -H 'Expect:' &&
-      send 413 "$from" "/webhooks/$path" --data-binary "@$tmp/over" -H 'Expect:' &&
-      send 413 "$from" "/webhooks/$path" --data-binary "@$tmp/over" -H 'Expect:' -H 'Transfer-Encoding: chunked' || return 1
+    body=@$tmp/max
+    send 202 "$from" "/webhooks/$path" -H 'Expect:' || return 1
+    body=@$tmp/over
+    send 413 "$from" "/webhooks/$path" -H 'Expect:' &&
+      send 413 "$from" "/webhooks/$path" -H 'Expect:' -H 'Transfer-Encoding: chunked' || return 1
   done
 }
 
