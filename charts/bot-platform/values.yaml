@@ -1,9 +1,11 @@
 # 이미지는 <태그>@sha256:<다이제스트> 형식만 씀. 버전 표는 저장소 루트 versions.yaml
 # 비밀값은 두지 않고 Secret 이름만 참조함
 
-# false는 첫 설치 1단계의 --set에만 씀
+# 셋 다 true로 둠. data=false는 첫 설치 1단계의 --set과 Argo CD 단계 분리(argocd/)에만 씀
 tags:
+  operators: true
   data: true
+  services: true
 
 postgres:
   image:
