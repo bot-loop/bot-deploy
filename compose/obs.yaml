@@ -28,7 +28,7 @@ x-langfuse-environment: &langfuse-environment
   LANGFUSE_AUTO_POSTGRES_MIGRATION_DISABLED: "false"
   REDIS_PASSWORD: ""
   REDIS_TLS_ENABLED: "false"
-  REDIS_CONNECTION_STRING: ""
+  REDIS_CONNECTION_STRING: redis://default:$$(REDIS_PASSWORD)@bot-platform-redis:6379/0
   CLICKHOUSE_MIGRATION_URL: clickhouse://bot-platform-langfuse-clickhouse-headless:9000
   CLICKHOUSE_MIGRATION_SSL: "false"
   CLICKHOUSE_URL: http://bot-platform-langfuse-clickhouse-headless:8123
@@ -267,7 +267,7 @@ services:
       LANGFUSE_DEFAULT_ORG_ID: bot-platform
       LANGFUSE_DEFAULT_ORG_ROLE: VIEWER
     entrypoint: [dumb-init, --, sh, /usr/local/bin/langfuse.sh, web]
-    labels: {bot-platform.config: "9921e37d8f75"}
+    labels: {bot-platform.config: "465ed600e467"}
     configs: [{source: langfuse-entrypoint, target: /usr/local/bin/langfuse.sh}]
     secrets:
       - langfuse-app-salt
@@ -305,7 +305,7 @@ services:
     image: docker.io/langfuse/langfuse-worker:4.98.0@sha256:b1bfe08d18ca8e5347e21750228a0440e9178e5436ff25f0b0ac98ce548daf86
     environment: *langfuse-environment
     entrypoint: [dumb-init, --, sh, /usr/local/bin/langfuse.sh, worker]
-    labels: {bot-platform.config: "9921e37d8f75"}
+    labels: {bot-platform.config: "465ed600e467"}
     configs: [{source: langfuse-entrypoint, target: /usr/local/bin/langfuse.sh}]
     secrets:
       - langfuse-app-salt

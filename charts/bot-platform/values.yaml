@@ -326,17 +326,26 @@ langfuse:
         secretKeyRef:
           name: langfuse-app
           key: nextauth-secret
-    # 비밀번호 로그인은 끔. 나머지 SSO·초기 프로젝트 값은 templates/obs/langfuse-env.yaml
     web:
       pod:
-        additionalEnvFrom:
-          - configMapRef:
-              name: bot-platform-langfuse-env
         additionalEnv:
+          # 로그인은 SSO만. 새 사용자는 읽기만 함
+          - name: AUTH_CUSTOM_ISSUER
+            valueFrom: {configMapKeyRef: {name: bot-platform-langfuse-env, key: AUTH_CUSTOM_ISSUER}}
           - name: AUTH_CUSTOM_CLIENT_ID
             valueFrom: {secretKeyRef: {name: langfuse-oidc, key: client-id}}
           - name: AUTH_CUSTOM_CLIENT_SECRET
             valueFrom: {secretKeyRef: {name: langfuse-oidc, key: client-secret}}
+          - {name: AUTH_CUSTOM_NAME, value: SSO}
+          - name: AUTH_DISABLE_USERNAME_PASSWORD
+            valueFrom: {configMapKeyRef: {name: bot-platform-langfuse-env, key: AUTH_DISABLE_USERNAME_PASSWORD}}
+          - {name: LANGFUSE_DEFAULT_ORG_ID, value: bot-platform}
+          - {name: LANGFUSE_DEFAULT_ORG_ROLE, value: VIEWER}
+          # 첫 시작 때 Collector가 쓸 프로젝트와 키를 만듦
+          - {name: LANGFUSE_INIT_ORG_ID, value: bot-platform}
+          - {name: LANGFUSE_INIT_ORG_NAME, value: bot-platform}
+          - {name: LANGFUSE_INIT_PROJECT_ID, value: bot-platform}
+          - {name: LANGFUSE_INIT_PROJECT_NAME, value: bot-platform}
           - name: LANGFUSE_INIT_PROJECT_PUBLIC_KEY
             valueFrom: {secretKeyRef: {name: langfuse-app, key: project-public-key}}
           - name: LANGFUSE_INIT_PROJECT_SECRET_KEY

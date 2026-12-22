@@ -58,7 +58,8 @@ YAML
     compose/obs/otel-collector.yaml >"$tmp/unmasked-collector.yaml"
   printf 'configs: {otel-collector-config: {file: %s}}\n' "$tmp/unmasked-collector.yaml" >"$tmp/unmasked.yaml"
 
-  mkdir "$tmp/emit" && (
+  mkdir "$tmp/emit" || return 1
+  (
     cd "$tmp/emit" && go mod init emit && go get "$emit_module/cmd/botrecord-emit@$emit_version" &&
       CGO_ENABLED=0 GOOS=linux go build -o botrecord-emit "$emit_module/cmd/botrecord-emit"
   ) >"$tmp/go.log" 2>&1 || { cat "$tmp/go.log"; return 1; }
@@ -107,9 +108,11 @@ clickhouse() {
 
 # 평문 http는 루프백에만 보낼 수 있어 Collector와 같은 네트워크 공간에서 실행. trace ID를 출력
 emit() {
+  local trace
   docker run --rm -i --network "container:$(dc ps -q otel-collector)" -v "$tmp/emit/botrecord-emit:/emit:ro" "$busybox" \
     /emit -endpoint http://127.0.0.1:4318/v1/traces -service obs-live <"$tmp/run.json" >"$tmp/emitted" || return 1
-  sed -n 's/.*trace_id=\([0-9a-f]*\).*/\1/p' "$tmp/emitted"
+  trace=$(sed -n 's/.*trace_id=\([0-9a-f]*\).*/\1/p' "$tmp/emitted")
+  [ -n "$trace" ] && echo "$trace"
 }
 stored() { [ "$(clickhouse "SELECT uniqExact(span_id) FROM events_full WHERE trace_id = '$1'")" = 3 ]; }
 
@@ -133,7 +136,7 @@ retention_is_applied() {
 
 example_run_is_stored() {
   local trace
-  trace=$(emit) && [ -n "$trace" ] || { cat "$tmp/emitted"; return 1; }
+  trace=$(emit) || { cat "$tmp/emitted"; return 1; }
   wait_for 300 stored "$trace" || return 1
   api "/api/public/v2/observations?traceId=$trace&fields=core,basic" >"$tmp/observations.json" || return 1
   [ "$(yq -p=json '.data | length' "$tmp/observations.json")" = 3 ] || { cat "$tmp/observations.json"; return 1; }
@@ -180,7 +183,7 @@ PY
 queue_survives_langfuse_and_collector_loss() {
   local trace old
   dc stop --timeout 10 langfuse-web langfuse-worker || return 1
-  trace=$(emit) && [ -n "$trace" ] || { echo "Langfuse가 멈추자 수신도 멈춤"; cat "$tmp/emitted"; return 1; }
+  trace=$(emit) || { echo "Langfuse가 멈추자 수신도 멈춤"; cat "$tmp/emitted"; return 1; }
   old=$(dc ps -q otel-collector)
   dc kill -s KILL otel-collector && dc rm -f otel-collector && dc up -d --no-deps otel-collector || return 1
   [ "$(dc ps -q otel-collector)" != "$old" ] || { echo "컨테이너가 바뀌지 않음"; return 1; }
@@ -189,15 +192,19 @@ queue_survives_langfuse_and_collector_loss() {
   wait_for 300 stored "$trace" || { dc logs --no-log-prefix --tail 30 otel-collector; return 1; }
 }
 
-queue_holds_while_database_is_down() {
+# Langfuse는 떠 있고 뒤 저장소만 멈춘 경우
+survives_outage_of() {
   local trace
-  dc stop --timeout 10 langfuse-pg || return 1
-  trace=$(emit) && [ -n "$trace" ] || { cat "$tmp/emitted"; return 1; }
+  dc stop --timeout 10 "$1" || return 1
+  trace=$(emit) || { cat "$tmp/emitted"; return 1; }
   sleep 20
-  dc logs --no-log-prefix --since 30s otel-collector
-  dc up -d --no-deps langfuse-pg && wait_for 120 healthy langfuse-pg && wait_for 300 healthy langfuse-web || return 1
-  wait_for 300 stored "$trace"
+  dc up -d --no-deps "$1" && wait_for 120 healthy "$1" && wait_for 300 healthy langfuse-web || return 1
+  wait_for 120 stored "$trace" || { dc logs --no-log-prefix --since 5m otel-collector; return 1; }
 }
+trace_survives_postgres_outage() { survives_outage_of langfuse-pg; }
+trace_survives_valkey_outage() { survives_outage_of valkey; }
+trace_survives_clickhouse_outage() { survives_outage_of clickhouse; }
+trace_survives_seaweedfs_outage() { survives_outage_of seaweedfs; }
 
 daily_job_alerts_when_masking_is_off() {
   local rc
@@ -217,7 +224,8 @@ daily_job_alerts_when_masking_is_off() {
 prepare || exit 1
 ran=0 failed=0
 for t in stack_becomes_healthy daily_job_passes retention_is_applied example_run_is_stored dashboard_shows_example_run \
-  queue_survives_langfuse_and_collector_loss queue_holds_while_database_is_down daily_job_alerts_when_masking_is_off; do
+  queue_survives_langfuse_and_collector_loss trace_survives_postgres_outage trace_survives_valkey_outage \
+  trace_survives_clickhouse_outage trace_survives_seaweedfs_outage daily_job_alerts_when_masking_is_off; do
   ran=$((ran + 1))
   start=$SECONDS
   if "$t" >"$tmp/out" 2>&1; then

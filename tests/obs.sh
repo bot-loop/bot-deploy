@@ -292,22 +292,27 @@ def template_rejects_old_langfuse():
 def container_env(target, resource):
     docs = render(target)
     container = docs[resource]["spec"]["template"]["spec"]["containers"][0]
-    env = {}
-    for ref in container.get("envFrom") or []:
-        env.update(docs[f"ConfigMap/{ref['configMapRef']['name']}"]["data"])
-    env.update({e["name"]: "" if "valueFrom" in e else e["value"] for e in container["env"]})
-    return env
+
+    def value(entry):
+        source = entry.get("valueFrom", {})
+        if "configMapKeyRef" in source:
+            ref = source["configMapKeyRef"]
+            return docs[f"ConfigMap/{ref['name']}"]["data"][ref["key"]]
+        return "" if source else entry["value"]
+
+    return {e["name"]: value(e) for e in container["env"]}
 
 
 @each_target
 def compose_env_matches_helm(target):
-    # 환경마다 다른 값, 시작 명령이 채우는 값, 자리표시자를 Helm이 푸는 값
-    differs = {"NEXTAUTH_URL", "AUTH_CUSTOM_ISSUER", "AUTH_DISABLE_USERNAME_PASSWORD", "REDIS_CONNECTION_STRING"}
+    # 환경마다 다른 값과 시작 스크립트가 채우는 값
+    differs = {"NEXTAUTH_URL", "AUTH_CUSTOM_ISSUER", "AUTH_DISABLE_USERNAME_PASSWORD"}
     numbers = {"LANGFUSE_S3_MEDIA_UPLOAD_MAX_CONTENT_LENGTH"}
     for service, resource in (("langfuse-web", "bot-platform-langfuse-web"), ("langfuse-worker", "bot-platform-langfuse-worker"),
                               ("obs-daily", "bot-platform-obs-daily")):
         wanted = container_env(target, f"Deployment/{resource}")
-        got = compose(target)[service]["environment"]
+        # docker compose config는 $를 $$로 적음
+        got = {k: v.replace("$$", "$") for k, v in compose(target)[service]["environment"].items()}
         check(set(wanted) == set(got), f"{service}: 한쪽에만 있는 환경 변수 {sorted(set(wanted) ^ set(got))}")
         wrong = [k for k in wanted if k not in differs and wanted[k] != got[k]
                  and not (k in numbers and float(wanted[k]) == float(got[k]))]

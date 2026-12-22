@@ -34,39 +34,36 @@ services:
     compose: [opensearch]
   - name: otel-collector
     image: opentelemetry-collector-contrib
-    helm: [Deployment/bot-platform-otel-collector/otel-collector]
+    helm: [StatefulSet/bot-platform-otel-collector/otel-collector]
     compose: [otel-collector]
-    pending: {compose: 13}
   - name: langfuse-web
     image: langfuse
     helm: [Deployment/bot-platform-langfuse-web/langfuse-web]
     compose: [langfuse-web]
-    pending: {compose: 13}
   - name: langfuse-worker
     image: langfuse-worker
     helm: [Deployment/bot-platform-langfuse-worker/langfuse-worker]
     compose: [langfuse-worker]
-    pending: {compose: 13}
   - name: clickhouse
     image: clickhouse-server
     helm: [ClickHouseCluster/bot-platform-langfuse]
     compose: [clickhouse]
-    pending: {compose: 13}
   - name: clickhouse-keeper
     image: clickhouse-keeper
     helm: [KeeperCluster/bot-platform-langfuse]
     compose: [clickhouse-keeper]
-    pending: {compose: 13}
   - name: valkey
     image: valkey
     helm: [Deployment/bot-platform-redis/bot-platform-redis]
     compose: [valkey]
-    pending: {compose: 13}
   - name: seaweedfs
     image: seaweedfs
     helm: [Deployment/bot-platform-s3-all-in-one/seaweedfs]
     compose: [seaweedfs]
-    pending: {compose: 13}
+  - name: obs-daily
+    image: langfuse-worker
+    helm: [Deployment/bot-platform-obs-daily/obs-daily]
+    compose: [obs-daily]
 
 # 한 대상에만 있는 컨테이너. 이미지만 versions.yaml과 비교
 single:
@@ -80,4 +77,6 @@ single:
   - {helm: Deployment/bot-platform-redis/bot-platform-redis-init, image: valkey, why: 설정 파일을 만드는 초기화 컨테이너}
   - {helm: Job/bot-platform-bucket-hook/post-install-job, image: seaweedfs, why: 버킷을 만드는 설치 훅}
   - {compose: secrets-owner, image: busybox, why: 비밀값 파일의 소유자를 맞춤. 쿠버네티스는 Secret 볼륨이 맡음}
+  - {compose: otel-probe, image: busybox, why: 셸이 없는 Collector 이미지에 헬스체크 도구를 넘기고 큐 볼륨의 소유자를 맞춤}
+  - {compose: langfuse-buckets, image: seaweedfs, why: 버킷을 만듦. 쿠버네티스는 설치 훅}
   - {compose: pgbouncer, image: pgbouncer, why: 쿠버네티스는 CNPG Pooler(#25)}

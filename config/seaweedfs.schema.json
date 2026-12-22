@@ -4,12 +4,12 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "POD_IP": {"type": "string", "x-runtime": true},
-    "POD_NAME": {"type": "string", "x-runtime": true},
-    "NAMESPACE": {"type": "string", "x-runtime": true},
-    "SEAWEEDFS_FULLNAME": {"type": "string", "pattern": "^[A-Za-z0-9.-]+$"},
-    "WEED_CLUSTER_DEFAULT": {"type": "string", "pattern": "."},
-    "WEED_CLUSTER_SW_MASTER": {"type": "string", "pattern": "^[A-Za-z0-9.-]+:[0-9]+$"},
-    "WEED_CLUSTER_SW_FILER": {"type": "string", "pattern": "^[A-Za-z0-9.-]+:[0-9]+$"}
+    "POD_IP": {"type": "string", "x-runtime": true, "x-only": "helm", "x-why": "차트의 시작 명령과 weed shell이 읽음. Compose는 시작 인자에 서비스 이름을 적음"},
+    "POD_NAME": {"type": "string", "x-runtime": true, "x-only": "helm", "x-why": "차트의 시작 명령과 weed shell이 읽음. Compose는 시작 인자에 서비스 이름을 적음"},
+    "NAMESPACE": {"type": "string", "x-runtime": true, "x-only": "helm", "x-why": "차트의 시작 명령과 weed shell이 읽음. Compose는 시작 인자에 서비스 이름을 적음"},
+    "SEAWEEDFS_FULLNAME": {"type": "string", "pattern": "^[A-Za-z0-9.-]+$", "x-only": "helm", "x-why": "차트의 시작 명령과 weed shell이 읽음. Compose는 시작 인자에 서비스 이름을 적음"},
+    "WEED_CLUSTER_DEFAULT": {"type": "string", "pattern": ".", "x-only": "helm", "x-why": "차트의 시작 명령과 weed shell이 읽음. Compose는 시작 인자에 서비스 이름을 적음"},
+    "WEED_CLUSTER_SW_MASTER": {"type": "string", "pattern": "^[A-Za-z0-9.-]+:[0-9]+$", "x-only": "helm", "x-why": "차트의 시작 명령과 weed shell이 읽음. Compose는 시작 인자에 서비스 이름을 적음"},
+    "WEED_CLUSTER_SW_FILER": {"type": "string", "pattern": "^[A-Za-z0-9.-]+:[0-9]+$", "x-only": "helm", "x-why": "차트의 시작 명령과 weed shell이 읽음. Compose는 시작 인자에 서비스 이름을 적음"}
   }
 }

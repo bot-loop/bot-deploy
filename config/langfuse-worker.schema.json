@@ -38,6 +38,7 @@
     "LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE": {"type": "string", "enum": ["true", "false"]},
     "LANGFUSE_S3_BATCH_EXPORT_ENABLED": {"type": "string", "enum": ["true", "false"]},
     "LANGFUSE_S3_BATCH_EXPORT_BUCKET": {"type": "string", "pattern": "."},
+    "LANGFUSE_S3_BATCH_EXPORT_PREFIX": {"type": "string", "pattern": "/$"},
     "LANGFUSE_S3_BATCH_EXPORT_REGION": {"type": "string", "pattern": "."},
     "LANGFUSE_S3_BATCH_EXPORT_ENDPOINT": {"type": "string", "pattern": "^https?://[^/]+$"},
     "LANGFUSE_S3_BATCH_EXPORT_ACCESS_KEY_ID": {"type": "string", "x-runtime": true},
