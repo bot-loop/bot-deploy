@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "otel-collector 환경 변수",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "MY_POD_IP": {"type": "string", "x-runtime": true},
+    "OTEL_K8S_NODE_NAME": {"type": "string", "x-runtime": true},
+    "OTEL_K8S_NODE_IP": {"type": "string", "x-runtime": true},
+    "OTEL_K8S_NAMESPACE": {"type": "string", "x-runtime": true},
+    "OTEL_K8S_POD_NAME": {"type": "string", "x-runtime": true},
+    "OTEL_K8S_POD_IP": {"type": "string", "x-runtime": true},
+    "GOMEMLIMIT": {"type": "string", "pattern": "^[0-9]+MiB$"}
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "postgres 환경 변수",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "PG_ROLE": {"type": "string", "pattern": "^[a-z]+$", "x-only": "compose", "x-why": "Compose 진입 스크립트가 읽음. CNPG는 Cluster 정의로 받음"},
+    "PG_DATABASES": {"type": "string", "pattern": "^[a-z_]+( [a-z_]+)*$", "x-only": "compose", "x-why": "Compose 진입 스크립트가 읽음. CNPG는 Cluster 정의로 받음"},
+    "PG_INIT": {"type": "string", "enum": ["allow", "deny"], "x-only": "compose", "x-why": "Compose 진입 스크립트가 읽음. CNPG는 Cluster 정의로 받음"}
+  }
+}
