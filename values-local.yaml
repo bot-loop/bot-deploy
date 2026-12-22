@@ -85,8 +85,6 @@ clickhouse-operator:
 
 temporal:
   server:
-    config:
-      logLevel: debug
     frontend:
       replicaCount: 1
       resources:
