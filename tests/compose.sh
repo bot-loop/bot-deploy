@@ -461,6 +461,14 @@ company_without_site_rejected() {
     echo "렌더링이 성공함"
     return 1
   fi
+  grep -qF 'is missing a value' "$tmp/err" || { cat "$tmp/err"; return 1; }
+  # 빈 값이 여럿이면 Compose 2.38.2는 그중 하나만 순서 없이 알림. 하나만 비워 이름까지 확인
+  grep -v '^RUNTIME_PG_DATA=' "$site" >"$tmp/partial.env"
+  if render --env-file env/company.env --env-file "$tmp/partial.env" -f compose/compose.yaml \
+    >/dev/null 2>"$tmp/err"; then
+    echo "RUNTIME_PG_DATA 없이 렌더링이 성공함"
+    return 1
+  fi
   grep -qF 'RUNTIME_PG_DATA is missing a value' "$tmp/err" || { cat "$tmp/err"; return 1; }
 }
 
