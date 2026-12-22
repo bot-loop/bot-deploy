@@ -63,6 +63,10 @@ services:
     image: langfuse-worker
     helm: [Deployment/bot-platform-obs-daily/obs-daily]
     compose: [obs-daily]
+  - name: egress-proxy
+    image: envoy
+    helm: [Deployment/egress-gateway/envoy, Deployment/egress-worker/envoy, Deployment/egress-outbox/envoy, Deployment/egress-guard/envoy]
+    compose: [egress-gateway, egress-worker, egress-outbox, egress-guard]
 
 # 한 대상에만 있는 컨테이너. 이미지만 versions.yaml과 비교
 single:

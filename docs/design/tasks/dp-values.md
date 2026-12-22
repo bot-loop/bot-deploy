@@ -91,17 +91,18 @@ helm template bot-platform charts/bot-platform -n bot-platform \
 | `ingress.hosts.webhook` | `webhook-host.invalid` | `webhook.localhost` | #11 |
 | `ingress.hosts.temporal` | `temporal-host.invalid` | `temporal.localhost` | #32 |
 | `ingress.hosts.codec` | `codec-host.invalid` | `codec.localhost` | #35 |
-| `egress.proxyURL` | `http://egress-proxy.invalid:3128` | `""`(직접 연결) | #10 |
-| `egress.noProxy` | `[egress-no-proxy.invalid]` | `[]` | #10 |
+| `egress.replicas` | 2 | 1 | 프록시 넷의 레플리카 |
+| `egress.proxyURL` | `http://egress-proxy.invalid:3128` | `""`(직접 연결) | 프록시가 거쳐 나갈 상위 프록시 |
+| `egress.noProxy` | `[egress-no-proxy.invalid]` | `[]` | 상위 프록시를 거치지 않을 허용 호스트 |
 | `oidc.issuerURL` | `https://oidc-issuer.invalid` | `http://dev-oidc.dev-oidc.svc:5556` | #13, #32 |
 | `oidc.groups.admin` | `oidc-admin-group.invalid` | `bot-platform-admin` | #32 |
 | `oidc.groups.viewer` | `oidc-viewer-group.invalid` | `bot-platform-viewer` | #32 |
 | `langfuse.langfuse.nextauth.url` | `https://langfuse-host.invalid` | `http://langfuse.localhost:3000` | 바로 적용 |
 
 - `ingress.hosts`에 Langfuse가 없는 이유: 하위 차트가 `nextauth.url`을 템플릿으로 풀지 않아 부모 값을 참조하지 못함. 같은 호스트를 두 번 적지 않게, Langfuse용 `Ingress`는 이 URL에서 호스트를 꺼냄
-- `noProxy`에는 회사 고유 항목만 적음. 클러스터 내부 이름(`.svc`, `.cluster.local`)은 #10의 템플릿이 공통으로 넣음
+- `noProxy`에는 회사 고유 항목만 적음. 클러스터 내부 이름은 봇 서비스의 `NO_PROXY`에 둠([아웃바운드와 네트워크 정책](../egress.md))
 - OIDC 클라이언트 ID와 비밀값은 Secret에 두고 값 키를 만들지 않음(#8)
-- 프록시에 인증이 필요하면 URL에 넣지 않고 Secret으로 받음. 스키마가 `@`를 거부
+- 인증이 필요한 상위 프록시와 `https://` 프록시는 지원하지 않음. 스키마가 `http://<호스트>:<포트>`만 받음
 
 Postgres 클러스터마다 키는 `instances`, `storageSize`, `walStorageSize`, `resources.requests.{cpu,memory}`, `resources.limits.{cpu,memory}`.
 
@@ -199,7 +200,7 @@ temporal:
 
 - 경로별 규칙
   - `postgres.backup.endpointURL`, `oidc.issuerURL`: `url`. `postgres.backup.retentionPolicy`: `^[1-9][0-9]*d$`
-  - `egress.proxyURL`: `^(https?://[^@/ ]+)?$`. `egress.noProxy`: `name`의 배열
+  - `egress.proxyURL`: `^(http://[A-Za-z0-9.-]+:[0-9]+)?$`. `egress.noProxy`와 `egress.allow.<구성요소>`: `egressHost`(소문자 호스트 이름)의 배열
   - `tls.certificates`: 인증서가 하나 이상. 항목마다 `dnsNames`(`name`의 배열)와 `usages`(`server auth`, `client auth`)가 비어 있지 않아야 하고 다른 키는 거부
   - `tls`, `ingress`, `oidc.groups`의 나머지와 `postgres.storageClass`, `postgres.backup.bucket`: `name`
   - `temporal.server.tls.{internode,frontend}`: `enabled`와 `requireClientAuth`가 `const: true`, `secretName`과 `serverName` 필수. `temporal.web.tls`: `enabled`와 `enableHostVerification`이 `const: true`, 나머지는 같음
@@ -243,7 +244,6 @@ pending:
   - {key: postgres.clusters, issues: [19]}
   - {key: postgres.backup, issues: [20]}
   - {key: ingress, issues: [11, 32, 35]}
-  - {key: egress, issues: [10]}
   - {key: oidc.groups, issues: [32]}
 ```
 
