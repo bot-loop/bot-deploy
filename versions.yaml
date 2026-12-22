@@ -127,3 +127,9 @@ images:
     repository: docker.io/library/busybox
     tag: "1.37.0"
     digest: sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+# Compose에만 나오는 이미지. images는 Helm 렌더링 결과와 같아야 해서 나눔(tests/schema.sh)
+composeImages:
+  - name: pgbouncer
+    repository: ghcr.io/cloudnative-pg/pgbouncer
+    tag: "1.26.2-202612211230-trixie"
+    digest: sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28
