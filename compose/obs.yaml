@@ -1,2 +1,434 @@
-# 소유: #13
-services: {}
+# OTel Collector와 Langfuse. 설명은 docs/design/obs.md
+x-logging: &logging
+  driver: json-file
+  options: {max-size: 10m, max-file: "5"}
+
+x-common: &common
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: *logging
+
+# Langfuse 차트가 web과 worker에 함께 넣는 값. 빈 값은 비밀값이고 obs/langfuse.sh가 채움
+x-langfuse-environment: &langfuse-environment
+  NODE_ENV: production
+  LANGFUSE_LOG_LEVEL: info
+  LANGFUSE_LOG_FORMAT: text
+  SALT: ""
+  ENCRYPTION_KEY: ""
+  TELEMETRY_ENABLED: "false"
+  AUTH_DISABLE_SIGNUP: "false"
+  ENABLE_EXPERIMENTAL_FEATURES: "false"
+  NEXTAUTH_URL: "${LANGFUSE_URL:?}"
+  NEXTAUTH_SECRET: ""
+  DATABASE_HOST: langfuse-pg-rw
+  DATABASE_USERNAME: langfuse
+  DATABASE_PASSWORD: ""
+  DATABASE_NAME: langfuse
+  LANGFUSE_AUTO_POSTGRES_MIGRATION_DISABLED: "false"
+  REDIS_PASSWORD: ""
+  REDIS_TLS_ENABLED: "false"
+  REDIS_CONNECTION_STRING: ""
+  CLICKHOUSE_MIGRATION_URL: clickhouse://bot-platform-langfuse-clickhouse-headless:9000
+  CLICKHOUSE_MIGRATION_SSL: "false"
+  CLICKHOUSE_URL: http://bot-platform-langfuse-clickhouse-headless:8123
+  CLICKHOUSE_DB: default
+  CLICKHOUSE_USER: default
+  CLICKHOUSE_PASSWORD: ""
+  CLICKHOUSE_CLUSTER_ENABLED: "true"
+  LANGFUSE_AUTO_CLICKHOUSE_MIGRATION_DISABLED: "false"
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse-events
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://bot-platform-s3-all-in-one:8333
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ""
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ""
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_BATCH_EXPORT_ENABLED: "true"
+  LANGFUSE_S3_BATCH_EXPORT_BUCKET: langfuse-events
+  LANGFUSE_S3_BATCH_EXPORT_PREFIX: exports/
+  LANGFUSE_S3_BATCH_EXPORT_REGION: auto
+  LANGFUSE_S3_BATCH_EXPORT_ENDPOINT: http://bot-platform-s3-all-in-one:8333
+  LANGFUSE_S3_BATCH_EXPORT_ACCESS_KEY_ID: ""
+  LANGFUSE_S3_BATCH_EXPORT_SECRET_ACCESS_KEY: ""
+  LANGFUSE_S3_BATCH_EXPORT_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://bot-platform-s3-all-in-one:8333
+  LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: ""
+  LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ""
+  LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_MEDIA_UPLOAD_MAX_CONTENT_LENGTH: "1000000000"
+  LANGFUSE_S3_MEDIA_UPLOAD_DOWNLOAD_URL_EXPIRY_SECONDS: "3600"
+  LANGFUSE_S3_CONCURRENT_READS: "50"
+  LANGFUSE_S3_CONCURRENT_WRITES: "50"
+  HOSTNAME: 0.0.0.0
+
+services:
+  # Collector 이미지에 셸이 없어 헬스체크 도구를 볼륨으로 넘기고 큐 볼륨의 소유자를 맞춤
+  otel-probe:
+    <<: *common
+    image: docker.io/library/busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+    command:
+      - sh
+      - -euc
+      - |
+        cp /lib/ld-linux-* /probe/ld.so
+        cp /lib/lib*.so* /bin/busybox /probe/
+        chmod 0555 /probe/*
+        chown 1001:1001 /queue
+    restart: "no"
+    network_mode: none
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    volumes:
+      - otel-probe:/probe
+      - ${OTEL_COLLECTOR_DATA:?}:/queue
+    deploy: {resources: {limits: {cpus: "0.25", memory: 32M, pids: 16}}}
+
+  # Langfuse를 기다리지 않음. 멈춰 있는 동안 받은 trace는 큐 볼륨에 쌓임
+  otel-collector:
+    <<: *common
+    labels: {bot-platform.config: "a96546035a11"}
+    image: docker.io/otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    command: [--config=/conf/relay.yaml]
+    user: "1001:1001"
+    read_only: true
+    configs: [{source: otel-collector-config, target: /conf/relay.yaml}]
+    secrets:
+      - {source: langfuse-app-project-public-key, target: /run/secrets/langfuse/project-public-key}
+      - {source: langfuse-app-project-secret-key, target: /run/secrets/langfuse/project-secret-key}
+    volumes:
+      - otel-probe:/probe:ro
+      - ${OTEL_COLLECTOR_DATA:?}:/var/lib/otelcol
+    depends_on:
+      otel-probe: {condition: service_completed_successfully}
+      secrets-owner: {condition: service_completed_successfully}
+    networks:
+      app: {aliases: [bot-platform-otel-collector]}
+    healthcheck:
+      test: [CMD, /probe/ld.so, --library-path, /probe, /probe/busybox, wget, -q, -O, /dev/null, "http://127.0.0.1:13133/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    deploy: {resources: {limits: {cpus: "${OTEL_COLLECTOR_CPUS:?}", memory: "${OTEL_COLLECTOR_MEMORY:?}", pids: 128}}}
+
+  clickhouse-keeper:
+    <<: *common
+    labels: {bot-platform.config: "9eaed08e0c59"}
+    image: docker.io/clickhouse/clickhouse-keeper:26.8.36.3@sha256:a847f2f30ac6950828d6f2413828adeeee4c9d261cb88f88eb6f1606a5f5a062
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    configs: [{source: clickhouse-keeper-config, target: /etc/clickhouse-keeper/keeper_config.d/bot.xml}]
+    volumes:
+      - ${CLICKHOUSE_KEEPER_DATA:?}:/var/lib/clickhouse
+    # 이미지가 선언했지만 쓰지 않는 볼륨. 이름 없는 볼륨이 생기지 않게 함
+    tmpfs: [/var/lib/clickhouse-keeper]
+    networks: [data]
+    healthcheck:
+      test: [CMD-SHELL, '[ "$$(echo ruok | nc 127.0.0.1 9181)" = imok ]']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    deploy: {resources: {limits: {cpus: "${CLICKHOUSE_KEEPER_CPUS:?}", memory: "${CLICKHOUSE_KEEPER_MEMORY:?}", pids: 512}}}
+
+  clickhouse:
+    <<: *common
+    labels: {bot-platform.config: "12ef57de7fd8"}
+    image: docker.io/clickhouse/clickhouse-server:26.8.36.3@sha256:d426d2f612e1e189c90f9a3f8dcd85a03c6851273833817a296bb327e63aa7a7
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    environment:
+      CLICKHOUSE_PASSWORD_FILE: /run/secrets/langfuse-clickhouse-password
+    configs: [{source: clickhouse-config, target: /etc/clickhouse-server/config.d/bot.xml}]
+    secrets: [langfuse-clickhouse-password]
+    volumes:
+      - ${CLICKHOUSE_DATA:?}:/var/lib/clickhouse
+    ulimits: {nofile: 262144}
+    depends_on:
+      clickhouse-keeper: {condition: service_healthy}
+    networks:
+      data: {aliases: [bot-platform-langfuse-clickhouse-headless]}
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8123/ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    deploy: {resources: {limits: {cpus: "${CLICKHOUSE_CPUS:?}", memory: "${CLICKHOUSE_MEMORY:?}", pids: 2048}}}
+
+  valkey:
+    <<: *common
+    image: docker.io/valkey/valkey:8.0.14@sha256:26ee2f6b081262599637dc529105c70e068d35419dcb825de969874db6b153ac
+    command:
+      - sh
+      - -euc
+      - |
+        hash="$$(sha256sum /run/secrets/langfuse-redis-auth | cut -d' ' -f1)"
+        umask 077
+        cat >/run/valkey/valkey.conf <<CONF
+        dir /data
+        maxmemory-policy noeviction
+        user default on #$$hash ~* &* +@all
+        CONF
+        chown -R valkey:valkey /run/valkey
+        exec docker-entrypoint.sh valkey-server /run/valkey/valkey.conf
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+    secrets: [langfuse-redis-auth]
+    tmpfs: [/run/valkey]
+    volumes:
+      - ${VALKEY_DATA:?}:/data
+    networks:
+      data: {aliases: [bot-platform-redis]}
+    healthcheck:
+      test: [CMD-SHELL, '[ "$$(REDISCLI_AUTH="$$(cat /run/secrets/langfuse-redis-auth)" valkey-cli ping)" = PONG ]']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    deploy: {resources: {limits: {cpus: "${VALKEY_CPUS:?}", memory: "${VALKEY_MEMORY:?}", pids: 64}}}
+
+  # 적지 않은 인자는 Helm 차트가 적은 값과 이미지 기본값이 같음
+  seaweedfs:
+    <<: *common
+    image: docker.io/chrislusf/seaweedfs:4.23@sha256:c6d6fb84b081f1f09bb089184ff4b45d2f163a1bfa8b354d04cf400c6e06f242
+    entrypoint:
+      - sh
+      - -euc
+      - |
+        install -o seaweed -g seaweed -m 0400 /run/secrets/langfuse-s3-config /run/seaweedfs/s3.json
+        chown seaweed:seaweed /run/seaweedfs
+        exec /entrypoint.sh server -ip=bot-platform-s3-all-in-one -ip.bind=0.0.0.0 -master.volumeSizeLimitMB=1000 \
+          -filer -s3 -s3.port=8333 -s3.config=/run/seaweedfs/s3.json
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    secrets: [langfuse-s3-config]
+    tmpfs: [/run/seaweedfs]
+    volumes:
+      - ${SEAWEEDFS_DATA:?}:/data
+    networks:
+      data: {aliases: [bot-platform-s3-all-in-one]}
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9333/cluster/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    deploy: {resources: {limits: {cpus: "${SEAWEEDFS_CPUS:?}", memory: "${SEAWEEDFS_MEMORY:?}", pids: 512}}}
+
+  # weed shell은 명령이 실패해도 0으로 끝나므로 결과를 다시 읽어 확인
+  langfuse-buckets:
+    <<: *common
+    image: docker.io/chrislusf/seaweedfs:4.23@sha256:c6d6fb84b081f1f09bb089184ff4b45d2f163a1bfa8b354d04cf400c6e06f242
+    environment:
+      RETENTION_DAYS: "${LANGFUSE_RETENTION_DAYS:?}"
+    entrypoint:
+      - sh
+      - -euc
+      - |
+        weed_shell() {
+          echo "$$1" | weed shell -master=bot-platform-s3-all-in-one:9333 -filer=bot-platform-s3-all-in-one:8888
+        }
+        has() { weed_shell s3.bucket.list | awk '{print $$1}' | grep -Fxq "$$1"; }
+        tries=60
+        until wget -q -O /dev/null http://bot-platform-s3-all-in-one:8888/; do
+          tries=$$((tries - 1))
+          [ "$$tries" -gt 0 ] || { echo "filer가 응답하지 않음" >&2; exit 1; }
+          sleep 2
+        done
+        for bucket in langfuse langfuse-events; do
+          has "$$bucket" || weed_shell "s3.bucket.create --name $$bucket"
+          has "$$bucket" || { echo "버킷을 만들지 못함: $$bucket" >&2; exit 1; }
+        done
+        weed_shell "fs.configure -locationPrefix=/buckets/langfuse-events/ -ttl=$${RETENTION_DAYS}d -apply" >/tmp/rules
+        weed_shell fs.configure >/tmp/rules
+        grep -Eq "\"ttl\": *\"$${RETENTION_DAYS}d\"" /tmp/rules || { echo "보관 기간을 적용하지 못함" >&2; cat /tmp/rules >&2; exit 1; }
+    restart: "no"
+    depends_on:
+      seaweedfs: {condition: service_healthy}
+    networks: [data]
+    deploy: {resources: {limits: {cpus: "0.5", memory: 128M, pids: 64}}}
+
+  langfuse-web:
+    <<: *common
+    image: docker.io/langfuse/langfuse:4.98.0@sha256:20a501766b7b0d06e4f6f00482a6481f27d292889749918f8e504ca0041842ed
+    environment:
+      <<: *langfuse-environment
+      PORT: "3000"
+      LANGFUSE_AI_GATEWAY_DEPLOYED: "false"
+      AUTH_CUSTOM_CLIENT_ID: ""
+      AUTH_CUSTOM_CLIENT_SECRET: ""
+      AUTH_CUSTOM_ISSUER: "${OIDC_ISSUER_URL:?}"
+      AUTH_CUSTOM_NAME: SSO
+      AUTH_DISABLE_USERNAME_PASSWORD: ""
+      LANGFUSE_INIT_ORG_ID: bot-platform
+      LANGFUSE_INIT_ORG_NAME: bot-platform
+      LANGFUSE_INIT_PROJECT_ID: bot-platform
+      LANGFUSE_INIT_PROJECT_NAME: bot-platform
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ""
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ""
+      LANGFUSE_DEFAULT_ORG_ID: bot-platform
+      LANGFUSE_DEFAULT_ORG_ROLE: VIEWER
+    entrypoint: [dumb-init, --, sh, /usr/local/bin/langfuse.sh, web]
+    labels: {bot-platform.config: "9921e37d8f75"}
+    configs: [{source: langfuse-entrypoint, target: /usr/local/bin/langfuse.sh}]
+    secrets:
+      - langfuse-app-salt
+      - langfuse-app-encryption-key
+      - langfuse-app-nextauth-secret
+      - langfuse-pg-app-password
+      - langfuse-redis-auth
+      - langfuse-clickhouse-password
+      - langfuse-s3-access-key
+      - langfuse-s3-secret-key
+      - langfuse-app-project-public-key
+      - langfuse-app-project-secret-key
+      - langfuse-oidc-client-id
+      - langfuse-oidc-client-secret
+    depends_on:
+      langfuse-pg: {condition: service_healthy}
+      clickhouse: {condition: service_healthy}
+      valkey: {condition: service_healthy}
+      langfuse-buckets: {condition: service_completed_successfully}
+      secrets-owner: {condition: service_completed_successfully}
+    networks:
+      data: {}
+      app: {aliases: [bot-platform-langfuse-web]}
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/api/public/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      # 첫 시작에는 Postgres와 ClickHouse 마이그레이션을 함께 돌림
+      start_period: 300s
+    deploy: {resources: {limits: {cpus: "${LANGFUSE_WEB_CPUS:?}", memory: "${LANGFUSE_WEB_MEMORY:?}", pids: 512}}}
+
+  langfuse-worker:
+    <<: *common
+    image: docker.io/langfuse/langfuse-worker:4.98.0@sha256:b1bfe08d18ca8e5347e21750228a0440e9178e5436ff25f0b0ac98ce548daf86
+    environment: *langfuse-environment
+    entrypoint: [dumb-init, --, sh, /usr/local/bin/langfuse.sh, worker]
+    labels: {bot-platform.config: "9921e37d8f75"}
+    configs: [{source: langfuse-entrypoint, target: /usr/local/bin/langfuse.sh}]
+    secrets:
+      - langfuse-app-salt
+      - langfuse-app-encryption-key
+      - langfuse-app-nextauth-secret
+      - langfuse-pg-app-password
+      - langfuse-redis-auth
+      - langfuse-clickhouse-password
+      - langfuse-s3-access-key
+      - langfuse-s3-secret-key
+    # 마이그레이션은 web이 돌림
+    depends_on:
+      langfuse-web: {condition: service_healthy}
+    networks: [data, app]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3030/api/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    deploy: {resources: {limits: {cpus: "${LANGFUSE_WORKER_CPUS:?}", memory: "${LANGFUSE_WORKER_MEMORY:?}", pids: 512}}}
+
+  # 보관 기간·대시보드 적용과 개인정보 가림 확인. Helm과 같은 스크립트를 하루 한 번 돌림
+  obs-daily:
+    <<: *common
+    labels: {bot-platform.config: "30d93bdc8c6b"}
+    image: docker.io/langfuse/langfuse-worker:4.98.0@sha256:b1bfe08d18ca8e5347e21750228a0440e9178e5436ff25f0b0ac98ce548daf86
+    environment:
+      LANGFUSE_URL: http://bot-platform-langfuse-web:3000
+      OTEL_COLLECTOR_URL: http://bot-platform-otel-collector:4318
+      CLICKHOUSE_URL: http://bot-platform-langfuse-clickhouse-headless:8123
+      CLICKHOUSE_USER: default
+      RETENTION_DAYS: "${LANGFUSE_RETENTION_DAYS:?}"
+      DASHBOARDS_FILE: /opt/obs/dashboards.json
+      READY_TIMEOUT_SECONDS: "900"
+      ARRIVE_TIMEOUT_SECONDS: "600"
+      LANGFUSE_PUBLIC_KEY: ""
+      LANGFUSE_SECRET_KEY: ""
+      CLICKHOUSE_PASSWORD: ""
+      ALERT_WEBHOOK_URL: ""
+    # 뒤에 붙는 인자(once)는 스크립트로 넘어감
+    entrypoint:
+      - dumb-init
+      - --
+      - sh
+      - -euc
+      - |
+        LANGFUSE_PUBLIC_KEY="$$(cat /run/secrets/langfuse-app-project-public-key)"
+        LANGFUSE_SECRET_KEY="$$(cat /run/secrets/langfuse-app-project-secret-key)"
+        CLICKHOUSE_PASSWORD="$$(cat /run/secrets/langfuse-clickhouse-password)"
+        ALERT_WEBHOOK_URL="$$(cat /run/secrets/langfuse-app-alert-webhook-url)"
+        export LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY CLICKHOUSE_PASSWORD ALERT_WEBHOOK_URL
+        exec node /opt/obs/daily.mjs "$$@"
+      - obs-daily
+    command: []
+    read_only: true
+    tmpfs: [/tmp]
+    configs:
+      - {source: obs-daily-script, target: /opt/obs/daily.mjs}
+      - {source: obs-dashboards, target: /opt/obs/dashboards.json}
+    secrets:
+      - langfuse-app-project-public-key
+      - langfuse-app-project-secret-key
+      - langfuse-app-alert-webhook-url
+      - langfuse-clickhouse-password
+    depends_on:
+      secrets-owner: {condition: service_completed_successfully}
+    networks: [data, app]
+    healthcheck:
+      test: [CMD-SHELL, 'test -n "$$(find /tmp/obs-daily.ok -mmin -1500 2>/dev/null)"']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 1800s
+    deploy: {resources: {limits: {cpus: "0.5", memory: 256M, pids: 64}}}
+
+configs:
+  otel-collector-config:
+    file: obs/otel-collector.yaml
+  clickhouse-config:
+    file: obs/clickhouse.xml
+  clickhouse-keeper-config:
+    file: obs/clickhouse-keeper.xml
+  langfuse-entrypoint:
+    file: obs/langfuse.sh
+  obs-daily-script:
+    file: ../charts/bot-platform/templates/obs/_daily.mjs.tpl
+  obs-dashboards:
+    file: ../charts/bot-platform/templates/obs/_dashboards.json.tpl
+
+# langfuse-pg-app-password는 postgres.yaml에 있음
+secrets:
+  langfuse-app-salt:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-app/salt
+  langfuse-app-encryption-key:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-app/encryption-key
+  langfuse-app-nextauth-secret:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-app/nextauth-secret
+  langfuse-app-project-public-key:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-app/project-public-key
+  langfuse-app-project-secret-key:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-app/project-secret-key
+  langfuse-app-alert-webhook-url:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-app/alert-webhook-url
+  langfuse-oidc-client-id:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-oidc/client-id
+  langfuse-oidc-client-secret:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-oidc/client-secret
+  langfuse-redis-auth:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-redis-auth/default
+  langfuse-clickhouse-password:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-clickhouse/password
+  langfuse-s3-access-key:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-s3/accessKey
+  langfuse-s3-secret-key:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-s3/secretKey
+  langfuse-s3-config:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-s3/seaweedfs_s3_config
+
+volumes:
+  otel-probe:
+  otel-collector-data:
+  clickhouse-data:
+  clickhouse-keeper-data:
+  valkey-data:
+  seaweedfs-data:

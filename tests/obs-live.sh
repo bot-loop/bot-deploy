@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+# compose/obs.yaml을 실제로 띄워 확인. 이미지를 받는 네트워크와 메모리 6GiB쯤이 필요함
+# 비밀값은 매번 만든 임시 값. 끝나면 이 스크립트가 띄운 컨테이너와 볼륨만 지움
+# 단계 함수는 마지막 반복문에서 이름으로 부름
+# shellcheck disable=SC2329
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit
+
+for tool in docker yq python3 go openssl; do
+  command -v "$tool" >/dev/null || { echo "${tool} 없음" >&2; exit 2; }
+done
+
+# 예제 실행 기록을 보내는 명령. 버전을 고정함
+emit_module=github.com/bot-loop/bot-record
+emit_version=v0.1.2-0.20261222133832-8c893a09bee4
+
+tmp=$(mktemp -d)
+project=bot-obs-live-$$
+overrides=(-f "$tmp/receiver.yaml")
+dc() {
+  env -i PATH="$PATH" HOME="$HOME" BOT_SECRETS_DIR="$tmp/secrets" docker compose -p "$project" \
+    --env-file env/local.env -f compose/compose.yaml "${overrides[@]}" "$@"
+}
+cleanup() {
+  dc down -v --remove-orphans --timeout 5 >/dev/null 2>&1
+  rm -rf "${tmp:?}"
+}
+trap cleanup EXIT
+
+worker=$(yq '.services.obs-daily.image' compose/obs.yaml)
+busybox=$(yq '.services.otel-probe.image' compose/obs.yaml)
+
+prepare() {
+  local var
+  while read -r var; do
+    case $var in
+      LANGFUSE_PROJECT_PUBLIC_KEY) echo "$var=pk-lf-$(openssl rand -hex 16)" ;;
+      LANGFUSE_PROJECT_SECRET_KEY) echo "$var=sk-lf-$(openssl rand -hex 16)" ;;
+      OBS_ALERT_WEBHOOK_URL) echo "$var=http://alert-receiver:9000/hook" ;;
+      *) echo "$var=$(openssl rand -hex 32)" ;;
+    esac
+  done < <(yq '.secrets[].keys[] | .env // ""' secrets.schema.yaml | grep .) >"$tmp/.env"
+  chmod 600 "$tmp/.env"
+  local/secrets.sh files --env "$tmp/.env" --out "$tmp/secrets" >/dev/null || return 1
+  auth=$(sed -n 's/^LANGFUSE_PROJECT_PUBLIC_KEY=//p' "$tmp/.env"):$(sed -n 's/^LANGFUSE_PROJECT_SECRET_KEY=//p' "$tmp/.env")
+  auth=$(printf '%s' "$auth" | openssl base64 -A)
+
+  # 받은 알림을 한 줄씩 출력하는 서버
+  cat >"$tmp/receiver.yaml" <<YAML
+services:
+  alert-receiver:
+    image: $worker
+    entrypoint: [node, -e, 'require("http").createServer((q, r) => {let b = ""; q.on("data", (d) => b += d); q.on("end", () => {console.log("ALERT " + b); r.end()})}).listen(9000)']
+    networks: [app]
+YAML
+  # 개인정보를 가리지 않는 Collector
+  yq 'del(.processors.redaction) | .service.pipelines.traces.processors |= map(select(. != "redaction"))' \
+    compose/obs/otel-collector.yaml >"$tmp/unmasked-collector.yaml"
+  printf 'configs: {otel-collector-config: {file: %s}}\n' "$tmp/unmasked-collector.yaml" >"$tmp/unmasked.yaml"
+
+  mkdir "$tmp/emit" && (
+    cd "$tmp/emit" && go mod init emit && go get "$emit_module/cmd/botrecord-emit@$emit_version" &&
+      CGO_ENABLED=0 GOOS=linux go build -o botrecord-emit "$emit_module/cmd/botrecord-emit"
+  ) >"$tmp/go.log" 2>&1 || { cat "$tmp/go.log"; return 1; }
+  # 예제의 시각을 지금으로 옮김. 그대로 두면 보관 기간이 지난 뒤에 지워짐
+  python3 - "$(cd "$tmp/emit" && go list -m -f '{{.Dir}}' "$emit_module")/cmd/botrecord-emit/testdata/run.json" >"$tmp/run.json" <<'PY'
+import datetime
+import json
+import sys
+
+fmt = "%Y-%m-%dT%H:%M:%SZ"
+with open(sys.argv[1], encoding="utf-8") as f:
+    run = json.load(f)
+shift = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) - datetime.datetime.strptime(run["end"], fmt)
+for item in (run, *run["steps"]):
+    for key in ("start", "end"):
+        item[key] = (datetime.datetime.strptime(item[key], fmt) + shift).strftime(fmt)
+json.dump(run, sys.stdout)
+PY
+}
+
+# wait_for <초> <명령>...
+wait_for() {
+  local end=$((SECONDS + $1))
+  shift
+  until "$@" >"$tmp/wait" 2>&1; do
+    [ "$SECONDS" -lt "$end" ] || { echo "시간 초과: $*"; cat "$tmp/wait"; return 1; }
+    sleep 3
+  done
+}
+healthy() {
+  local id
+  id=$(dc ps -q "$1") && [ -n "$id" ] && [ "$(docker inspect -f '{{.State.Health.Status}}' "$id")" = healthy ]
+}
+
+# api <경로>: Langfuse 공개 API의 응답 본문
+api() {
+  dc exec -T -e "AUTH=$auth" obs-daily node -e '
+    fetch("http://bot-platform-langfuse-web:3000" + process.argv[1], {headers: {authorization: "Basic " + process.env.AUTH}})
+      .then(async (r) => { const t = await r.text(); if (!r.ok) throw new Error(r.status + " " + t); console.log(t); })
+      .catch((e) => { console.error(e.message); process.exit(1); })' "$1"
+}
+clickhouse() {
+  # shellcheck disable=SC2016  # 컨테이너 안의 셸이 풂
+  dc exec -T clickhouse sh -c 'clickhouse-client --password "$(cat /run/secrets/langfuse-clickhouse-password)" -q "$1"' - "$1"
+}
+
+# 평문 http는 루프백에만 보낼 수 있어 Collector와 같은 네트워크 공간에서 실행. trace ID를 출력
+emit() {
+  docker run --rm -i --network "container:$(dc ps -q otel-collector)" -v "$tmp/emit/botrecord-emit:/emit:ro" "$busybox" \
+    /emit -endpoint http://127.0.0.1:4318/v1/traces -service obs-live <"$tmp/run.json" >"$tmp/emitted" || return 1
+  sed -n 's/.*trace_id=\([0-9a-f]*\).*/\1/p' "$tmp/emitted"
+}
+stored() { [ "$(clickhouse "SELECT uniqExact(span_id) FROM events_full WHERE trace_id = '$1'")" = 3 ]; }
+
+stack_becomes_healthy() {
+  dc up -d --quiet-pull otel-collector langfuse-worker obs-daily alert-receiver || return 1
+  local service
+  for service in otel-collector langfuse-web langfuse-worker; do wait_for 300 healthy "$service" || return 1; done
+}
+
+# 첫 실행이 보관 기간, 대시보드, LLM 연결, 개인정보 가림을 모두 통과해야 healthy가 됨
+daily_job_passes() {
+  wait_for 900 healthy obs-daily || { dc logs --no-log-prefix obs-daily; return 1; }
+  dc logs --no-log-prefix obs-daily | grep -F 'ok 개인정보 가림'
+}
+
+retention_is_applied() {
+  clickhouse "SELECT name FROM system.tables WHERE database = 'default' AND engine_full LIKE '%toIntervalDay(7)%' ORDER BY name" \
+    >"$tmp/ttl"
+  diff <(printf '%s\n' events_core events_full observations scores traces) "$tmp/ttl"
+}
+
+example_run_is_stored() {
+  local trace
+  trace=$(emit) && [ -n "$trace" ] || { cat "$tmp/emitted"; return 1; }
+  wait_for 300 stored "$trace" || return 1
+  api "/api/public/v2/observations?traceId=$trace&fields=core,basic" >"$tmp/observations.json" || return 1
+  [ "$(yq -p=json '.data | length' "$tmp/observations.json")" = 3 ] || { cat "$tmp/observations.json"; return 1; }
+}
+
+# 대시보드의 위젯마다 같은 조건으로 조회. 봇별 실행 수에 예제 봇이 나와야 함
+dashboard_shows_example_run() {
+  api '/api/public/unstable/dashboards?limit=100' >"$tmp/dashboards.json" &&
+    api '/api/public/unstable/dashboard-widgets?limit=100' >"$tmp/widgets.json" || return 1
+  python3 - "$tmp" >"$tmp/queries" <<'PY' || return 1
+import datetime
+import json
+import sys
+import urllib.parse
+
+tmp = sys.argv[1]
+wanted = json.load(open("charts/bot-platform/templates/obs/_dashboards.json.tpl", encoding="utf-8"))
+dashboards = {d["name"]: d for d in json.load(open(f"{tmp}/dashboards.json", encoding="utf-8"))["data"]}
+widgets = {w["id"]: w for w in json.load(open(f"{tmp}/widgets.json", encoding="utf-8"))["data"]}
+now = datetime.datetime.now(datetime.timezone.utc)
+for want in wanted:
+    placed = dashboards[want["name"]]["definition"]["widgets"]
+    names = [widgets[p["widgetId"]]["name"] for p in placed]
+    assert names == [w["name"] for w in want["widgets"]], names
+    assert not any(widgets[p["widgetId"]].get("invalid") for p in placed), "잘못된 위젯"
+    for w in want["widgets"]:
+        query = {"view": w["view"], "dimensions": w["dimensions"], "filters": w["filters"] + want["filters"],
+                 "metrics": [{"measure": m["measure"], "aggregation": m["agg"]} for m in w["metrics"]],
+                 "fromTimestamp": (now - datetime.timedelta(days=1)).isoformat(),
+                 "toTimestamp": (now + datetime.timedelta(hours=1)).isoformat()}
+        print("/api/public/v2/metrics?query=" + urllib.parse.quote(json.dumps(query)))
+PY
+  local path n=0
+  while read -r path <&3; do
+    n=$((n + 1))
+    api "$path" >"$tmp/metrics-$n.json" || return 1
+    [ "$(yq -p=json '.data | length' "$tmp/metrics-$n.json")" -gt 0 ] || { echo "위젯 ${n}에 값이 없음"; cat "$tmp/metrics-$n.json"; }
+  done 3<"$tmp/queries"
+  cat "$tmp/metrics-1.json"
+  [ "$n" -eq 6 ] && grep -q 'review-bot' "$tmp/metrics-1.json" && ! grep -q 'obs-daily' "$tmp/metrics-1.json"
+}
+
+# Langfuse를 멈춘 채 받고, Collector를 강제로 죽이고 컨테이너까지 바꾼 뒤에도 전달되는지 봄
+queue_survives_langfuse_and_collector_loss() {
+  local trace old
+  dc stop --timeout 10 langfuse-web langfuse-worker || return 1
+  trace=$(emit) && [ -n "$trace" ] || { echo "Langfuse가 멈추자 수신도 멈춤"; cat "$tmp/emitted"; return 1; }
+  old=$(dc ps -q otel-collector)
+  dc kill -s KILL otel-collector && dc rm -f otel-collector && dc up -d --no-deps otel-collector || return 1
+  [ "$(dc ps -q otel-collector)" != "$old" ] || { echo "컨테이너가 바뀌지 않음"; return 1; }
+  dc up -d --no-deps langfuse-web && wait_for 300 healthy langfuse-web || return 1
+  dc up -d --no-deps langfuse-worker || return 1
+  wait_for 300 stored "$trace" || { dc logs --no-log-prefix --tail 30 otel-collector; return 1; }
+}
+
+queue_holds_while_database_is_down() {
+  local trace
+  dc stop --timeout 10 langfuse-pg || return 1
+  trace=$(emit) && [ -n "$trace" ] || { cat "$tmp/emitted"; return 1; }
+  sleep 20
+  dc logs --no-log-prefix --since 30s otel-collector
+  dc up -d --no-deps langfuse-pg && wait_for 120 healthy langfuse-pg && wait_for 300 healthy langfuse-web || return 1
+  wait_for 300 stored "$trace"
+}
+
+daily_job_alerts_when_masking_is_off() {
+  local rc
+  overrides+=(-f "$tmp/unmasked.yaml")
+  dc up -d --no-deps --force-recreate otel-collector && wait_for 60 healthy otel-collector || return 1
+  dc run --rm -T --no-deps obs-daily once >"$tmp/unmasked.log" 2>&1
+  rc=$?
+  overrides=(-f "$tmp/receiver.yaml")
+  dc up -d --no-deps --force-recreate otel-collector && wait_for 60 healthy otel-collector || return 1
+  cat "$tmp/unmasked.log"
+  dc logs --no-log-prefix alert-receiver | tee "$tmp/alerts"
+  [ "$rc" -eq 1 ] || { echo "종료 코드 $rc"; return 1; }
+  [ "$(grep -c '^ALERT ' "$tmp/alerts")" -eq 1 ] && grep -q '^ALERT .*가려지지 않은 개인정보가 events_full에 저장됨' "$tmp/alerts" || return 1
+  dc run --rm -T --no-deps obs-daily once
+}
+
+prepare || exit 1
+ran=0 failed=0
+for t in stack_becomes_healthy daily_job_passes retention_is_applied example_run_is_stored dashboard_shows_example_run \
+  queue_survives_langfuse_and_collector_loss queue_holds_while_database_is_down daily_job_alerts_when_masking_is_off; do
+  ran=$((ran + 1))
+  start=$SECONDS
+  if "$t" >"$tmp/out" 2>&1; then
+    echo "ok $t ($((SECONDS - start))초)"
+  else
+    echo "FAIL $t"
+    sed 's/^/    /' "$tmp/out"
+    failed=$((failed + 1))
+    # 첫 단계가 실패하면 뒤 단계의 실패는 원인을 가림
+    if [ "$t" = stack_becomes_healthy ]; then dc ps -a; dc logs --tail 40; break; fi
+  fi
+done
+echo "${ran}개 실행, ${failed}개 실패"
+[ "$failed" -eq 0 ]

@@ -1,0 +1,88 @@
+# charts/bot-platform/values.yaml의 otel-collector.alternateConfig와 같은 내용. tests/obs.sh가 대조함
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  # 큐를 메모리가 아니라 볼륨에 둠. Langfuse가 멈추거나 Collector가 다시 떠도 남은 trace를 보냄
+  file_storage/queue:
+    directory: /var/lib/otelcol/queue
+    create_directory: true
+    fsync: true
+  basic_auth/langfuse:
+    client_auth:
+      username: ${file:/run/secrets/langfuse/project-public-key}
+      password: ${file:/run/secrets/langfuse/project-secret-key}
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 25
+  # redaction은 속성만 봄. 이름과 상태 메시지는 속성으로 옮겨 가린 뒤 되돌림
+  transform/expose:
+    error_mode: propagate
+    trace_statements:
+      - set(scope.attributes["redact.name"], scope.name)
+      - set(span.attributes["redact.name"], span.name)
+      - set(span.attributes["redact.status"], span.status.message)
+      - set(spanevent.attributes["redact.name"], spanevent.name)
+  redaction:
+    allow_all_keys: true
+    # 정수, 배열, 맵 속성도 문자열로 바꿔 검사
+    redact_all_types: true
+    summary: silent
+    blocked_key_patterns:
+      - (?i)(authorization|password|passwd|secret|credential|api[-_.]?key|access[-_.]?token|refresh[-_.]?token)
+    # 앞부분은 단어 경계나 JSON 문자열 안의 \n, \u000a 같은 이스케이프. RE2라 전방 탐색이 없음
+    blocked_values:
+      # 이메일
+      - (?:\\+(?:[nrtbf]|u[0-9A-Fa-f]{4}))?[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}
+      # 주민등록번호, 외국인등록번호
+      - (?:\b|_|\\+(?:[nrtbf]|u[0-9A-Fa-f]{4}))\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[- ]?[1-8]\d{6}(?:\b|_)
+      # 카드번호
+      - (?:\b|_|\\+(?:[nrtbf]|u[0-9A-Fa-f]{4}))(?:\d{4}[- ]\d{4}[- ]\d{4}[- ]\d{4}|4\d{15}|5[1-5]\d{14}|3[47]\d{13})(?:\b|_)
+      # 휴대전화
+      - (?:\b|_|\\+(?:[nrtbf]|u[0-9A-Fa-f]{4}))(?:\+?82[-. ()]{0,3}0?|0)1[016789][-. )/]{0,2}\d{3,4}[-. ]?\d{4}(?:\b|_)
+      # 유선전화와 인터넷전화. 소수와 겹치지 않게 구분자가 있을 때만
+      - (?:\b|_|\\+(?:[nrtbf]|u[0-9A-Fa-f]{4}))(?:\+?82[-. ()]{0,3}0?|0)(?:2|[3-6][1-5]|50\d|70|80)[-. )/]{1,2}\d{3,4}[-. ]\d{4}(?:\b|_)
+      # API 키와 토큰
+      - (?:\b|_|\\+(?:[nrtbf]|u[0-9A-Fa-f]{4}))(?:sk-[A-Za-z0-9_-]{16,}|gh[opusr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[a-z]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*)
+      - (?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}
+      - -----BEGIN [A-Z ]*PRIVATE KEY-----(?:[^-]|-[^-])*(?:-----END [A-Z ]*PRIVATE KEY-----)?
+  transform/restore:
+    error_mode: propagate
+    trace_statements:
+      - set(scope.name, scope.attributes["redact.name"])
+      - delete_key(scope.attributes, "redact.name")
+      - set(span.name, span.attributes["redact.name"])
+      - delete_key(span.attributes, "redact.name")
+      - set(span.status.message, span.attributes["redact.status"])
+      - delete_key(span.attributes, "redact.status")
+      - set(spanevent.name, spanevent.attributes["redact.name"])
+      - delete_key(spanevent.attributes, "redact.name")
+exporters:
+  otlp_http/langfuse:
+    endpoint: http://bot-platform-langfuse-web:3000/api/public/otel
+    auth:
+      authenticator: basic_auth/langfuse
+    headers:
+      x-langfuse-ingestion-version: "4"
+    retry_on_failure:
+      max_interval: 30s
+      # 0이면 포기하지 않음
+      max_elapsed_time: 0s
+    sending_queue:
+      storage: file_storage/queue
+      sizer: bytes
+      # 4GiB. 넘치면 수신이 503으로 거절되고 SDK에 오류가 보임
+      queue_size: 4294967296
+service:
+  extensions: [health_check, file_storage/queue, basic_auth/langfuse]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/expose, redaction, transform/restore]
+      exporters: [otlp_http/langfuse]

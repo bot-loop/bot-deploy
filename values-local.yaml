@@ -181,6 +181,10 @@ langfuse:
         memory: 256Mi
   s3:
     allInOne:
+      s3:
+        createBuckets:
+          - {name: langfuse}
+          - {name: langfuse-events, ttl: 7d}
       data:
         size: 5Gi
       resources:

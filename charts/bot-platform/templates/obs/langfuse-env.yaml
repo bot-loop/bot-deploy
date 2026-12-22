@@ -1,0 +1,20 @@
+{{- if .Values.tags.data }}
+{{- include "bot-platform.obs.validateLangfuseVersion" . }}
+# 하위 차트가 부모 값을 읽지 못해 ConfigMap으로 넘김(langfuse.langfuse.web.pod.additionalEnvFrom)
+# 값을 바꾸면 bot-platform-langfuse-web을 다시 시작해야 반영됨
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bot-platform-langfuse-env
+data:
+  AUTH_CUSTOM_ISSUER: {{ .Values.oidc.issuerURL | quote }}
+  AUTH_CUSTOM_NAME: SSO
+  AUTH_DISABLE_USERNAME_PASSWORD: "true"
+  LANGFUSE_INIT_ORG_ID: bot-platform
+  LANGFUSE_INIT_ORG_NAME: bot-platform
+  LANGFUSE_INIT_PROJECT_ID: bot-platform
+  LANGFUSE_INIT_PROJECT_NAME: bot-platform
+  # SSO로 들어온 사용자는 읽기만 함
+  LANGFUSE_DEFAULT_ORG_ID: bot-platform
+  LANGFUSE_DEFAULT_ORG_ROLE: VIEWER
+{{- end }}

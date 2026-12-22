@@ -31,6 +31,7 @@ values:
   - {key: "langfuse.clickhouse.*.resources.*.*", why: "자원"}
   - {key: "langfuse.redis.dataStorage.requestedSize", why: "자원: 디스크"}
   - {key: "langfuse.redis.resources.*.*", why: "자원"}
+  - {key: "langfuse.s3.allInOne.s3.createBuckets", why: "보관 기간: 사내 90일, 개인 맥은 디스크가 작아 7일. 버킷 이름은 같음"}
   - {key: "langfuse.s3.allInOne.data.size", why: "자원: 디스크"}
   - {key: "langfuse.s3.allInOne.resources.*.*", why: "자원"}
   - {key: "opensearch.replicas", why: "레플리카 수"}
@@ -46,10 +47,13 @@ rendered:
   - {resource: "PersistentVolumeClaim/*", path: spec/resources/requests/storage, why: 디스크 크기}
   - {resource: "StatefulSet/*", path: "spec/volumeClaimTemplates/*/spec/resources/requests/storage", why: 디스크 크기}
   - {resource: "*Cluster/bot-platform-langfuse", path: spec/dataVolumeClaimSpec/resources/requests/storage, why: 디스크 크기}
-  - {resource: Deployment/bot-platform-otel-collector, path: "spec/template/spec/containers/*/env/[GOMEMLIMIT]/value", why: 차트가 메모리 상한에서 계산}
+  - {resource: StatefulSet/bot-platform-otel-collector, path: "spec/template/spec/containers/*/env/[GOMEMLIMIT]/value", why: 차트가 메모리 상한에서 계산}
   - {resource: StatefulSet/opensearch-cluster-master, path: "spec/template/spec/containers/*/env/[OPENSEARCH_JAVA_OPTS]/value", why: 힙 크기}
   - {resource: StatefulSet/opensearch-cluster-master, path: "spec/template/spec/containers/*/env/[cluster.initial_master_nodes]/value", why: 차트가 레플리카 수에서 계산}
   - {resource: "Deployment/bot-platform-langfuse-*", path: "spec/template/spec/containers/*/env/[NEXTAUTH_URL]/value", why: 도메인}
+  - {resource: Deployment/bot-platform-obs-daily, path: "spec/template/spec/containers/*/env/[RETENTION_DAYS]/value", why: "보관 기간: ClickHouse의 trace"}
+  - {resource: Job/bot-platform-bucket-hook, path: "spec/template/spec/containers/*/command/[2]", why: "보관 기간: 수신 원본 버킷의 ttl"}
+  - {resource: ConfigMap/bot-platform-langfuse-env, path: data/AUTH_CUSTOM_ISSUER, why: IdP}
   - {resource: Secret/bot-platform-s3-sftp-secret, path: "stringData/*", why: 렌더링마다 무작위. 읽는 파드 없음}
 # 아직 읽는 템플릿이 없는 오버레이 키. 템플릿을 만드는 이슈가 지움
 pending:
@@ -59,4 +63,4 @@ pending:
   - {key: tls, issues: [9]}
   - {key: ingress, issues: [11, 32, 35]}
   - {key: egress, issues: [10]}
-  - {key: oidc, issues: [13, 32]}
+  - {key: oidc.groups, issues: [32]}
