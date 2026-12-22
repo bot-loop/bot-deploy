@@ -185,7 +185,7 @@ static_tests() {
 
 # shellcheck disable=SC2016  # 컨테이너 안에서 펼침
 probe='
-tunnel() { { printf "CONNECT $2 HTTP/1.1\r\nHost: ${3:-$2}\r\n\r\n"; sleep 1; printf "GET / HTTP/1.0\r\n\r\n"; sleep 1; } | nc -w 5 "$1" 3128; }
+tunnel() { { printf "CONNECT %b HTTP/1.1\r\nHost: %b\r\n\r\n" "$2" "${3:-$2}"; sleep 1; printf "GET / HTTP/1.0\r\n\r\n"; sleep 1; } | nc -w 5 "$1" 3128; }
 direct() { { printf "GET / HTTP/1.0\r\n\r\n"; sleep 1; } | nc -w 5 "$1" "$2"; echo "rc=$?"; }
 '
 
@@ -332,6 +332,18 @@ compose_worker_cannot_use_guard_proxy() {
   ip=$(compose_ip egress-guard egress-guard)
   blocked worker "$ip" 3128 && opens guard "$ip" api.github.com
 }
+# 닫힌 포트에서 refused가 오면 호스트에 닿은 것
+compose_worker_cannot_reach_host() {
+  local net out
+  for net in egress app egress-worker; do
+    out=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "${project}_$net") || return 1
+    out=${out%.*}.1
+    case $net in
+      egress) out=$(at outside "direct $out 1" 2>&1); grep -q refused <<<"$out" || { echo "대조 실패: $out"; return 1; } ;;
+      *) out=$(at worker "direct $out 1" 2>&1); ! grep -q refused <<<"$out" || { echo "$net: $out"; return 1; } ;;
+    esac
+  done
+}
 compose_empty_allow_list_does_not_start() {
   local out
   if out=$(compose run --rm --no-deps -T -e EGRESS_ALLOW= egress-worker 2>&1); then
@@ -363,7 +375,7 @@ compose_tests() {
   test_images >"$tmp/images.yaml"
   run compose_start compose_start
   local t
-  for t in target_is_up worker_has_no_direct_route worker_cannot_use_guard_proxy; do
+  for t in target_is_up worker_has_no_direct_route worker_cannot_reach_host worker_cannot_use_guard_proxy; do
     run "compose_$t" "compose_$t"
   done
   for t in only_listed_hosts_open disguised_hosts_refused plain_http_refused; do run "compose_$t" "$t"; done

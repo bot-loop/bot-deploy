@@ -196,6 +196,9 @@ for name, s in services.items():
 for name, network in (project.get("networks") or {}).items():
     if name not in ("edge", "egress") and not network.get("internal"):
         errors.append(f"네트워크 {name}: internal 아님")
+    if network.get("internal") and \
+            (network.get("driver_opts") or {}).get("com.docker.network.bridge.gateway_mode_ipv4") != "isolated":
+        errors.append(f"네트워크 {name}: 호스트에 닿을 수 있음(gateway_mode_ipv4가 isolated가 아님)")
 
 for line in errors:
     print(line, file=sys.stderr)
@@ -309,6 +312,10 @@ rejects_shared_network() {
 temporal-ui: depends_on pgbouncer: 헬스 조건 없음'
 }
 rejects_external_network() { rejects 'networks: {data: {internal: false}}' '네트워크 data: internal 아님'; }
+rejects_network_reaching_host() {
+  rejects 'networks: {app: {driver_opts: !reset null}}' \
+    '네트워크 app: 호스트에 닿을 수 있음(gateway_mode_ipv4가 isolated가 아님)'
+}
 rejects_edge() { ui 'networks: {edge: {}}' 'edge 네트워크는 proxy만'; }
 rejects_external_network_on_service() { ui 'networks: {egress: {}}' 'egress 네트워크는 egress-* 프록시만'; }
 rejects_two_egress_networks() {
@@ -526,7 +533,7 @@ for t in rules_pass_local rules_pass_company \
   rejects_proxy_port_on_any_address rejects_proxy_port_on_public_address \
   accepts_proxy_port_on_loopback accepts_proxy_port_on_private_address \
   rejects_missing_cpus_limit rejects_missing_memory_limit rejects_missing_pids_limit rejects_missing_deploy \
-  rejects_host_network rejects_shared_network rejects_external_network rejects_edge rejects_external_network_on_service \
+  rejects_host_network rejects_shared_network rejects_external_network rejects_network_reaching_host rejects_edge rejects_external_network_on_service \
   rejects_two_egress_networks accepts_one_egress_network rejects_shared_egress_proxy rejects_default_network \
   rejects_missing_cap_drop rejects_new_privileges rejects_privileged rejects_host_pid rejects_host_ipc \
   rejects_docker_socket rejects_unknown_image rejects_build rejects_restart rejects_unwaited_one_shot \
