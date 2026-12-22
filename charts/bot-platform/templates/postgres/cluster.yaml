@@ -1,0 +1,73 @@
+{{- /* 결정과 값의 이유: docs/design/postgres.md 「CloudNativePG 클러스터 값」 */ -}}
+{{- if .Values.tags.data }}
+{{- $pg := .Values.postgres }}
+{{- range $key, $c := $pg.clusters }}
+{{- $name := printf "%s-pg" $key }}
+{{- $replicated := gt (int $c.instances) 1 }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  instances: {{ $c.instances }}
+  imageName: {{ include "bot-platform.image" $pg.image }}
+  bootstrap:
+    initdb:
+      database: {{ $key }}
+      owner: {{ $key }}
+  failoverDelay: 0
+  switchoverDelay: 120
+  stopDelay: 120
+  primaryUpdateStrategy: unsupervised
+  primaryUpdateMethod: switchover
+  # 1인스턴스에 PDB를 걸면 노드 drain이 막힘
+  enablePDB: {{ $replicated }}
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+    # 영역이 셋 미만인 클러스터에서도 배치되도록 preferred
+    additionalPodAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: topology.kubernetes.io/zone
+            labelSelector:
+              matchLabels:
+                cnpg.io/cluster: {{ $name }}
+  storage:
+    storageClass: {{ $pg.storageClass }}
+    size: {{ $c.storageSize }}
+  walStorage:
+    storageClass: {{ $pg.storageClass }}
+    size: {{ $c.walStorageSize }}
+  resources:
+    {{- toYaml $c.resources | nindent 4 }}
+  postgresql:
+    parameters:
+      # 복제 슬롯이 붙잡는 WAL은 WAL 볼륨의 절반까지
+      {{- $unit := dict "Mi" 1 "Gi" 1024 "Ti" 1048576 }}
+      max_slot_wal_keep_size: {{ printf "%dMB" (div (mul (atoi (regexFind "^[0-9]+" $c.walStorageSize)) (get $unit (regexFind "[A-Za-z]+$" $c.walStorageSize))) 2) | quote }}
+    {{- if $replicated }}
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+      failoverQuorum: true
+    {{- end }}
+{{- end }}
+---
+# temporal-pg의 initdb는 DB 하나만 만듦
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: temporal-pg-visibility
+  namespace: {{ .Release.Namespace }}
+spec:
+  cluster:
+    name: temporal-pg
+  name: temporal_visibility
+  owner: temporal
+{{- end }}
