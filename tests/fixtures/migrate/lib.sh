@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # tests/migrate.sh와 tests/migrate-kind.sh가 함께 읽음. 저장소 루트에서 source
-# tmp와 sql은 부르는 스크립트가 정함
-# shellcheck disable=SC2154
+# tmp와 sql은 부르는 스크립트가 정하고 service_values는 부르는 스크립트가 씀
+# shellcheck disable=SC2154,SC2034
 
 fixtures=tests/fixtures/migrate
 # 예시 서비스를 켜는 값. 도구 이미지는 테스트가 따로 줌
