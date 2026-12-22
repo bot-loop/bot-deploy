@@ -58,10 +58,10 @@ rendered:
   - {resource: "Cluster/*-pg", path: "spec/*torage/storageClass", why: 디스크 종류}
   - {resource: "Cluster/*-pg", path: spec/postgresql/parameters/max_slot_wal_keep_size, why: 템플릿이 WAL 볼륨 크기에서 계산}
   - {resource: Secret/bot-platform-s3-sftp-secret, path: "stringData/*", why: 렌더링마다 무작위. 읽는 파드 없음}
+  - {resource: "Certificate/*", path: spec/issuerRef/name, why: 인증서 발급자}
 # 아직 읽는 템플릿이 없는 오버레이 키. 템플릿을 만드는 이슈가 지움
 pending:
   - {key: postgres.backup, issues: [20]}
-  - {key: tls, issues: [9]}
   - {key: ingress, issues: [11, 32, 35]}
   - {key: egress, issues: [10]}
   - {key: oidc, issues: [13, 32]}
