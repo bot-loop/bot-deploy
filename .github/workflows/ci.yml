@@ -102,7 +102,7 @@ jobs:
           helm repo add langfuse https://langfuse.github.io/langfuse-k8s
           helm repo add opensearch https://opensearch-project.github.io/helm-charts
           helm dependency build charts/bot-platform
-      - run: shellcheck -x compose/deploy.sh tests/migrate.sh tests/migrate-kind.sh
+      - run: shellcheck -x compose/deploy.sh tests/migrate.sh tests/migrate-kind.sh tests/fixtures/migrate/lib.sh
       - run: go vet -tags integration ./tools/migrate/... ./tests/fixtures/migrate/...
       - run: go test -race ./tools/migrate/...
       - run: tests/migrate.sh

@@ -39,7 +39,7 @@ zeros=$(printf '0%.0s' $(seq 64))
 tool_values=(--set-string "migrate.image.tag=test@sha256:$zeros")
 
 render() { helm template bot-platform "$tmp/chart" -n bot-platform "$@"; }
-jobs() { yq -N 'select(.kind == "Job" and .metadata.name == "migrate-*") | .metadata.name'; }
+migrate_jobs() { yq -N 'select(.kind == "Job" and .metadata.name == "migrate-*") | .metadata.name' "$1"; }
 
 render_fixture() {
   render "${service_values[@]}" "${tool_values[@]}" >"$tmp/rendered.yaml" &&
@@ -59,12 +59,12 @@ rejects() {
 
 renders_no_job_without_services() {
   helm template bot-platform charts/bot-platform -n bot-platform -f values-local.yaml >"$tmp/real.yaml" || return 1
-  is '' "$(jobs <"$tmp/real.yaml")"
+  is '' "$(migrate_jobs "$tmp/real.yaml")"
 }
 job_only_in_services_stage() {
-  is migrate-example "$(jobs <"$tmp/rendered.yaml")" || return 1
+  is migrate-example "$(migrate_jobs "$tmp/rendered.yaml")" || return 1
   render "${service_values[@]}" "${tool_values[@]}" --set tags.services=false >"$tmp/off.yaml" || return 1
-  is '' "$(jobs <"$tmp/off.yaml")"
+  is '' "$(migrate_jobs "$tmp/off.yaml")"
 }
 job_is_blocking_hook() {
   is 'pre-install,pre-upgrade before-hook-creation' \

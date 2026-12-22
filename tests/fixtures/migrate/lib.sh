@@ -1,5 +1,7 @@
 # shellcheck shell=bash
 # tests/migrate.sh와 tests/migrate-kind.sh가 함께 읽음. 저장소 루트에서 source
+# tmp와 sql은 부르는 스크립트가 정함
+# shellcheck disable=SC2154
 
 fixtures=tests/fixtures/migrate
 # 예시 서비스를 켜는 값. 도구 이미지는 테스트가 따로 줌
@@ -53,7 +55,7 @@ wait_until() {
   done
 }
 
-# 아래 함수는 부르는 스크립트의 sql(superuser로 runtime DB에 실행)을 씀
+# 아래 함수가 쓰는 sql은 superuser로 runtime DB에 SQL 하나를 실행함
 
 has_source_column() {
   [ "$(sql "SELECT count(*) FROM information_schema.columns WHERE table_name = 'items' AND column_name = 'source'")" = 1 ]
