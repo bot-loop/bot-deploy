@@ -33,8 +33,6 @@
 ```sh
 export RUNTIME_PG_DATA=/srv/bot-platform/pitr/data RUNTIME_PG_WAL=/srv/bot-platform/pitr/wal   # 빈 폴더
 docker compose -p bot-platform-pitr --env-file env/company.env --env-file env/company.private.env \
-  -f compose/compose.yaml up -d --wait backup-relay
-docker compose -p bot-platform-pitr --env-file env/company.env --env-file env/company.private.env \
   -f compose/compose.yaml run -d --name runtime-pitr \
   -e PG_INIT=restore -e PG_RESTORE_TARGET='2026-12-23 09:00:00+09' runtime-pg
 docker logs -f runtime-pitr

@@ -22,6 +22,8 @@ x-server: &server
   shm_size: 256m
   depends_on:
     pgbackrest-files: {condition: service_completed_successfully}
+    # 빈 볼륨을 복구할 때 원격 저장소를 읽음
+    backup-relay: {condition: service_healthy}
 
 x-backup: &backup
   <<: *postgres

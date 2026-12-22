@@ -4,15 +4,18 @@
 #   PG_REPLICATION_ADDRESS  이 서버의 사설 주소. 15432~15435를 엶
 x-peer: &peer
   PG_PEER: ${PG_PEER_ADDRESS:?}
+# 대기는 처음 뜰 때 중계기를 거쳐 상대 서버에서 복제함
+x-wait: &wait
+  postgres-peer: {condition: service_healthy}
 
 services:
-  runtime-pg: {environment: *peer}
+  runtime-pg: {environment: *peer, depends_on: *wait}
   runtime-pg-backup: {environment: *peer}
-  ontology-pg: {environment: *peer}
+  ontology-pg: {environment: *peer, depends_on: *wait}
   ontology-pg-backup: {environment: *peer}
-  temporal-pg: {environment: *peer}
+  temporal-pg: {environment: *peer, depends_on: *wait}
   temporal-pg-backup: {environment: *peer}
-  langfuse-pg: {environment: *peer}
+  langfuse-pg: {environment: *peer, depends_on: *wait}
   langfuse-pg-backup: {environment: *peer}
 
   postgres-peer:
