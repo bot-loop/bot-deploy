@@ -100,7 +100,8 @@ init_restore() {
   (serve "$init" "$@" -c listen_addresses=) &
   pid=$!
   until [ "$(as_postgres psql -XAtq -d postgres -c 'SELECT pg_is_in_recovery()' 2>/dev/null)" = f ]; do
-    kill -0 "$pid" 2>/dev/null || die "복구가 끝나기 전에 Postgres가 종료됨. 위 로그를 확인"
+    # CAP_KILL이 없어 kill -0은 다른 사용자의 프로세스에 쓸 수 없음
+    [ -d "/proc/$pid" ] || die "복구가 끝나기 전에 Postgres가 종료됨. 위 로그를 확인"
     sleep 1
   done
   found=$(as_postgres psql -XAtq -v ON_ERROR_STOP=1 -v target="${target:-now}" -v gap="$gap" -d postgres <<'SQL'
