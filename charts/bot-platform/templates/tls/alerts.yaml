@@ -1,4 +1,5 @@
 # Prometheus 규칙 파일. 이 차트에는 Prometheus가 없어 지표를 모으는 쪽이 읽음
+{{- if .Values.tags.data }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -13,3 +14,4 @@ data:
             for: 1h
             annotations:
               summary: '인증서 {{ "{{ $labels.name }}" }} 만료까지 14일 미만. 자동 갱신 실패를 확인'
+{{- end }}

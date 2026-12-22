@@ -1,0 +1,52 @@
+{{- if contains ".invalid" (toJson .Values) -}}
+{{- fail "bot-platform-apps: 채우지 않은 자리표시자(.invalid)가 있음. 사내 값 저장소의 bot-platform/argocd.yaml을 확인" -}}
+{{- end -}}
+{{- /* 우산 차트를 tags로 나눔. 순서는 sync wave: 운영자·CRD, 데이터, 서비스 */ -}}
+{{- range $wave, $stage := list "operators" "data" "services" }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: bot-platform-{{ $stage }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $wave | quote }}
+spec:
+  project: {{ $.Values.project }}
+  destination:
+    server: {{ $.Values.destination.server }}
+    # Secret 이름이 릴리스 이름에서 나오므로 네임스페이스와 releaseName은 고정
+    namespace: bot-platform
+  sources:
+    - repoURL: {{ $.Values.repoURL }}
+      targetRevision: {{ $.Values.targetRevision | quote }}
+      path: charts/bot-platform
+      helm:
+        releaseName: bot-platform
+        valueFiles:
+          - ../../values-company.yaml
+          - $values/{{ $.Values.valuesRepo.file }}
+        valuesObject:
+          tags:
+            operators: {{ eq $stage "operators" }}
+            data: {{ eq $stage "data" }}
+            services: {{ eq $stage "services" }}
+    - repoURL: {{ $.Values.valuesRepo.url }}
+      targetRevision: {{ $.Values.valuesRepo.revision | quote }}
+      ref: values
+  syncPolicy:
+    # 병합된 버전을 맞춤. 삭제와 클러스터에서 손으로 고친 값 되돌리기는 사람이 함
+    automated:
+      prune: false
+      selfHeal: false
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m
+    syncOptions:
+      # CNPG CRD는 클라이언트 적용의 주석 크기 상한을 넘음
+      - ServerSideApply=true
+      - CreateNamespace=true
+{{- end }}

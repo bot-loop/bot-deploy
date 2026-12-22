@@ -1,3 +1,42 @@
+# 두 values 파일에서 값이 달라도 되는 키(tools/values-diff). ADR-0006 「값으로만 다른 것」만. *는 . 사이 한 마디
+values:
+  - {key: "postgres.storageClass", why: "자원: 디스크 종류"}
+  - {key: "postgres.clusters.*.instances", why: "인스턴스 수"}
+  - {key: "postgres.clusters.*.storageSize", why: "자원: 디스크"}
+  - {key: "postgres.clusters.*.walStorageSize", why: "자원: 디스크"}
+  - {key: "postgres.clusters.*.resources.*.*", why: "자원"}
+  - {key: "postgres.backup.endpointURL", why: "외부 의존 주소: 원격지 백업 저장소"}
+  - {key: "postgres.backup.bucket", why: "외부 의존 주소: 원격지 백업 저장소"}
+  - {key: "postgres.backup.retentionPolicy", why: "보관 기간"}
+  - {key: "tls.clusterIssuer", why: "인증서 발급자"}
+  - {key: "ingress.className", why: "도메인: 그 도메인을 받는 인그레스 컨트롤러"}
+  - {key: "ingress.hosts.*", why: "도메인"}
+  - {key: "egress.proxyURL", why: "아웃바운드"}
+  - {key: "egress.noProxy", why: "아웃바운드"}
+  - {key: "oidc.issuerURL", why: "IdP"}
+  - {key: "oidc.groups.*", why: "IdP"}
+  - {key: "cloudnative-pg.replicaCount", why: "레플리카 수"}
+  - {key: "plugin-barman-cloud.replicaCount", why: "레플리카 수"}
+  - {key: "clickhouse-operator.manager.replicas", why: "레플리카 수"}
+  - {key: "temporal.server.*.replicaCount", why: "레플리카 수"}
+  - {key: "temporal.server.*.resources.*.*", why: "자원"}
+  - {key: "temporal.web.replicaCount", why: "레플리카 수"}
+  - {key: "otel-collector.replicaCount", why: "레플리카 수"}
+  - {key: "otel-collector.resources.*.*", why: "자원"}
+  - {key: "langfuse.langfuse.nextauth.url", why: "도메인"}
+  - {key: "langfuse.langfuse.*.replicas", why: "레플리카 수"}
+  - {key: "langfuse.langfuse.*.resources.*.*", why: "자원"}
+  - {key: "langfuse.clickhouse.*.replicas", why: "레플리카 수"}
+  - {key: "langfuse.clickhouse.*.storage.size", why: "자원: 디스크"}
+  - {key: "langfuse.clickhouse.*.resources.*.*", why: "자원"}
+  - {key: "langfuse.redis.dataStorage.requestedSize", why: "자원: 디스크"}
+  - {key: "langfuse.redis.resources.*.*", why: "자원"}
+  - {key: "langfuse.s3.allInOne.data.size", why: "자원: 디스크"}
+  - {key: "langfuse.s3.allInOne.resources.*.*", why: "자원"}
+  - {key: "opensearch.replicas", why: "레플리카 수"}
+  - {key: "opensearch.opensearchJavaOpts", why: "자원: 힙 크기"}
+  - {key: "opensearch.resources.*.*", why: "자원"}
+  - {key: "opensearch.persistence.size", why: "자원: 디스크"}
 # 두 values로 렌더링한 결과에서 달라도 되는 곳. *는 / 사이 한 마디
 schemaVersion: 1
 rendered:

@@ -13,18 +13,18 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `charts/cert-manager-values.yaml` | 먼저 설치하는 cert-manager의 고정값 | 있음 |
 | `compose/tls/` | cert-manager `ClusterIssuer`와 Compose용 인증서 발급·검사([TLS 인증서](docs/design/tls.md)) | 있음 |
 | `tools/images.sh` | `versions.yaml`에서 뽑은 이미지 목록 | 있음 |
-| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `images.sh`(이미지 목록과 적재), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
+| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
 | `values-company.yaml`, `values-local.yaml` | 두 대상에서 다른 Helm 값([계약](docs/design/tasks/dp-values.md)) | 있음 |
 | `compose/`, `env/company.env`, `env/local.env` | Compose 파일과 환경별 값 | 계획 |
-| `values-diff-allow.yaml`, `tools/values-diff` | 환경별 값 차이 허용 목록과 검사기. Helm·Compose 이미지와 설정 키 일치 검사 | 일부 있음(렌더링 허용 목록) |
-| `argocd/` | 사내 Argo CD Application | 계획 |
+| `values-diff-allow.yaml`, `tools/values-diff` | 환경별 값 차이 허용 목록과 검사기. Helm·Compose 이미지와 설정 키 일치 검사 | 일부 있음(Helm 값 키, 렌더링 허용 목록) |
+| `argocd/` | 사내 Argo CD Application. 동기화 단계, 버전 올림, 되돌림([계약](docs/design/tasks/dp-argocd.md)) | 있음. 적용은 못 해 봄 |
 | `local/` | `preload.sh`(이미지 사전 적재). Compose·kind 기동과 `.env` → Secret 스크립트는 계획 | 일부 있음 |
 | `temporal-server/` | Authorizer·ClaimMapper를 넣은 Temporal 서버 빌드 | 계획 |
 | `docs/decisions/`, `docs/design/`, `docs/runbooks/`, `docs/measurements/` | 결정, 설계, 런북, 측정 | 일부 있음 |
 
 ## 차트 검사
 
-`helm`, `yq`(mikefarah v4), `python3`가 필요하다. HTTP 차트 저장소 셋은 기계마다 한 번 등록한다. `Chart.lock`이 있으면 등록 없이는 `helm dependency build`가 실패한다.
+`helm`, `yq`(mikefarah v4), `python3`, Go가 필요하다. HTTP 차트 저장소 셋은 기계마다 한 번 등록한다. `Chart.lock`이 있으면 등록 없이는 `helm dependency build`가 실패한다.
 
 ```sh
 helm repo add temporal https://go.temporal.io/helm-charts
@@ -34,7 +34,16 @@ helm dependency build charts/bot-platform
 helm lint charts/bot-platform
 tests/schema.sh
 tests/render-same.sh
+go test ./tools/values-diff/...
+go run ./tools/values-diff
+tests/argocd.sh
 ```
+
+`tools/values-diff`는 다음 셋 중 하나라도 있으면 실패한다(종료 코드 1). 검사 자체를 못 하면 2다.
+
+- `values-company.yaml`과 `values-local.yaml` 가운데 한쪽에만 있는 키. `null`은 없는 키로 본다
+- `values-diff-allow.yaml`의 `values` 절에 없는데 값이 다른 키
+- 두 렌더링의 kind·이름 목록 차이
 
 설치는 두 단계다. 명령은 [계약 문서](docs/design/tasks/dp-umbrella.md#설치-명령)에 있다. 클러스터 설치는 아직 돌려 보지 못했다.
 
