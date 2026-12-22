@@ -23,7 +23,9 @@
 
 | 이름 | Secret / 키 | 비고 |
 |---|---|---|
-| `TEMPORAL_DB_PASSWORD` | `temporal-pg-app` / `password` | 쿠버네티스에서는 CNPG가 만듦. 비밀값 파일에만 씀 |
+| `RUNTIME_DB_PASSWORD` | `runtime-pg-app` / `password` | 쿠버네티스에서는 CNPG가 만듦. 비밀값 파일에만 씀 |
+| `ONTOLOGY_DB_PASSWORD` | `ontology-pg-app` / `password` | 위와 같음 |
+| `TEMPORAL_DB_PASSWORD` | `temporal-pg-app` / `password` | 위와 같음 |
 | `LANGFUSE_DB_PASSWORD` | `langfuse-pg-app` / `password` | 위와 같음 |
 | `LANGFUSE_SALT` | `langfuse-app` / `salt` | |
 | `LANGFUSE_ENCRYPTION_KEY` | `langfuse-app` / `encryption-key` | 16진수 64자리(`openssl rand -hex 32`) |
@@ -44,8 +46,8 @@
 
 - 위치는 `out/secrets/<Secret>/<키>`(`--out`으로 바꿈). 파일 0600, 폴더 0700, 끝에 줄바꿈 없음. `out/`은 git 밖
 - Compose(#14)는 이 파일을 `secrets:`의 `file:`로 읽기 전용 주입
-- 파일 출처의 Compose secret은 `uid`, `gid`, `mode`를 바꾸지 못함([Compose 명세](https://docs.docker.com/reference/compose-file/services/#secrets)). 리눅스 서버에서 컨테이너 사용자가 파일 소유자와 다르면 0600 파일을 읽지 못할 수 있음. #14에서 구성요소별 사용자와 파일 소유자를 맞춤 [미확인]
-- 값을 바꾸면 파일을 다시 만들고 그 컨테이너를 다시 만듦
+- 파일 출처의 Compose secret은 `uid`, `gid`, `mode`를 바꾸지 못함([Compose 명세](https://docs.docker.com/reference/compose-file/services/#secrets)). 리눅스 서버에서 컨테이너 사용자가 파일 소유자와 다르면 0600 파일을 읽지 못할 수 있음. `up`마다 도는 `secrets-owner` 서비스가 소유자를 구성요소별 사용자로 바꿈([표](tasks/dp-compose.md#비밀값-파일의-소유자를-컨테이너-사용자로))
+- 값을 바꾸면 파일을 다시 만들고 `docker compose ... up -d --force-recreate <서비스>`. 리눅스 서버에서는 소유자가 바뀐 뒤라 `local/secrets.sh`를 root로 실행
 
 ## 쿠버네티스 Secret(로컬)
 

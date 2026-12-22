@@ -1,0 +1,309 @@
+# Temporal과 OpenSearch
+x-logging: &logging
+  driver: json-file
+  options: {max-size: 10m, max-file: "5"}
+
+x-common: &common
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: *logging
+
+services:
+  temporal-schema:
+    <<: *common
+    image: docker.io/temporalio/admin-tools:1.33.0@sha256:6a92ffde3fd4d949204e3216b0c749bcc536b2902ec808ea665059762fcca27f
+    restart: "no"
+    environment:
+      SQL_PLUGIN: postgres12
+      SQL_HOST: temporal-pg-rw
+      SQL_PORT: "5432"
+      SQL_USER: temporal
+      SQL_PASSWORD: ""
+    command:
+      - sh
+      - -euc
+      - |
+        SQL_PASSWORD="$$(cat /run/secrets/temporal-pg-app-password)"
+        export SQL_PASSWORD
+        for db in temporal temporal_visibility; do
+          case $$db in temporal) dir=temporal ;; *) dir=visibility ;; esac
+          SQL_DATABASE=$$db temporal-sql-tool setup-schema -v 0.0
+          SQL_DATABASE=$$db temporal-sql-tool update-schema --schema-dir "/etc/temporal/schema/postgresql/v12/$$dir/versioned"
+        done
+    secrets: [temporal-pg-app-password]
+    depends_on:
+      temporal-pg: {condition: service_healthy}
+      secrets-owner: {condition: service_completed_successfully}
+    networks: [data]
+    deploy: {resources: {limits: {cpus: "0.5", memory: 256M, pids: 64}}}
+
+  # Authorizer가 없는 서버 이미지. #34가 끝나기 전에는 사내에 배포하지 않음(ADR-0005)
+  temporal:
+    <<: *common
+    labels: {bot-platform.config: "c7f633a7487f"}
+    image: docker.io/temporalio/server:1.33.0@sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518
+    environment:
+      POD_IP: ""
+      SERVICES: history,matching,frontend,worker
+      TEMPORAL_SERVICES: history,matching,frontend,worker
+      TEMPORAL_SERVER_CONFIG_FILE_PATH: /etc/temporal/config/config_template.yaml
+      TEMPORAL_DEFAULT_STORE_PASSWORD: ""
+      TEMPORAL_VISIBILITY_STORE_PASSWORD: ""
+    command:
+      - sh
+      - -euc
+      - |
+        POD_IP="$$(hostname -i | cut -d' ' -f1)"
+        TEMPORAL_DEFAULT_STORE_PASSWORD="$$(cat /run/secrets/temporal-pg-app-password)"
+        TEMPORAL_VISIBILITY_STORE_PASSWORD="$$TEMPORAL_DEFAULT_STORE_PASSWORD"
+        export POD_IP TEMPORAL_DEFAULT_STORE_PASSWORD TEMPORAL_VISIBILITY_STORE_PASSWORD
+        exec /etc/temporal/entrypoint.sh
+    configs:
+      - {source: temporal-config, target: /etc/temporal/config/config_template.yaml}
+      - {source: temporal-dynamic-config, target: /etc/temporal/dynamic_config/dynamic_config.yaml}
+    secrets:
+      - temporal-pg-app-password
+      - {source: temporal-internode-tls-crt, target: /etc/temporal/tls/internode/tls.crt}
+      - {source: temporal-internode-tls-key, target: /etc/temporal/tls/internode/tls.key}
+      - {source: temporal-internode-tls-ca, target: /etc/temporal/tls/internode/ca.crt}
+      - {source: temporal-frontend-tls-crt, target: /etc/temporal/tls/frontend/tls.crt}
+      - {source: temporal-frontend-tls-key, target: /etc/temporal/tls/frontend/tls.key}
+      - {source: temporal-frontend-tls-ca, target: /etc/temporal/tls/frontend/ca.crt}
+    depends_on:
+      temporal-pg: {condition: service_healthy}
+      temporal-schema: {condition: service_completed_successfully}
+    networks:
+      data: {}
+      app: {aliases: [bot-platform-temporal-frontend]}
+    healthcheck:
+      test: [CMD, nc, -z, 127.0.0.1, "7233"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    deploy: {resources: {limits: {cpus: "${TEMPORAL_CPUS:?}", memory: "${TEMPORAL_MEMORY:?}", pids: 512}}}
+
+  temporal-ui:
+    <<: *common
+    image: docker.io/temporalio/ui:2.61.0@sha256:182cf87609221e4629beb63e81642c04933b4527681f2ac0a669188e4cd2901a
+    environment:
+      TEMPORAL_ADDRESS: bot-platform-temporal-frontend:7233
+      TEMPORAL_TLS_CA: /etc/temporal/tls/ca.crt
+      TEMPORAL_TLS_CERT: /etc/temporal/tls/tls.crt
+      TEMPORAL_TLS_KEY: /etc/temporal/tls/tls.key
+      TEMPORAL_TLS_SERVER_NAME: temporal-frontend
+      TEMPORAL_TLS_ENABLE_HOST_VERIFICATION: "true"
+    secrets:
+      - {source: temporal-web-tls-crt, target: /etc/temporal/tls/tls.crt}
+      - {source: temporal-web-tls-key, target: /etc/temporal/tls/tls.key}
+      - {source: temporal-web-tls-ca, target: /etc/temporal/tls/ca.crt}
+    depends_on:
+      temporal: {condition: service_healthy}
+      secrets-owner: {condition: service_completed_successfully}
+    networks:
+      app: {aliases: [bot-platform-temporal-web]}
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    deploy: {resources: {limits: {cpus: "${TEMPORAL_UI_CPUS:?}", memory: "${TEMPORAL_UI_MEMORY:?}", pids: 64}}}
+
+  opensearch:
+    <<: *common
+    image: docker.io/opensearchproject/opensearch:3.10.1@sha256:e4376b22e50c281676aba06a35eefcb28c6481d956ac751c71f2a4551eb4a108
+    stop_grace_period: 1m
+    environment:
+      node.name: opensearch-cluster-master-0
+      node.roles: master,ingest,data,remote_cluster_client,
+      cluster.name: opensearch-cluster
+      cluster.initial_master_nodes: opensearch-cluster-master-0,
+      discovery.seed_hosts: opensearch-cluster-master-headless
+      network.host: 0.0.0.0
+      OPENSEARCH_JAVA_OPTS: ${OPENSEARCH_JAVA_OPTS:?}
+      OPENSEARCH_INITIAL_ADMIN_PASSWORD: ""
+    entrypoint:
+      - sh
+      - -euc
+      - |
+        OPENSEARCH_INITIAL_ADMIN_PASSWORD="$$(cat /run/secrets/opensearch-admin-password)"
+        export OPENSEARCH_INITIAL_ADMIN_PASSWORD
+        exec ./opensearch-docker-entrypoint.sh opensearch
+    secrets: [opensearch-admin-password]
+    ulimits:
+      nofile: 65536
+    volumes: ["${OPENSEARCH_DATA:?}:/usr/share/opensearch/data"]
+    depends_on:
+      secrets-owner: {condition: service_completed_successfully}
+    networks:
+      app: {aliases: [opensearch-cluster-master, opensearch-cluster-master-headless]}
+    healthcheck:
+      # 비밀번호가 프로세스 인자에 남지 않게 표준 입력으로 넘김
+      test:
+        - CMD-SHELL
+        - >-
+          printf 'user = "admin:%s"\n' "$$(cat /run/secrets/opensearch-admin-password)" |
+          curl -fsk -K - -o /dev/null 'https://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=3s'
+      interval: 15s
+      timeout: 10s
+      retries: 8
+      start_period: 2m
+    deploy: {resources: {limits: {cpus: "${OPENSEARCH_CPUS:?}", memory: "${OPENSEARCH_MEMORY:?}", pids: 1024}}}
+
+configs:
+  # Helm이 렌더링한 config_template.yaml과 같은 구조. 로그 수준, publicClient, 연결 상한만 다름
+  temporal-config:
+    content: |
+      # enable-template
+      log:
+        stdout: true
+        level: info
+
+      persistence:
+        datastores:
+          default:
+            sql:
+              connectAddr: temporal-pg-rw:5432
+              connectProtocol: tcp
+              databaseName: temporal
+              driverName: postgres12
+              maxConns: 10
+              maxIdleConns: 10
+              password: {{ env "TEMPORAL_DEFAULT_STORE_PASSWORD" | quote }}
+              pluginName: postgres12
+              user: temporal
+          visibility:
+            sql:
+              connectAddr: temporal-pg-rw:5432
+              connectProtocol: tcp
+              databaseName: temporal_visibility
+              driverName: postgres12
+              maxConns: 10
+              maxIdleConns: 10
+              password: {{ env "TEMPORAL_VISIBILITY_STORE_PASSWORD" | quote }}
+              pluginName: postgres12
+              user: temporal
+        defaultStore: default
+        numHistoryShards: 512
+        visibilityStore: visibility
+
+      global:
+        membership:
+          name: temporal
+          maxJoinDuration: 30s
+          broadcastAddress: {{ env "POD_IP" | quote }}
+
+        pprof:
+          port: 7936
+
+        metrics:
+          tags:
+            type: {{ env "TEMPORAL_SERVICES" | quote }}
+          prometheus:
+            listenAddress: 0.0.0.0:9090
+            timerType: histogram
+        tls:
+            frontend:
+              client:
+                rootCaFiles:
+                - /etc/temporal/tls/frontend/ca.crt
+                serverName: temporal-frontend
+              server:
+                certFile: /etc/temporal/tls/frontend/tls.crt
+                clientCaFiles:
+                - /etc/temporal/tls/frontend/ca.crt
+                keyFile: /etc/temporal/tls/frontend/tls.key
+                requireClientAuth: true
+            internode:
+              client:
+                rootCaFiles:
+                - /etc/temporal/tls/internode/ca.crt
+                serverName: temporal-internode
+              server:
+                certFile: /etc/temporal/tls/internode/tls.crt
+                clientCaFiles:
+                - /etc/temporal/tls/internode/ca.crt
+                keyFile: /etc/temporal/tls/internode/tls.key
+                requireClientAuth: true
+
+      services:
+        frontend:
+          rpc:
+            grpcPort: 7233
+            httpPort: 7243
+            membershipPort: 6933
+            bindOnIP: "0.0.0.0"
+
+        history:
+          rpc:
+            grpcPort: 7234
+            membershipPort: 6934
+            bindOnIP: "0.0.0.0"
+
+        matching:
+          rpc:
+            grpcPort: 7235
+            membershipPort: 6935
+            bindOnIP: "0.0.0.0"
+
+        worker:
+          rpc:
+            membershipPort: 6939
+            bindOnIP: "0.0.0.0"
+
+      clusterMetadata:
+        enableGlobalNamespace: false
+        failoverVersionIncrement: 10
+        masterClusterName: "active"
+        currentClusterName: "active"
+        clusterInformation:
+          active:
+            enabled: true
+            initialFailoverVersion: 1
+            rpcName: "temporal-frontend"
+            rpcAddress: "127.0.0.1:7233"
+            httpAddress: "127.0.0.1:7243"
+
+      dcRedirectionPolicy:
+        policy: "noop"
+        toDC: ""
+
+      archival:
+        status: "disabled"
+      publicClient:
+        hostPort: "127.0.0.1:7233"
+
+      dynamicConfigClient:
+        filepath: "/etc/temporal/dynamic_config/dynamic_config.yaml"
+        pollInterval: "10s"
+
+  temporal-dynamic-config:
+    content: |
+      {}
+
+secrets:
+  temporal-internode-tls-crt:
+    file: ${BOT_SECRETS_DIR:?}/temporal-internode-tls/tls.crt
+  temporal-internode-tls-key:
+    file: ${BOT_SECRETS_DIR:?}/temporal-internode-tls/tls.key
+  temporal-internode-tls-ca:
+    file: ${BOT_SECRETS_DIR:?}/temporal-internode-tls/ca.crt
+  temporal-frontend-tls-crt:
+    file: ${BOT_SECRETS_DIR:?}/temporal-frontend-tls/tls.crt
+  temporal-frontend-tls-key:
+    file: ${BOT_SECRETS_DIR:?}/temporal-frontend-tls/tls.key
+  temporal-frontend-tls-ca:
+    file: ${BOT_SECRETS_DIR:?}/temporal-frontend-tls/ca.crt
+  temporal-web-tls-crt:
+    file: ${BOT_SECRETS_DIR:?}/temporal-web-tls/tls.crt
+  temporal-web-tls-key:
+    file: ${BOT_SECRETS_DIR:?}/temporal-web-tls/tls.key
+  temporal-web-tls-ca:
+    file: ${BOT_SECRETS_DIR:?}/temporal-web-tls/ca.crt
+  opensearch-admin-password:
+    file: ${BOT_SECRETS_DIR:?}/opensearch-admin/password
+
+volumes:
+  opensearch-data:
