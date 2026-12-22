@@ -4,6 +4,8 @@ run=/run/bot-postgres
 data=/var/lib/postgresql/data/pgdata
 conf=$run/pgbackrest.conf
 backrest_bin=/opt/pgbackrest/pgbackrest
+# setpriv는 HOME을 바꾸지 않음. /root로 남으면 libpq가 클라이언트 인증서를 찾다가 권한 오류로 실패함
+export HOME=/var/lib/postgresql
 
 die() {
   echo "postgres: $*" >&2
