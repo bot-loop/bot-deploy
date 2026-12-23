@@ -8,7 +8,7 @@ umask 077
 
 usage='사용법:
   local/secrets.sh files [--env 파일] [--out 폴더]        .env로 비밀값 파일(0600) 생성
-  local/secrets.sh check [--out 폴더]                     비밀값 파일의 키와 권한 검사
+  local/secrets.sh check [--out 폴더]                     비밀값 파일의 키와 파일·폴더 권한 검사
   local/secrets.sh k8s --context 이름 [--env 파일]        .env로 Secret 적용
   local/secrets.sh external --store 이름 [--store-kind 종류] [--remote-prefix 접두어]
                                                           ExternalSecret 매니페스트 출력'
@@ -67,6 +67,40 @@ entries=$(yq -r '.secrets[] | .name as $s | (.k8s // "") as $by | .keys[] |
 # 권한이 정확히 0600인 일반 파일인지. 인자가 -H면 심볼릭 링크를 따라감
 mode_0600() {
   [ -n "$(find "$@" -prune -type f -perm 600)" ]
+}
+
+# 소유자만 쓰는 폴더인지. 리눅스에서 상위 폴더의 setgid를 물려받은 2700도 같게 봄
+private_dir() {
+  [ -n "$(find -H "$1" -prune -type d \( -perm 700 -o -perm 2700 \))" ]
+}
+
+# 저장소 안의 대상은 git이 무시하는 경로만 받음
+# 심볼릭 링크를 풀고 -ef로 비교해 경로 표기가 달라도 저장소 안인지 알아냄
+require_ignored() {
+  local secret key var derive by dir rest rel
+  # 저장소가 아닌 복사본에는 커밋될 곳이 없음
+  [ -e "$root/.git" ] || return 0
+  while IFS='|' read -r secret key var derive by; do
+    dir=$out/$secret
+    case $dir in /*) ;; *) dir=$PWD/$dir ;; esac
+    rest=$key
+    while [ ! -d "$dir" ]; do
+      [ "${dir##*/}" != .. ] || die "없는 폴더 뒤에 ..이 있음: $out"
+      rest=${dir##*/}/$rest
+      dir=${dir%/*}
+      dir=${dir:-/}
+    done
+    dir=$(cd -P "$dir" && pwd -P)
+    rel=
+    while [ ! "$dir" -ef "$root" ] && [ "$dir" != / ]; do
+      rel=${dir##*/}/$rel
+      dir=${dir%/*}
+      dir=${dir:-/}
+    done
+    [ "$dir" -ef "$root" ] || continue
+    git -C "$root" check-ignore -q -- "$rel$rest" ||
+      die "저장소 안인데 git이 무시하는 경로로 확인되지 않음: $out/$secret/$key"
+  done <<<"$entries"
 }
 
 env_names=()
@@ -152,13 +186,19 @@ write_files() {
   local secret key var derive by count=0
   make_work
   stage
+  require_ignored
+  # 한 곳이라도 쓸 수 없으면 아무 파일도 바꾸지 않게 대상 경로를 모두 확인한 뒤에 옮김
+  while IFS='|' read -r secret key var derive by; do
+    # 컨테이너 런타임이 없는 파일 자리에 폴더를 만들면 mv가 그 안으로 들어감
+    [ ! -d "$out/$secret/$key" ] || die "파일 자리에 폴더가 있음: $out/$secret/$key"
+  done <<<"$entries"
   mkdir -p "$out"
   chmod 700 "$out"
   while IFS='|' read -r secret key var derive by; do
     mkdir -p "$out/$secret"
     chmod 700 "$out/$secret"
-    # 컨테이너 런타임이 없는 파일 자리에 폴더를 만들면 mv가 그 안으로 들어감
-    [ ! -d "$out/$secret/$key" ] || die "파일 자리에 폴더가 있음: $out/$secret/$key"
+  done <<<"$entries"
+  while IFS='|' read -r secret key var derive by; do
     mv -f "$work/$secret/$key" "$out/$secret/$key"
     count=$((count + 1))
   done <<<"$entries"
@@ -166,7 +206,16 @@ write_files() {
 }
 
 check_files() {
-  local secret key var derive by file bad=0 count=0
+  local secret key var derive by file dir bad=0 count=0
+  require_ignored
+  # 빈 줄은 $out 자체
+  while IFS= read -r secret; do
+    dir=$out${secret:+/$secret}
+    if [ -d "$dir" ] && ! private_dir "$dir"; then
+      echo "secrets.sh: 권한 0700인 폴더가 아님: $dir" >&2
+      bad=1
+    fi
+  done < <(echo; cut -d'|' -f1 <<<"$entries" | uniq)
   while IFS='|' read -r secret key var derive by; do
     file=$out/$secret/$key
     count=$((count + 1))
