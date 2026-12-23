@@ -425,6 +425,12 @@ langfuse:
           name: langfuse-app
           key: nextauth-secret
     web:
+      # 첫 시작의 마이그레이션이 끝날 때까지 15분 기다림. 없으면 liveness가 50초쯤에 죽이고, ClickHouse 마이그레이션이
+      # 도중에 끊기면 dirty로 남아 다시 떠도 시작하지 못함
+      startupProbe:
+        enabled: true
+        periodSeconds: 10
+        failureThreshold: 90
       pod:
         additionalEnv:
           # 로그인은 SSO만. 새 사용자는 읽기만 함

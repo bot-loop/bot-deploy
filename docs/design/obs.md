@@ -101,6 +101,7 @@
 - `langfuse-app`의 `project-public-key`(`pk-lf-`로 시작), `project-secret-key`(`sk-lf-`로 시작)로 첫 시작 때 프로젝트 `bot-platform`을 만듦. [비밀값](secrets.md)
 - 모델 호출은 게이트웨이가 맡으므로 Langfuse의 LLM 연결에 공급사 API 키를 넣지 않음
 - Langfuse 이미지는 3.167.0 이상. 낮은 태그는 렌더링과 `tests/obs.sh`에서 실패
+- 첫 시작에는 web이 Postgres와 ClickHouse 마이그레이션을 함께 돌림. 도중에 파드가 죽으면 ClickHouse 쪽이 `Dirty database version`으로 남아 다시 떠도 시작하지 못하므로 `startupProbe`로 15분까지 기다림
 - IdP 주소를 바꾸면 `bot-platform-langfuse-web`을 다시 시작해야 반영됨. ConfigMap이 바뀌어도 하위 차트의 파드는 다시 뜨지 않음
 
 ## 검사
