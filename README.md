@@ -46,11 +46,13 @@ go run ./tools/deploy-consistency
 tests/argocd.sh
 ```
 
-`tools/values-diff`는 다음 셋 중 하나라도 있으면 실패한다(종료 코드 1). 검사 자체를 못 하면 2다.
+`tools/values-diff`는 다음 셋 중 하나라도 있으면 실패한다(종료 코드 1). 검사 자체를 못 하면 2다. CI는 빌드한 실행 파일을 돌려 두 코드가 그대로 보인다. `go run`은 0이 아닌 종료 코드를 모두 1로 바꾸고 2는 stderr의 `exit status 2`로만 남긴다.
 
 - `values-company.yaml`과 `values-local.yaml` 가운데 한쪽에만 있는 키. `null`은 없는 키로 본다
 - `values-diff-allow.yaml`의 `values` 절에 없는데 값이 다른 키
 - 두 렌더링의 kind·이름 목록 차이
+
+키 경로는 점으로 나눈다. 키 안의 점은 `\.`, 역슬래시는 `\\`로 출력한다(`{"a.b": 1}`은 `a\.b`, `{a: {b: 1}}`은 `a.b`). 점이 든 키는 `values-diff-allow.yaml`에 이름으로 적을 수 없고 `*`로만 맞는다.
 
 ## Helm과 Compose 일치 검사
 
