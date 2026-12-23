@@ -169,9 +169,16 @@ admin() { local db=$1; shift; dc exec -T -u postgres "$db-pg" psql -XAtq -v ON_E
 compose_starts() {
   GOARCH=$(docker version -f '{{.Server.Arch}}') CGO_ENABLED=0 GOOS=linux \
     go build -trimpath -o "$tmp/bot-migrate" ./tools/migrate || return 1
-  up pgbouncer &&
+  # 백업 저장소가 없으면 archive-push가 실패하고, 컨테이너의 1번 프로세스인 Postgres가 고아가 된 그 프로세스의
+  # 종료 코드를 자기 자식의 비정상 종료로 보고 모든 세션을 끊음. 그래서 백업 서비스까지 띄우고 아카이브를 기다림
+  up pgbouncer runtime-pg-backup ontology-pg-backup &&
+    wait_until 180 "runtime WAL 아카이브" archives runtime && wait_until 180 "ontology WAL 아카이브" archives ontology &&
     # 문장을 모두 남기는 서버에서도 비밀번호가 로그에 없어야 함
     admin runtime -c "ALTER SYSTEM SET log_statement = 'ddl'" -c 'SELECT pg_reload_conf()'
+}
+
+archives() {
+  [ "$(admin "$1" -c "SELECT last_archived_time > coalesce(last_failed_time, '-infinity') FROM pg_stat_archiver" 2>/dev/null)" = t ]
 }
 
 # migrate <DB> <서비스> <호스트> <sslmode>
@@ -330,13 +337,13 @@ emergency_expires_and_is_recorded() {
     refuses 'permission denied to set parameter' emergency "$role" "SET log_statement = 'none'" &&
     refuses 'permission denied' emergency "$role" "ALTER ROLE $role VALID UNTIL 'infinity'" &&
     refuses 'no encryption' emergency "$role" 'SELECT 1' disable || return 1
-  emergency "$role" 'SELECT pg_sleep(300)' >"$tmp/session" 2>&1 &
+  emergency "$role" 'SELECT pg_sleep(120)' >"$tmp/session" 2>&1 &
   session=$!
   wait_until 90 "기한이 지난 뒤 회수" no_emergency_role || { cat "$tmp/emergency.log"; return 1; }
   wait "$emergency_pid" || { cat "$tmp/emergency.log"; return 1; }
   emergency_pid=
   if wait "$session"; then echo "세션이 끊기지 않음"; return 1; fi
-  grep -qF 'terminating connection' "$tmp/session" || { cat "$tmp/session"; return 1; }
+  grep -qF 'terminating connection due to administrator command' "$tmp/session" || { cat "$tmp/session"; return 1; }
   [ ! -e "$tmp/emergency" ] || { echo "비밀번호 파일이 남음"; return 1; }
   is runtime "$(admin runtime -c "SELECT tableowner FROM pg_tables WHERE tablename = 'left_behind'")" || return 1
   log=$(dc logs --no-log-prefix runtime-pg 2>&1)
