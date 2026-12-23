@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # kind에서 백업까지 켠 CNPG를 띄우는 공용 함수. tests/cnpg-failover.sh, tests/cnpg-pitr.sh가 읽음
 # 부르는 쪽이 chart, ns, tmp, kind_name, KUBECONFIG를 정함
+# shellcheck disable=SC2016,SC2154
 
 prometheus=docker.io/prom/prometheus
 prometheus_tag=v3.17.0

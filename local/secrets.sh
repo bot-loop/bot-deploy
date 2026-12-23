@@ -120,7 +120,7 @@ seaweedfs_config() {
 
 # .env의 값을 $work/<Secret>/<키> 파일로 만듦. 빠진 키가 하나라도 있으면 아무것도 내보내지 않음
 stage() {
-  local secret key var derive by missing=() ak sk backup_ak= backup_sk=
+  local secret key var derive by missing=() ak sk backup_ak="" backup_sk=""
   load_env
   while IFS='|' read -r secret key var derive by; do
     [ -n "$var" ] || continue

@@ -306,7 +306,7 @@ create_cluster() {
   preload_images cloudnative-pg plugin-barman-cloud plugin-barman-cloud-sidecar postgresql seaweedfs || return 1
   install_cert_manager && install_chart cloudnative-pg && install_chart plugin-barman-cloud || return 1
   # 운영의 저장소는 클러스터 밖에 있어 Postgres 노드의 장애에 걸리지 않음
-  store_node_selector=node-role.kubernetes.io/control-plane
+  store_node_selector="node-role.kubernetes.io/control-plane"
   apply_secrets && apply_object_store || return 1
 
   # 인스턴스 수와 복제 설정은 사내 값 그대로, 디스크와 자원만 kind에 맞춤

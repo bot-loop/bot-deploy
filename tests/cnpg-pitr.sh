@@ -345,7 +345,7 @@ metric() { awk -v m="cnpg_pg_stat_archiver_$1" '$1 == m {printf "%d\n", $2}' "$t
 # archive_metric <지표> <비교> <값>
 archive_metric() {
   local got
-  scrape 2>/dev/null && got=$(metric "$1") && [ -n "$got" ] && [ "$got" "$2" "$3" ]
+  scrape 2>/dev/null && got=$(metric "$1") && [ -n "$got" ] && test "$got" "$2" "$3"
 }
 
 # alert_state <fires|quiet> <경보> <나이 값> <평가 시각>: 나이가 그 값에 머문 주 서버 하나로 규칙을 평가
