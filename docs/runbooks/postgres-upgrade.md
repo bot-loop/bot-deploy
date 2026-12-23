@@ -53,7 +53,7 @@ docs/runbooks/postgres-upgrade.sh finish langfuse-pg langfuse-pg.record
 | 리허설의 쓰기 중단 | 85초. 새 주 서버 접속까지 43초, 첫 동기 대기까지 66초 | 4초 |
 | 되돌리기 | 새 버전이 쓰기 시작하면 직전 백업에서 복구 | 전환하기 전까지는 옛 클러스터가 그대로 |
 | 디스크 | 지금 볼륨 안에서 | 한 벌 더 |
-| 옮기지 않는 것 | 없음 | DDL, 시퀀스 값, 큰 객체, `GRANT`, 앱 비밀번호 |
+| 옮기지 않는 것 | 없음 | DDL, 시퀀스 값, 큰 객체, 로그인 역할과 `GRANT`, 앱 비밀번호 |
 | 전환 뒤 | 이름과 접속 정보가 그대로 | 클러스터 이름이 `<클러스터>-next`가 되어 접속 대상, 인증서, 백업 예약, 네트워크 정책을 함께 바꿔야 함 |
 
 첫 대기를 기다리는 이유: 동기 복제가 `dataDurability: required`라 대기가 하나도 없으면 커밋이 끝나지 않음. CNPG는 메이저를 올린 뒤 대기의 볼륨을 지우고 새로 복제함.
@@ -80,7 +80,7 @@ docs/runbooks/postgres-upgrade.sh finish langfuse-pg langfuse-pg.record
    docs/runbooks/postgres-upgrade.sh backup runtime-pg
    ```
 
-3. 그 클러스터에 쓰는 서비스를 모두 0으로 줄임. 행 수를 똑같이 맞춰 보므로 쓰는 서비스가 남으면 `finish`가 실패함. `<클러스터>-heartbeat`는 행을 고치기만 해서 그대로 둠
+3. 그 클러스터에 쓰는 서비스를 모두 0으로 줄임. 마이그레이션 Job과 비상 접속도 없어야 함. 행 수를 똑같이 맞춰 보므로 쓰는 서비스가 남으면 `finish`가 실패함. `<클러스터>-heartbeat`는 행을 고치기만 해서 그대로 둠
 
    ```sh
    kubectl -n bot-platform exec -c postgres <주 서버 파드> -- psql -c \
@@ -179,15 +179,16 @@ docs/runbooks/postgres-upgrade.sh record runtime-pg-restore
    docs/runbooks/postgres-upgrade.sh compare origin.record next.record
    ```
 
-5. 역할과 `GRANT`를 다시 적용하고 서비스를 `runtime-pg-next-rw`와 `runtime-pg-next-app`으로 돌려 켬
-6. 구독을 발행보다 먼저 지움. 순서를 바꾸거나 구독을 남기면 옛 클러스터의 복제 슬롯이 WAL을 붙잡음
+5. [서비스 역할](../design/roles.md)을 새 클러스터에 만들고 권한을 다시 줌. 차트의 `DatabaseRole`은 `runtime-pg`를 가리키므로 `runtime-pg-next`로 바꾼 것을 따로 적용하고, 권한은 `bot-migrate up`을 새 클러스터에 실행해 줌. 역할을 옮기는 이 단계는 리허설하지 않음
+6. 서비스의 접속 대상과 Secret을 새 클러스터로 바꿔 켬
+7. 구독을 발행보다 먼저 지움. 순서를 바꾸거나 구독을 남기면 옛 클러스터의 복제 슬롯이 WAL을 붙잡음
 
    ```sh
    kubectl -n bot-platform delete subscription runtime-pg-next
    kubectl -n bot-platform delete publication runtime-pg-next
    ```
 
-- 그만두려면 6을 실행하고 `runtime-pg-next`를 지운 뒤 `ALTER ROLE runtime NOREPLICATION`
+- 그만두려면 7을 실행하고 `runtime-pg-next`를 지운 뒤 `ALTER ROLE runtime NOREPLICATION`
 
 ## 확장 모듈 호환 목록
 

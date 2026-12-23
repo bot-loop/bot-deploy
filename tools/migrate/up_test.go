@@ -27,14 +27,14 @@ type testDB struct {
 // newDB는 tests/migrate.sh가 준 접속 정보(superuser가 아닌 CREATEDB 역할)로 빈 DB를 만듦
 func newDB(t *testing.T) testDB {
 	t.Helper()
-	for _, key := range []string{"PGHOST", "PGPORT", "PGUSER", "MIGRATE_PASSWORD_FILE"} {
+	for _, key := range []string{"PGHOST", "PGPORT", "PGUSER", "PGSSLROOTCERT", "MIGRATE_PASSWORD_FILE"} {
 		if os.Getenv(key) == "" {
 			t.Fatalf("%s가 비어 있음. tests/migrate.sh로 실행", key)
 		}
 	}
 	t.Setenv("MIGRATE_SERVICE", "example")
 	t.Setenv("MIGRATE_RELEASE", "example:v1")
-	t.Setenv("PGSSLMODE", "prefer")
+	t.Setenv("PGSSLMODE", "verify-full")
 	t.Setenv("PGDATABASE", "postgres")
 	d := testDB{T: t}
 	admin := d.connect()

@@ -64,7 +64,7 @@ has_san() {
 
 renders_same_certificates() {
   render company && render local || return 1
-  [ "$(cert_names local | wc -l)" -eq 7 ] || fail "인증서가 7개가 아님: $(cert_names local)" || return 1
+  [ "$(cert_names local | wc -l)" -eq 8 ] || fail "인증서가 8개가 아님: $(cert_names local)" || return 1
   diff <(yq -N 'select(.kind == "Certificate") | del(.spec.issuerRef.name)' "$tmp/company.yaml") \
     <(yq -N 'select(.kind == "Certificate") | del(.spec.issuerRef.name)' "$tmp/local.yaml")
 }
@@ -170,7 +170,7 @@ compose_issue_replaces_only_failing() {
   cp -R "$tmp/compose" "$tmp/reissue"
   rm "$tmp/reissue/temporal-web-tls/tls.key"
   "$certs" issue "$tmp/reissue" >"$tmp/issued" || return 1
-  if [ "$(grep -c '^유지 ' "$tmp/issued")" -ne 6 ] || ! grep -qx '발급 temporal-web-tls' "$tmp/issued"; then
+  if [ "$(grep -c '^유지 ' "$tmp/issued")" -ne 7 ] || ! grep -qx '발급 temporal-web-tls' "$tmp/issued"; then
     cat "$tmp/issued"
     return 1
   fi

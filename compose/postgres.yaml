@@ -25,6 +25,16 @@ x-server: &server
     # 빈 볼륨을 복구할 때 원격 저장소를 읽음
     backup-relay: {condition: service_healthy}
 
+# 배포할 때마다 역할과 비밀번호를 맞춤
+x-roles: &roles
+  <<: *postgres
+  entrypoint: [/usr/local/bin/bot-postgres-roles]
+  restart: "no"
+  cap_add: [DAC_OVERRIDE, SETGID, SETUID]
+  # 유닉스 소켓만 씀
+  network_mode: none
+  deploy: {resources: {limits: {cpus: "0.25", memory: 64M, pids: 32}}}
+
 x-backup: &backup
   <<: *postgres
   entrypoint: [/usr/local/bin/pg-ops]
@@ -98,11 +108,13 @@ services:
 
   runtime-pg:
     <<: *server
-    labels: {bot-platform.config: "5f2e273fa67b"}
+    labels: {bot-platform.config: "64d34805f659"}
     environment:
       <<: *environment
       PG_ROLE: runtime
       PG_DATABASES: runtime
+      PG_OWNER_CONNECTION: hostssl
+      PG_SERVICE_ROLES: bot_approval,bot_runtime
       PG_INIT: ${PG_INIT:?}
     command:
       - -clisten_addresses=*
@@ -139,6 +151,24 @@ services:
       resources:
         limits: {cpus: "${RUNTIME_PG_CPUS:?}", memory: "${RUNTIME_PG_MEMORY:?}", pids: 512}
 
+  runtime-pg-roles:
+    <<: *roles
+    labels: {bot-platform.config: "9b40ad25f467"}
+    environment: {PG_ROLE: runtime}
+    configs:
+      - {source: postgres-roles, target: /usr/local/bin/bot-postgres-roles}
+      - {source: postgres-lib, target: /usr/local/lib/bot-postgres.sh}
+      - {source: runtime-roles-sql, target: /etc/bot-postgres/roles/runtime.sql}
+      - {source: roles-session-sql, target: /etc/bot-postgres/roles/session.sql}
+      - {source: roles-login-sql, target: /etc/bot-postgres/roles/login.sql}
+    secrets:
+      - {source: runtime-pg-app-password, target: role-runtime}
+      - {source: bot-approval-db-password, target: role-bot_approval}
+      - {source: bot-runtime-db-password, target: role-bot_runtime}
+    volumes: ["runtime-pg-socket:/var/run/postgresql"]
+    depends_on:
+      runtime-pg: {condition: service_healthy}
+
   runtime-pg-backup:
     <<: *backup
     labels: {bot-platform.config: "b7cb78a4fdb8"}
@@ -167,11 +197,13 @@ services:
 
   ontology-pg:
     <<: *server
-    labels: {bot-platform.config: "5f2e273fa67b"}
+    labels: {bot-platform.config: "64d34805f659"}
     environment:
       <<: *environment
       PG_ROLE: ontology
       PG_DATABASES: ontology
+      PG_OWNER_CONNECTION: hostssl
+      PG_SERVICE_ROLES: ontology_analyst,ontology_api,ontology_derive,ontology_sync
       PG_INIT: ${PG_INIT:?}
     command:
       - -clisten_addresses=*
@@ -208,6 +240,27 @@ services:
       resources:
         limits: {cpus: "${ONTOLOGY_PG_CPUS:?}", memory: "${ONTOLOGY_PG_MEMORY:?}", pids: 512}
 
+  ontology-pg-roles:
+    <<: *roles
+    labels: {bot-platform.config: "7062f1678c74"}
+    environment: {PG_ROLE: ontology}
+    configs:
+      - {source: postgres-roles, target: /usr/local/bin/bot-postgres-roles}
+      - {source: postgres-lib, target: /usr/local/lib/bot-postgres.sh}
+      - {source: ontology-roles-sql, target: /etc/bot-postgres/roles/ontology.sql}
+      - {source: roles-session-sql, target: /etc/bot-postgres/roles/session.sql}
+      - {source: roles-login-sql, target: /etc/bot-postgres/roles/login.sql}
+      - {source: roles-member-sql, target: /etc/bot-postgres/roles/member.sql}
+    secrets:
+      - {source: ontology-pg-app-password, target: role-ontology}
+      - {source: ontology-analyst-db-password, target: role-ontology_analyst}
+      - {source: ontology-api-db-password, target: role-ontology_api}
+      - {source: ontology-derive-db-password, target: role-ontology_derive}
+      - {source: ontology-sync-db-password, target: role-ontology_sync}
+    volumes: ["ontology-pg-socket:/var/run/postgresql"]
+    depends_on:
+      ontology-pg: {condition: service_healthy}
+
   ontology-pg-backup:
     <<: *backup
     labels: {bot-platform.config: "b7cb78a4fdb8"}
@@ -236,11 +289,14 @@ services:
 
   temporal-pg:
     <<: *server
-    labels: {bot-platform.config: "5f2e273fa67b"}
+    labels: {bot-platform.config: "64d34805f659"}
     environment:
       <<: *environment
       PG_ROLE: temporal
       PG_DATABASES: temporal temporal_visibility
+      # 클라이언트가 아직 평문으로 접속함(#21)
+      PG_OWNER_CONNECTION: host
+      PG_SERVICE_ROLES: ""
       PG_INIT: ${PG_INIT:?}
     command:
       - -clisten_addresses=*
@@ -305,11 +361,14 @@ services:
 
   langfuse-pg:
     <<: *server
-    labels: {bot-platform.config: "5f2e273fa67b"}
+    labels: {bot-platform.config: "64d34805f659"}
     environment:
       <<: *environment
       PG_ROLE: langfuse
       PG_DATABASES: langfuse
+      # 클라이언트가 아직 평문으로 접속함(#21)
+      PG_OWNER_CONNECTION: host
+      PG_SERVICE_ROLES: ""
       PG_INIT: ${PG_INIT:?}
     command:
       - -clisten_addresses=*
@@ -379,6 +438,18 @@ configs:
     file: postgres/lib.sh
   postgres-ops:
     file: postgres/ops.sh
+  postgres-roles:
+    file: postgres/roles.sh
+  roles-session-sql:
+    file: ../sql/roles/create/session.sql
+  roles-login-sql:
+    file: ../sql/roles/create/login.sql
+  roles-member-sql:
+    file: ../sql/roles/create/member.sql
+  runtime-roles-sql:
+    file: ../sql/roles/create/runtime.sql
+  ontology-roles-sql:
+    file: ../sql/roles/create/ontology.sql
   backup-relay-config:
     file: postgres/backup-relay.cfg
   backup-relay-entrypoint:
@@ -393,6 +464,18 @@ secrets:
     file: ${BOT_SECRETS_DIR:?}/temporal-pg-app/password
   langfuse-pg-app-password:
     file: ${BOT_SECRETS_DIR:?}/langfuse-pg-app/password
+  bot-approval-db-password:
+    file: ${BOT_SECRETS_DIR:?}/bot-approval-db/password
+  bot-runtime-db-password:
+    file: ${BOT_SECRETS_DIR:?}/bot-runtime-db/password
+  ontology-analyst-db-password:
+    file: ${BOT_SECRETS_DIR:?}/ontology-analyst-db/password
+  ontology-api-db-password:
+    file: ${BOT_SECRETS_DIR:?}/ontology-api-db/password
+  ontology-derive-db-password:
+    file: ${BOT_SECRETS_DIR:?}/ontology-derive-db/password
+  ontology-sync-db-password:
+    file: ${BOT_SECRETS_DIR:?}/ontology-sync-db/password
   runtime-pg-server-tls-crt:
     file: ${BOT_SECRETS_DIR:?}/runtime-pg-server-tls/tls.crt
   runtime-pg-server-tls-key:
