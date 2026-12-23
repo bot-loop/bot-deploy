@@ -19,13 +19,15 @@
 | `temporal-internode-tls` | `temporal-internode` | 서버, 클라이언트 | Temporal 서버 |
 | `temporal-frontend-tls` | `temporal-frontend` | 서버, 클라이언트 | Temporal frontend, admin-tools |
 | `temporal-web-tls` | `temporal-web` | 클라이언트 | Temporal UI |
-| `<클러스터>-pg-server-tls` | `<클러스터>-pg-rw`, `-r`, `-ro` | 서버 | CNPG `Cluster` 넷(`runtime`, `ontology`, `temporal`, `langfuse`). `Cluster` 템플릿(#19)이 연결해야 적용됨 |
+| `<클러스터>-pg-server-tls` | `<클러스터>-pg-rw`, `-r`, `-ro` | 서버 | CNPG `Cluster` 넷(`runtime`, `ontology`, `temporal`, `langfuse`). `temporal`의 CA는 Temporal 서버와 스키마 Job도 읽음 |
 
 - SAN: 접속 이름마다 `<이름>`, `<이름>.<네임스페이스>`, `.svc`, `.svc.cluster.local`
 - 키: ECDSA P-256. 갱신 때마다 새 키
 - 유효 90일, 만료 30일 전 갱신
 
 - 웹훅 도메인의 `edge-tls`는 이 목록 밖. 도메인이 대상마다 달라 `templates/ingress/ingress.yaml`과 `compose/proxy/cert.sh`가 만듦([웹훅 인바운드](ingress.md#인증서))
+
+- 복제용 `<클러스터>-pg-replication-tls`와 그 CA도 이 목록 밖. 클러스터마다 다른 CA가 발급하고 Compose는 비밀번호로 복제함([Postgres 구성](postgres.md#cloudnativepg의-인증서와-접속-규칙))
 
 ## 만료 경보
 
@@ -48,4 +50,4 @@ compose/tls/certs.sh check <디렉터리>
 
 - OpenSearch 데모 인증서 교체([우산 차트 계약](tasks/dp-umbrella.md))
 - Langfuse, ClickHouse, OTel Collector, OpenSearch 구간의 TLS
-- Temporal mTLS와 Postgres TLS의 실제 접속 확인
+- Temporal mTLS의 실제 접속 확인. Postgres는 `tests/pg-security.sh`가 확인

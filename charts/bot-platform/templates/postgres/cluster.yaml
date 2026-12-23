@@ -45,8 +45,13 @@ spec:
     size: {{ $c.walStorageSize }}
   resources:
     {{- toYaml $c.resources | nindent 4 }}
+  certificates:
+    {{- include "bot-platform.pg-security.certificates" $key | nindent 4 }}
   postgresql:
+    pg_hba:
+      {{- include "bot-platform.pg-security.hba" $key | nindent 6 }}
     parameters:
+      {{- include "bot-platform.pg-security.parameters" $key | nindent 6 }}
       # 복제 슬롯이 붙잡는 WAL은 WAL 볼륨의 절반까지
       {{- $unit := dict "Mi" 1 "Gi" 1024 "Ti" 1048576 }}
       max_slot_wal_keep_size: {{ printf "%dMB" (div (mul (atoi (regexFind "^[0-9]+" $c.walStorageSize)) (get $unit (regexFind "[A-Za-z]+$" $c.walStorageSize))) 2) | quote }}

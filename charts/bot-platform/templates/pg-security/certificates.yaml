@@ -1,0 +1,68 @@
+# 복제 인증서의 발급자. 플랫폼 CA와 나눠야 다른 용도로 발급한 인증서나 다른 클러스터의 인증서로 복제에 접속하지 못함
+{{- if .Values.tags.data }}
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: pg-selfsigned
+  namespace: {{ .Release.Namespace }}
+spec:
+  selfSigned: {}
+{{- range $key, $_ := .Values.postgres.clusters }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $key }}-pg-client-ca
+  namespace: {{ $.Release.Namespace }}
+spec:
+  secretName: {{ $key }}-pg-client-ca
+  isCA: true
+  commonName: {{ $key }}-pg-client-ca
+  duration: 43800h
+  # 새 CA가 나온 뒤 복제 인증서가 90일 안에 새 CA로 바뀜
+  renewBefore: 4320h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    # 키가 같아야 옛 CA로 발급한 복제 인증서가 새 CA로도 검증됨
+    rotationPolicy: Never
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: pg-selfsigned
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $key }}-pg-client-ca
+  namespace: {{ $.Release.Namespace }}
+spec:
+  ca:
+    secretName: {{ $key }}-pg-client-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $key }}-pg-replication-tls
+  namespace: {{ $.Release.Namespace }}
+spec:
+  secretName: {{ $key }}-pg-replication-tls
+  # CNPG는 이 라벨이 있는 Secret의 변경만 다시 읽음
+  secretTemplate:
+    labels:
+      cnpg.io/reload: ""
+  # CNPG의 복제 역할 이름
+  commonName: streaming_replica
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages: [client auth]
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: {{ $key }}-pg-client-ca
+{{- end }}
+{{- end }}

@@ -98,7 +98,7 @@ services:
 
   runtime-pg:
     <<: *server
-    labels: {bot-platform.config: "5f2e273fa67b"}
+    labels: {bot-platform.config: "caf51e2f001e"}
     environment:
       <<: *environment
       PG_ROLE: runtime
@@ -167,7 +167,7 @@ services:
 
   ontology-pg:
     <<: *server
-    labels: {bot-platform.config: "5f2e273fa67b"}
+    labels: {bot-platform.config: "caf51e2f001e"}
     environment:
       <<: *environment
       PG_ROLE: ontology
@@ -236,7 +236,7 @@ services:
 
   temporal-pg:
     <<: *server
-    labels: {bot-platform.config: "5f2e273fa67b"}
+    labels: {bot-platform.config: "caf51e2f001e"}
     environment:
       <<: *environment
       PG_ROLE: temporal
@@ -305,7 +305,7 @@ services:
 
   langfuse-pg:
     <<: *server
-    labels: {bot-platform.config: "5f2e273fa67b"}
+    labels: {bot-platform.config: "caf51e2f001e"}
     environment:
       <<: *environment
       PG_ROLE: langfuse

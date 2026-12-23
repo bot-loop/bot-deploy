@@ -61,7 +61,7 @@ helm upgrade bot-platform "$chart" -n "$ns" -f values-local.yaml --set postgres.
 k wait cluster --all --for=condition=Ready --timeout=8m || die "Postgres와 복제"
 k wait clickhousecluster,keepercluster --all --for=condition=Ready --timeout=5m || die "ClickHouse"
 k wait job -l app.kubernetes.io/name=temporal --for=condition=Complete --timeout=5m || die "Temporal 스키마"
-for name in $(k get deployment,statefulset -o name); do
+for name in $(k get deployment,statefulset,daemonset -o name); do
   k rollout status "$name" --timeout=8m || die "$name"
 done
 echo "ok 모든 구성요소가 준비됨"

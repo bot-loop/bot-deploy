@@ -159,11 +159,43 @@
 
 ## 보안
 
-- 연결: `hostssl`만 허용, `scram-sha-256`, 클라이언트 `sslmode=verify-full`. C는 서버 TLS와 복제 접속의 `hostssl`까지이고, 앱 접속을 `hostssl`로 바꾸는 것은 클라이언트 설정과 함께 #24에서. 인증서 유효 90일, 만료 14일 전 경보
+- 연결: `hostssl`만 허용, `scram-sha-256`, 클라이언트 `sslmode=verify-full`. C는 서버 TLS와 복제 접속의 `hostssl`까지이고, 앱 접속을 `hostssl`로 바꾸는 것은 클라이언트 설정과 함께 #24에서. Temporal은 두 대상 모두 `verify-full`로 접속. 인증서 유효 90일, 만료 14일 전 경보
 - 역할: 서비스마다 로그인 역할 하나, 객체·열 단위 `GRANT`. DDL은 마이그레이션 역할만. 마이그레이션 역할은 DB 소유자(`runtime`, `ontology`)이고 superuser가 아니며 서비스는 이 역할로 접속하지 않는다([마이그레이션 계약](tasks/dp-migrate.md)). 액션 기록 표는 어떤 서비스 역할에도 `UPDATE`, `DELETE`를 주지 않는다
-- 감사: pgAudit `pgaudit.log = 'ddl, role'`, 액션 기록 표는 객체 감사. 로그는 DB 서버 밖으로 보내 13개월 보관한다
+- 감사: pgAudit `pgaudit.log = 'ddl, role'`, 액션 기록 표는 객체 감사. 로그는 DB 서버 밖으로 보내 13개월 보관한다([감사 로그](#감사-로그))
 - 비상 접속: 시간 제한 역할을 두 사람 승인으로 발급하고 세션을 기록한다
 - 비밀값: A는 Secret, C는 권한 0600 파일을 읽기 전용으로 붙인다
+
+### CloudNativePG의 인증서와 접속 규칙
+
+템플릿은 `charts/bot-platform/templates/pg-security/`, `Cluster`에 붙는 값은 그 폴더의 `_helpers.tpl`.
+
+| 값 | Secret | 발급자 |
+|---|---|---|
+| `serverTLSSecret`, `serverCASecret` | `<클러스터>-pg-server-tls` | `tls.clusterIssuer` |
+| `replicationTLSSecret`, `clientCASecret` | `<클러스터>-pg-replication-tls`(CN `streaming_replica`) | 클러스터마다 따로 둔 `<클러스터>-pg-client-ca` |
+
+- 복제용 CA를 플랫폼 CA와 나눔. Postgres는 `clientCASecret`의 CA가 서명한 CN만 보고 복제를 허용하므로, 플랫폼 CA를 넣으면 다른 용도로 발급한 `CN=streaming_replica` 인증서로 데이터 전체를 복제할 수 있음
+- CA 키는 `<클러스터>-pg-client-ca`에만 있고 `Cluster`는 이 Secret을 읽지 않음. 그래서 CNPG가 클라이언트 인증서를 대신 발급하는 기능(`kubectl cnpg certificate`, `DatabaseRole`의 `clientCertificate`, `Pooler`의 자동 인증서)은 쓸 수 없음. `Pooler`(#25)는 이 CA의 `Issuer`로 인증서를 따로 발급
+- CA는 5년, 갱신해도 키가 같아 옛 CA로 발급한 복제 인증서가 그대로 통함. CA 키를 바꾸려면 `<클러스터>-pg-client-ca` Secret을 지우고 복제 인증서를 다시 발급. 그동안 복제가 끊길 수 있음
+- CNPG는 사용자 규칙 뒤에 `host all all all scram-sha-256`을 붙임. `pg_hba`의 마지막 `host all all all reject`가 없으면 평문 접속이 통과
+- Langfuse(Prisma)는 TLS로 접속하지만 서버 인증서를 검증하지 않음(기본값 `sslmode=prefer`)
+
+### 감사 로그
+
+- 비밀번호: `CREATE ROLE`, `ALTER ROLE`의 비밀번호는 pgAudit이 `<REDACTED>`로 바꿈
+- 액션 기록 표: `ontology`의 로그인할 수 없는 역할 `action_audit`이 `pgaudit.role`. 표를 만드는 마이그레이션이 다음 구문을 함께 실행해야 그 표의 쓰기가 남음. Compose의 `ontology-pg`에도 같은 역할이 있음
+
+```sql
+GRANT INSERT, UPDATE, DELETE ON <표> TO action_audit;
+```
+
+- 수집: 노드마다 `pg-audit` 파드(OpenTelemetry Collector)가 `/var/log/pods`에서 Postgres 로그의 pgAudit 기록만 골라 OpenSearch의 월별 색인 `pg-audit-YYYY.MM`(UTC)에 넣음
+- 보관: 월별 색인을 만든 지 428일 뒤 삭제. 월말 기록도 13개월(최대 397일)을 채우도록 31일을 더함
+- OpenSearch가 멈추면 읽기를 멈추고 기다렸다가 이어서 보냄. 읽은 위치는 노드의 `/var/lib/<네임스페이스>/pg-audit`에 저장. 다시 보낼 때 같은 기록이 두 번 들어갈 수 있음
+- 유실되는 경우: 전송이 밀린 동안 노드가 사라지거나, 파드가 지워지거나, kubelet이 로그 파일을 압축·삭제할 때(기본 10MiB 다섯 개)
+- `/var/log/pods`를 `hostPath`로 붙이고 root로 읽으므로 Pod Security `restricted`나 `baseline`을 강제하는 네임스페이스에서는 뜨지 않음. 권한은 모두 버리고 루트 파일 시스템은 읽기 전용
+- OpenSearch의 `admin`으로 씀. 이 비밀번호를 아는 사람은 감사 기록을 지울 수 있음. 쓰기만 하는 계정과 지울 수 없는 사본은 아직 없음
+- Compose에는 수집기가 없음. pgAudit 기록은 컨테이너 로그에만 남음(10MiB 다섯 개)
 
 ## 업그레이드
 

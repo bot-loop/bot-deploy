@@ -33,6 +33,9 @@ serve() {
   if [ "$PG_PEER" != none ]; then
     set -- -c "primary_conninfo=$peer" -c wal_keep_size=1GB "$@"
   fi
+  if [ "$PG_ROLE" = ontology ]; then
+    set -- -c pgaudit.role=action_audit "$@"
+  fi
   exec setpriv --reuid=postgres --regid=postgres --init-groups postgres -D "$dir" \
     -c ssl=on -c "ssl_cert_file=$run/tls.crt" -c "ssl_key_file=$run/tls.key" \
     -c archive_mode=on -c archive_timeout=60 \
@@ -60,6 +63,10 @@ CREATE TABLE ops.heartbeat (one boolean PRIMARY KEY DEFAULT true CHECK (one), at
 INSERT INTO ops.heartbeat (at) VALUES (clock_timestamp());
 SQL
   unset PG_APP_PASSWORD PG_STANDBY_PASSWORD
+  # 이 역할에 GRANT한 표의 쓰기만 객체 감사 대상이 됨(docs/design/postgres.md 「보안」)
+  if [ "$PG_ROLE" = ontology ]; then
+    as_postgres psql -v ON_ERROR_STOP=1 -d postgres -c 'CREATE ROLE action_audit NOLOGIN'
+  fi
   for db in $PG_DATABASES; do
     as_postgres psql -v ON_ERROR_STOP=1 -v role="$PG_ROLE" -v db="$db" -d postgres <<'SQL'
 CREATE DATABASE :"db" OWNER :"role";

@@ -124,6 +124,7 @@
 | `temporal.schema.useHelmHooks` | `false` | 위 결정 |
 | `otel-collector.mode` | `deployment` | 차트 필수값 |
 | `langfuse.langfuse.features.telemetryEnabled` | `false` | 외부로 사용 통계를 보내지 않음 |
+| 두 datastore의 `sql.tls` | `enabled`·`enableHostVerification` `true`, `caFile` `/etc/temporal/tls/postgres/ca.crt` | Postgres가 평문을 거부. 다른 값은 스키마가 거부 |
 | `langfuse.postgresql` | `deploy` `false`, `host` `langfuse-pg-rw`, `auth.username`·`auth.database` `langfuse`, `auth.existingSecret` `langfuse-pg-app`, `auth.secretKeys.userPasswordKey` `password` | CNPG 사용 |
 | `langfuse.clickhouse.crdCheck` | `false` | 클러스터 없는 렌더링 |
 | `opensearch.majorVersion` | `"3"` | 다이제스트 태그 허용 |

@@ -54,6 +54,10 @@ MTLS_PATHS = [
     "temporal.server.tls.frontend.requireClientAuth",
     "temporal.web.tls.enabled",
     "temporal.web.tls.enableHostVerification",
+    "temporal.server.config.persistence.datastores.default.sql.tls.enabled",
+    "temporal.server.config.persistence.datastores.default.sql.tls.enableHostVerification",
+    "temporal.server.config.persistence.datastores.visibility.sql.tls.enabled",
+    "temporal.server.config.persistence.datastores.visibility.sql.tls.enableHostVerification",
 ]
 # 하위 차트가 server.tls에서 만든 설정 위에 덮어쓰는 값. 안전한 값과 빈 객체도 거부
 RAW_TLS_VALUES = [

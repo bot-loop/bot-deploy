@@ -20,6 +20,9 @@ services:
       SQL_PORT: "5432"
       SQL_USER: temporal
       SQL_PASSWORD: ""
+      SQL_TLS: "true"
+      SQL_TLS_CA_FILE: /etc/temporal/tls/postgres/ca.crt
+      SQL_TLS_DISABLE_HOST_VERIFICATION: "false"
     command:
       - sh
       - -euc
@@ -31,7 +34,10 @@ services:
           SQL_DATABASE=$$db temporal-sql-tool setup-schema -v 0.0
           SQL_DATABASE=$$db temporal-sql-tool update-schema --schema-dir "/etc/temporal/schema/postgresql/v12/$$dir/versioned"
         done
-    secrets: [temporal-pg-app-password]
+    secrets:
+      - temporal-pg-app-password
+      # DB 서버 인증서의 CA. 모든 인증서의 ca.crt가 같고 이 파일은 컨테이너 사용자가 읽을 수 있음
+      - {source: temporal-frontend-tls-ca, target: /etc/temporal/tls/postgres/ca.crt}
     depends_on:
       temporal-pg: {condition: service_healthy}
       secrets-owner: {condition: service_completed_successfully}
@@ -41,7 +47,7 @@ services:
   # Authorizer가 없는 서버 이미지. #34가 끝나기 전에는 사내에 배포하지 않음(ADR-0005)
   temporal:
     <<: *common
-    labels: {bot-platform.config: "c7f633a7487f"}
+    labels: {bot-platform.config: "fe446d0708c9"}
     image: docker.io/temporalio/server:1.33.0@sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518
     environment:
       POD_IP: ""
@@ -70,6 +76,7 @@ services:
       - {source: temporal-frontend-tls-crt, target: /etc/temporal/tls/frontend/tls.crt}
       - {source: temporal-frontend-tls-key, target: /etc/temporal/tls/frontend/tls.key}
       - {source: temporal-frontend-tls-ca, target: /etc/temporal/tls/frontend/ca.crt}
+      - {source: temporal-frontend-tls-ca, target: /etc/temporal/tls/postgres/ca.crt}
     depends_on:
       temporal-pg: {condition: service_healthy}
       temporal-schema: {condition: service_completed_successfully}
@@ -173,6 +180,10 @@ configs:
               maxIdleConns: 10
               password: {{ env "TEMPORAL_DEFAULT_STORE_PASSWORD" | quote }}
               pluginName: postgres12
+              tls:
+                caFile: /etc/temporal/tls/postgres/ca.crt
+                enableHostVerification: true
+                enabled: true
               user: temporal
           visibility:
             sql:
@@ -184,6 +195,10 @@ configs:
               maxIdleConns: 10
               password: {{ env "TEMPORAL_VISIBILITY_STORE_PASSWORD" | quote }}
               pluginName: postgres12
+              tls:
+                caFile: /etc/temporal/tls/postgres/ca.crt
+                enableHostVerification: true
+                enabled: true
               user: temporal
         defaultStore: default
         numHistoryShards: 512
