@@ -59,3 +59,11 @@
 - `kubectl -n bot-platform get backup -l cnpg.io/scheduled-backup=runtime-pg-snapshot`에서 목표 시각보다 앞서 끝난 것을 고름
 - 3의 결과를 파일로 받아 `spec.bootstrap.recovery`에 `volumeSnapshots.storage: {name: <VolumeSnapshot 이름>, kind: VolumeSnapshot, apiGroup: snapshot.storage.k8s.io}`를 더함. `source`는 그대로 둠
 - CSI 스냅샷이 되는 클러스터가 없어 돌려 보지 못함
+
+## 리허설 기록
+
+| 날짜 | 환경 | 결과 |
+|---|---|---|
+| 2026-12-23 | GitHub Actions 러너의 kind 노드 하나, `runtime-pg` 1인스턴스, 200행. 저장소는 같은 클러스터의 SeaweedFS([CI 실행](https://github.com/bot-loop/bot-deploy/actions/runs/51238386232)) | 기본 백업 뒤에 쓴 200행을 WAL로 복구. 목표 시각 뒤의 추가, 삭제, 수정은 없음. 잘못된 쓰기부터 복구 뒤 대조까지 58초 |
+
+- 운영 크기(330GB)의 복구 시간은 재지 않음(#39)

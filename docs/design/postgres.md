@@ -119,6 +119,7 @@
 | `PostgresWalArchiveStale` | 마지막 WAL 아카이브가 5분을 넘김 |
 | `PostgresWalArchiveNeverSucceeded` | 주 서버가 된 뒤 5분 동안 아카이브가 한 번도 성공하지 않음. 이때 나이 지표는 `-1`이라 위 규칙에 걸리지 않음 |
 
+- 실패 횟수(`failed_count`)로는 경보를 걸지 않음. 저장소가 응답하지 않으면 업로드가 재시도를 마칠 때까지 실패로 세지 않음. 저장소를 멈춘 측정에서 나이는 304초에 5분을 넘었고 실패 횟수는 357초에 처음 늘었음. 저장소를 다시 띄우고 31초 뒤 아카이브가 이어짐([CI 실행](https://github.com/bot-loop/bot-deploy/actions/runs/51238386232))
 - 지표는 CNPG 내장 exporter의 `cnpg_pg_stat_archiver_*`. 기본 백업 나이는 플러그인의 `barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`로 잴 수 있음. 지표 수집과 나머지 경보는 #26
 - 절차는 [시점 복구 런북](../runbooks/postgres-cnpg-restore.md)
 
