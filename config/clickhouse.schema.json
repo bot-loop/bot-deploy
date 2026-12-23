@@ -3,5 +3,7 @@
   "title": "clickhouse 환경 변수",
   "type": "object",
   "additionalProperties": false,
-  "properties": {}
+  "properties": {
+    "CLICKHOUSE_PASSWORD_FILE": {"type": "string", "pattern": "^/run/secrets/", "x-only": "compose", "x-why": "이미지의 시작 스크립트가 읽음. 쿠버네티스는 운영자가 Secret을 읽어 넣음"}
+  }
 }

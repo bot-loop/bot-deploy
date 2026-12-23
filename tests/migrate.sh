@@ -23,6 +23,7 @@ site=$tmp/site
 db_container=migrate-test-db-$$
 network=charts/bot-platform/templates/network
 ingress=charts/bot-platform/templates/ingress
+obs=charts/bot-platform/templates/obs
 
 dc() { docker compose --env-file "$site/env/local.env" --env-file "$site/test.env" -f "$site/compose/compose.yaml" "$@"; }
 
@@ -159,8 +160,9 @@ unknown_database_rejected() {
 make_site() {
   mkdir -p "$1/tests" && cp -R compose env sql versions.yaml "$1" && cp tests/compose.sh "$1/tests" &&
     cp "$fixtures/migrate.yaml" "$1/compose/migrate.yaml" &&
-    mkdir -p "$1/$network" "$1/$ingress" && cp "$network/_egress-proxy.sh.tpl" "$1/$network" &&
-    cp "$ingress/_edge-proxy.sh.tpl" "$1/$ingress"
+    mkdir -p "$1/$network" "$1/$ingress" "$1/$obs" && cp "$network/_egress-proxy.sh.tpl" "$1/$network" &&
+    cp "$ingress/_edge-proxy.sh.tpl" "$1/$ingress" &&
+    cp "$obs/_daily.mjs.tpl" "$obs/_dashboards.json.tpl" "$1/$obs"
 }
 
 compose_fixture_passes_rules() {

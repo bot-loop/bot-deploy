@@ -99,12 +99,12 @@ helm template bot-platform charts/bot-platform -n bot-platform \
 | `ingress.allow.jira` | `[ingress-jira-address.invalid]` | `[127.0.0.1/32]` | Jira 웹훅을 보낼 수 있는 주소 |
 | `ingress.hosts.temporal` | `temporal-host.invalid` | `temporal.localhost` | #32 |
 | `ingress.hosts.codec` | `codec-host.invalid` | `codec.localhost` | #35 |
-| `egress.replicas` | 2 | 1 | 프록시 넷의 레플리카 |
+| `egress.replicas` | 2 | 1 | 프록시마다 레플리카 수 |
 | `egress.proxyURL` | `http://egress-proxy.invalid:3128` | `""`(직접 연결) | 프록시가 거쳐 나갈 상위 프록시 |
 | `egress.noProxy` | `[egress-no-proxy.invalid]` | `[]` | 상위 프록시를 거치지 않을 허용 호스트 |
 | `oidc.issuerURL` | `https://oidc-issuer.invalid` | `http://dev-oidc.dev-oidc.svc:5556` | #13, #32 |
-| `oidc.groups.admin` | `oidc-admin-group.invalid` | `bot-platform-admin` | #13, #32 |
-| `oidc.groups.viewer` | `oidc-viewer-group.invalid` | `bot-platform-viewer` | #13, #32 |
+| `oidc.groups.admin` | `oidc-admin-group.invalid` | `bot-platform-admin` | #32 |
+| `oidc.groups.viewer` | `oidc-viewer-group.invalid` | `bot-platform-viewer` | #32 |
 | `langfuse.langfuse.nextauth.url` | `https://langfuse-host.invalid` | `http://langfuse.localhost:3000` | 바로 적용 |
 
 - `ingress.hosts`에 Langfuse가 없는 이유: 하위 차트가 `nextauth.url`을 템플릿으로 풀지 않아 부모 값을 참조하지 못함. 같은 호스트를 두 번 적지 않게, Langfuse용 `Ingress`는 이 URL에서 호스트를 꺼냄
@@ -149,6 +149,7 @@ Postgres 클러스터마다 키는 `instances`, `storageSize`, `walStorageSize`,
 | `langfuse.clickhouse.keeper.resources` | `250m` / `256Mi` / `1Gi` | `50m` / `128Mi` / `512Mi` |
 | `langfuse.redis.dataStorage.requestedSize` | `8Gi` | `1Gi` |
 | `langfuse.redis.resources` | `"1"` / `1536Mi` / `1536Mi` | `50m` / `64Mi` / `256Mi` |
+| `langfuse.s3.allInOne.s3.createBuckets`의 `langfuse-events` `ttl` | `90d` | `7d` |
 | `langfuse.s3.allInOne.data.size` | `1200Gi` | `5Gi` |
 | `langfuse.s3.allInOne.resources` | `"2"` / `4Gi` / `4Gi` | `100m` / `256Mi` / `1Gi` |
 | `opensearch.replicas` | 3 | 1 |
@@ -241,10 +242,13 @@ rendered:
   - {resource: "PersistentVolumeClaim/*", path: spec/resources/requests/storage, why: 디스크 크기}
   - {resource: "StatefulSet/*", path: "spec/volumeClaimTemplates/*/spec/resources/requests/storage", why: 디스크 크기}
   - {resource: "*Cluster/bot-platform-langfuse", path: spec/dataVolumeClaimSpec/resources/requests/storage, why: 디스크 크기}
-  - {resource: Deployment/bot-platform-otel-collector, path: "spec/template/spec/containers/*/env/[GOMEMLIMIT]/value", why: 차트가 메모리 상한에서 계산}
+  - {resource: StatefulSet/bot-platform-otel-collector, path: "spec/template/spec/containers/*/env/[GOMEMLIMIT]/value", why: 차트가 메모리 상한에서 계산}
   - {resource: StatefulSet/opensearch-cluster-master, path: "spec/template/spec/containers/*/env/[OPENSEARCH_JAVA_OPTS]/value", why: 힙 크기}
   - {resource: StatefulSet/opensearch-cluster-master, path: "spec/template/spec/containers/*/env/[cluster.initial_master_nodes]/value", why: 차트가 레플리카 수에서 계산}
   - {resource: "Deployment/bot-platform-langfuse-*", path: "spec/template/spec/containers/*/env/[NEXTAUTH_URL]/value", why: 도메인}
+  - {resource: Deployment/bot-platform-obs-daily, path: "spec/template/spec/containers/*/env/[RETENTION_DAYS]/value", why: "보관 기간: ClickHouse의 trace"}
+  - {resource: Job/bot-platform-bucket-hook, path: "spec/template/spec/containers/*/command/[2]", why: "보관 기간: 수신 원본 버킷의 ttl"}
+  - {resource: ConfigMap/bot-platform-langfuse-env, path: data/AUTH_CUSTOM_ISSUER, why: IdP}
   - {resource: Secret/bot-platform-s3-sftp-secret, path: "stringData/*", why: 렌더링마다 무작위. 읽는 파드 없음}
   - {resource: "Certificate/*", path: spec/issuerRef/name, why: 인증서 발급자}
   - {resource: Certificate/edge-tls, path: "spec/dnsNames/*", why: 도메인}
@@ -260,7 +264,7 @@ pending:
   - {key: postgres.clusters, issues: [19]}
   - {key: ingress.hosts.temporal, issues: [32]}
   - {key: ingress.hosts.codec, issues: [35]}
-  - {key: oidc, issues: [13, 32]}
+  - {key: oidc.groups, issues: [32]}
 ```
 
 - `resource`는 `<kind>/<이름>`. `path`는 `/`로 이은 필드 경로

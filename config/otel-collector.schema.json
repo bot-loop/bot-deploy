@@ -4,12 +4,12 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "MY_POD_IP": {"type": "string", "x-runtime": true},
-    "OTEL_K8S_NODE_NAME": {"type": "string", "x-runtime": true},
-    "OTEL_K8S_NODE_IP": {"type": "string", "x-runtime": true},
-    "OTEL_K8S_NAMESPACE": {"type": "string", "x-runtime": true},
-    "OTEL_K8S_POD_NAME": {"type": "string", "x-runtime": true},
-    "OTEL_K8S_POD_IP": {"type": "string", "x-runtime": true},
-    "GOMEMLIMIT": {"type": "string", "pattern": "^[0-9]+MiB$"}
+    "MY_POD_IP": {"type": "string", "x-runtime": true, "x-only": "helm", "x-why": "차트가 항상 넣음. Collector 설정은 읽지 않음"},
+    "OTEL_K8S_NODE_NAME": {"type": "string", "x-runtime": true, "x-only": "helm", "x-why": "차트가 항상 넣음. Collector 설정은 읽지 않음"},
+    "OTEL_K8S_NODE_IP": {"type": "string", "x-runtime": true, "x-only": "helm", "x-why": "차트가 항상 넣음. Collector 설정은 읽지 않음"},
+    "OTEL_K8S_NAMESPACE": {"type": "string", "x-runtime": true, "x-only": "helm", "x-why": "차트가 항상 넣음. Collector 설정은 읽지 않음"},
+    "OTEL_K8S_POD_NAME": {"type": "string", "x-runtime": true, "x-only": "helm", "x-why": "차트가 항상 넣음. Collector 설정은 읽지 않음"},
+    "OTEL_K8S_POD_IP": {"type": "string", "x-runtime": true, "x-only": "helm", "x-why": "차트가 항상 넣음. Collector 설정은 읽지 않음"},
+    "GOMEMLIMIT": {"type": "string", "pattern": "^[0-9]+MiB$", "x-only": "helm", "x-why": "차트가 메모리 상한에서 계산. 두 대상 모두 memory_limiter가 상한을 지킴"}
   }
 }
