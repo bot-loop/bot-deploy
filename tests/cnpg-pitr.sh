@@ -301,7 +301,10 @@ heartbeat_moves_wal_while_idle() {
   local before
   before=$(sql "$pg" "$db" "SELECT archived_count FROM pg_stat_archiver") || return 1
   wait_until 150 "쓰기가 없는 동안 WAL 두 개" \
-    is_true "$pg" "$db" "SELECT archived_count >= $before + 2 FROM pg_stat_archiver"
+    is_true "$pg" "$db" "SELECT archived_count >= $before + 2 FROM pg_stat_archiver" || return 1
+  # autovacuum도 WAL을 만들 수 있어 heartbeat가 계속 쓰는지 따로 봄
+  is_true "$pg" postgres "SELECT at > clock_timestamp() - interval '1 minute' FROM ops.heartbeat" ||
+    { echo "heartbeat가 멈춤: $(sql "$pg" postgres 'SELECT at FROM ops.heartbeat')"; return 1; }
 }
 
 # 실제 스냅샷은 CSI 드라이버가 필요해 Backup 객체만 만듦. 정리는 방식이 아닌 예약 이름의 라벨로 고름
@@ -383,11 +386,12 @@ failing_archive_shows_in_metrics_and_alerts() {
 
   k scale deployment/bot-platform-s3-all-in-one --replicas=0 >/dev/null || return 1
   since=$SECONDS
-  wait_until 300 "실패 횟수 증가" archive_metric failed_count -gt "$failed" || return 1
-  echo "저장소를 멈춘 뒤 $((SECONDS - since))초에 failed_count $(metric failed_count)"
   wait_until 420 "아카이브 나이 5분 초과" archive_metric seconds_since_last_archival -gt 300 || return 1
   echo "저장소를 멈춘 뒤 $((SECONDS - since))초에 나이 $(metric seconds_since_last_archival)초"
   alert_state fires PostgresWalArchiveStale "$(metric seconds_since_last_archival)" 1m || return 1
+  # 저장소가 응답하지 않으면 업로드가 재시도를 마칠 때까지 실패로 세지 않아 나이보다 늦음
+  wait_until 900 "실패 횟수 증가" archive_metric failed_count -gt "$failed" || return 1
+  echo "저장소를 멈춘 뒤 $((SECONDS - since))초에 failed_count $(metric failed_count)"
 
   k scale deployment/bot-platform-s3-all-in-one --replicas=1 >/dev/null || return 1
   since=$SECONDS
