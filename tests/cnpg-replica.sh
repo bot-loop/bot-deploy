@@ -311,8 +311,8 @@ comparison_allows_only_a_missing_tail() {
   if compare_rows "$tmp/acked" "$tmp/rows" >/dev/null; then echo "모르는 행을 통과시킴"; return 1; fi
 }
 
-# 두 kind와 저장소 컨테이너가 같은 커널 시계를 씀. 호스트 시계와는 다를 수 있음
-now_ms() { docker exec "$store" date +%s%3N; }
+# 두 kind의 노드와 파드가 같은 커널 시계를 씀. 호스트 시계와는 다를 수 있음. main은 끝까지 켜 둠
+now_ms() { docker exec "cnpg-replica-$$-main-control-plane" date +%s%3N; }
 seconds() { awk -v ms="$1" 'BEGIN {printf "%.1f", ms / 1000}'; }
 
 # at <데이터센터>: 뒤따르는 kubectl, helm의 대상
@@ -403,7 +403,7 @@ main_site_archives_to_the_store() {
     ALTER TABLE writes OWNER TO $db; INSERT INTO writes DEFAULT VALUES"
 }
 
-# follows <DB의 행 id>: at으로 고른 데이터센터에 그 행이 도착함
+# has_row <행 id>: at으로 고른 데이터센터에 그 행이 도착함
 has_row() { is_true "$db" "SELECT EXISTS (SELECT FROM writes WHERE id = $1) AND pg_is_in_recovery()"; }
 
 # replicates <주 데이터센터> <대기 데이터센터>: 주에 쓴 행이 저장소의 WAL만으로 대기에 도착함
@@ -518,7 +518,7 @@ planned_switchover_loses_nothing() {
   wait_until 300 "main의 강등 토큰" demoted || return 1
   token=$(k get cluster "$pg" -o jsonpath='{.status.demotionToken}')
   echo "토큰까지 $(seconds $(($(now_ms) - since)))초"
-  k wait "cluster/$pg" --for=condition=Ready --timeout=180s >/dev/null || return 1
+  wait_until 180 "main이 읽기 전용으로 다시 뜸" is_true postgres "SELECT pg_is_in_recovery()" || return 1
   sql "$db" "SELECT id FROM writes ORDER BY id" >"$tmp/before" || return 1
 
   token=$token yq -n '.postgres.replica.promotionTokens = ({"runtime": 1, "ontology": 1, "temporal": 1, "langfuse": 1} |
