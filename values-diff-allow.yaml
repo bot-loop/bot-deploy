@@ -38,6 +38,7 @@ values:
   - {key: "langfuse.clickhouse.*.resources.*.*", why: "자원"}
   - {key: "langfuse.redis.dataStorage.requestedSize", why: "자원: 디스크"}
   - {key: "langfuse.redis.resources.*.*", why: "자원"}
+  - {key: "langfuse.s3.allInOne.s3.createBuckets", why: "보관 기간: 사내 90일, 개인 맥은 디스크가 작아 7일. 버킷 이름은 같음"}
   - {key: "langfuse.s3.allInOne.data.size", why: "자원: 디스크"}
   - {key: "langfuse.s3.allInOne.resources.*.*", why: "자원"}
   - {key: "opensearch.replicas", why: "레플리카 수"}
@@ -53,10 +54,13 @@ rendered:
   - {resource: "PersistentVolumeClaim/*", path: spec/resources/requests/storage, why: 디스크 크기}
   - {resource: "StatefulSet/*", path: "spec/volumeClaimTemplates/*/spec/resources/requests/storage", why: 디스크 크기}
   - {resource: "*Cluster/bot-platform-langfuse", path: spec/dataVolumeClaimSpec/resources/requests/storage, why: 디스크 크기}
-  - {resource: Deployment/bot-platform-otel-collector, path: "spec/template/spec/containers/*/env/[GOMEMLIMIT]/value", why: 차트가 메모리 상한에서 계산}
+  - {resource: StatefulSet/bot-platform-otel-collector, path: "spec/template/spec/containers/*/env/[GOMEMLIMIT]/value", why: 차트가 메모리 상한에서 계산}
   - {resource: StatefulSet/opensearch-cluster-master, path: "spec/template/spec/containers/*/env/[OPENSEARCH_JAVA_OPTS]/value", why: 힙 크기}
   - {resource: StatefulSet/opensearch-cluster-master, path: "spec/template/spec/containers/*/env/[cluster.initial_master_nodes]/value", why: 차트가 레플리카 수에서 계산}
   - {resource: "Deployment/bot-platform-langfuse-*", path: "spec/template/spec/containers/*/env/[NEXTAUTH_URL]/value", why: 도메인}
+  - {resource: Deployment/bot-platform-obs-daily, path: "spec/template/spec/containers/*/env/[RETENTION_DAYS]/value", why: "보관 기간: ClickHouse의 trace"}
+  - {resource: Job/bot-platform-bucket-hook, path: "spec/template/spec/containers/*/command/[2]", why: "보관 기간: 수신 원본 버킷의 ttl"}
+  - {resource: ConfigMap/bot-platform-langfuse-env, path: data/AUTH_CUSTOM_ISSUER, why: IdP}
   - {resource: "Deployment/egress-*", path: "spec/template/spec/containers/*/env/[EGRESS_PROXY_URL]/value", why: 아웃바운드}
   - {resource: "Deployment/egress-*", path: "spec/template/spec/containers/*/env/[EGRESS_NO_PROXY]/value", why: 아웃바운드}
   - {resource: NetworkPolicy/egress-proxy-external, path: "spec/egress/*/ports/*/*", why: "아웃바운드: 사내 프록시의 포트"}
@@ -91,4 +95,4 @@ rendered:
 pending:
   - {key: ingress.hosts.temporal, issues: [32]}
   - {key: ingress.hosts.codec, issues: [35]}
-  - {key: oidc, issues: [13, 32]}
+  - {key: oidc.groups, issues: [32]}

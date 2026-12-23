@@ -15,6 +15,8 @@ components:
   temporal: {app.kubernetes.io/name: temporal, app.kubernetes.io/instance: {{ $instance }}}
   temporal-frontend: {app.kubernetes.io/name: temporal, app.kubernetes.io/instance: {{ $instance }}, app.kubernetes.io/component: frontend}
   langfuse: {app.kubernetes.io/name: langfuse, app.kubernetes.io/instance: {{ $instance }}}
+  otel-collector: {app.kubernetes.io/name: otel-collector, app.kubernetes.io/instance: {{ $instance }}}
+  obs-daily: {app.kubernetes.io/name: obs-daily, app.kubernetes.io/instance: {{ $instance }}}
   redis: {app.kubernetes.io/name: redis, app.kubernetes.io/instance: {{ $instance }}}
   s3: {app.kubernetes.io/name: s3, app.kubernetes.io/instance: {{ $instance }}}
   s3-bucket-job: {batch.kubernetes.io/job-name: {{ $instance }}-bucket-hook}
@@ -45,6 +47,11 @@ paths:
   - {from: langfuse, to: redis, ports: [6379]}
   - {from: langfuse, to: s3, ports: [8333]}
   - {from: langfuse, to: clickhouse, ports: [8123, 9000]}
+  - {from: otel-collector, to: langfuse, ports: [3000]}
+  - {from: obs-daily, to: otel-collector, ports: [4318]}
+  - {from: obs-daily, to: langfuse, ports: [3000]}
+  - {from: obs-daily, to: clickhouse, ports: [8123]}
+  - {from: obs-daily, to: s3, ports: [8333]}
   - {from: s3-bucket-job, to: s3, ports: [8080, 8333, 8888, 9333, 18080, 18888, 19333]}
   - {from: clickhouse, to: clickhouse-keeper, ports: [2181]}
   - {from: clickhouse, to: clickhouse, ports: [9000, 9001, 9009]}

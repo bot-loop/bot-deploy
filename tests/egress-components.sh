@@ -50,7 +50,12 @@ echo "ok 운영자와 프록시, 인증서가 준비됨"
 # 시험용 비밀값
 yq '.secrets[].keys[].env | select(. != null)' secrets.schema.yaml | while read -r name; do
   # OpenSearch는 대소문자, 숫자, 기호가 섞인 비밀번호만 받음
-  case $name in OPENSEARCH_*) prefix=Aa1- ;; *) prefix='' ;; esac
+  case $name in
+    OPENSEARCH_*) prefix=Aa1- ;;
+    LANGFUSE_PROJECT_PUBLIC_KEY) prefix=pk-lf- ;;
+    LANGFUSE_PROJECT_SECRET_KEY) prefix=sk-lf- ;;
+    *) prefix='' ;;
+  esac
   echo "$name=$prefix$(openssl rand -hex 32)"
 done >"$tmp/env"
 chmod 600 "$tmp/env"
@@ -83,5 +88,7 @@ for name in $(k get deployment,statefulset,daemonset -o name); do
   k rollout status "$name" --timeout=8m || die "$name"
 done
 echo "ok 모든 구성요소가 준비됨"
+k logs deployment/bot-platform-obs-daily | grep -F 'ok 개인정보 가림' || die "obs-daily → Collector → Langfuse → ClickHouse"
+echo "ok Collector로 보낸 trace가 ClickHouse에 저장됨"
 k exec deployment/bot-platform-temporal-admintools -- temporal operator cluster health || die "admintools → frontend"
 echo "ok admintools가 frontend에 닿음"

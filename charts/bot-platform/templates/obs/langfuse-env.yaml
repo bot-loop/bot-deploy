@@ -1,0 +1,12 @@
+{{- if .Values.tags.data }}
+{{- include "bot-platform.obs.validateLangfuseVersion" . }}
+# langfuse.langfuse.web.pod.additionalEnv가 읽음. 하위 차트는 부모 값을 읽지 못함
+# 값을 바꾸면 bot-platform-langfuse-web을 다시 시작해야 반영됨
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bot-platform-langfuse-env
+data:
+  AUTH_CUSTOM_ISSUER: {{ .Values.oidc.issuerURL | quote }}
+  AUTH_DISABLE_USERNAME_PASSWORD: "true"
+{{- end }}

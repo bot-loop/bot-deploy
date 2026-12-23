@@ -1,0 +1,19 @@
+<!-- Langfuse의 ON CLUSTER 마이그레이션에 필요한 Keeper 주소와 매크로. 클러스터 default는 이미지 기본 설정에 있음 -->
+<clickhouse>
+    <logger>
+        <level>warning</level>
+        <console>1</console>
+        <log remove="remove"/>
+        <errorlog remove="remove"/>
+    </logger>
+    <zookeeper>
+        <node>
+            <host>clickhouse-keeper</host>
+            <port>9181</port>
+        </node>
+    </zookeeper>
+    <macros>
+        <shard>01</shard>
+        <replica>clickhouse</replica>
+    </macros>
+</clickhouse>
