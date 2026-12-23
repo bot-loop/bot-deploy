@@ -279,7 +279,8 @@ password_change_applies_on_deploy() {
   old=$(password_of bot_runtime) new=$(openssl rand -hex 16)
   cat "$tmp/secrets/bot-runtime-db/password" >"$tmp/old-password"
   printf '%s' "$new" >"$tmp/secrets/bot-runtime-db/password"
-  up runtime-pg-roles || return 1
+  # deploy.sh처럼 up이 일회성 서비스를 다시 실행함
+  up pgbouncer || return 1
   is 1 "$(as bot_runtime 'SELECT 1')" || return 1
   printf '%s' "$old" >"$tmp/secrets/bot-runtime-db/password"
   refuses 'password authentication failed' as bot_runtime 'SELECT 1' || return 1
