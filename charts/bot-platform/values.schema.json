@@ -4,7 +4,6 @@
   "additionalProperties": false,
   "required": [
     "tags",
-    "workloads",
     "postgres",
     "migrate",
     "cloudnative-pg",
@@ -17,7 +16,8 @@
     "tls",
     "ingress",
     "egress",
-    "oidc"
+    "oidc",
+    "workloads"
   ],
   "properties": {
     "global": true,
@@ -41,15 +41,6 @@
         }
       }
     },
-    "workloads": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "const": false
-        }
-      }
-    },
     "postgres": {
       "type": "object",
       "required": [
@@ -57,8 +48,8 @@
         "storageClass",
         "clusters",
         "backup",
-        "replica",
-        "roles"
+        "roles",
+        "replica"
       ],
       "additionalProperties": false,
       "properties": {
@@ -146,6 +137,22 @@
             "snapshotsToKeep": {
               "type": "integer",
               "minimum": 1
+            }
+          }
+        },
+        "roles": {
+          "type": "object",
+          "required": [
+            "runtime",
+            "ontology"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "runtime": {
+              "$ref": "#/definitions/pgRoles"
+            },
+            "ontology": {
+              "$ref": "#/definitions/pgRoles"
             }
           }
         },
@@ -332,22 +339,6 @@
                   }
                 }
               }
-            }
-          }
-        },
-        "roles": {
-          "type": "object",
-          "required": [
-            "runtime",
-            "ontology"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "runtime": {
-              "$ref": "#/definitions/pgRoles"
-            },
-            "ontology": {
-              "$ref": "#/definitions/pgRoles"
             }
           }
         }
@@ -1334,6 +1325,15 @@
           }
         }
       }
+    },
+    "workloads": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "const": false
+        }
+      }
     }
   },
   "definitions": {
@@ -1535,6 +1535,31 @@
         }
       }
     },
+    "pgRoleName": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(_[a-z0-9]+)+$",
+      "maxLength": 63
+    },
+    "pgRoles": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/definitions/pgRoleName"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "setRole": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/definitions/pgRoleName"
+            }
+          }
+        }
+      }
+    },
     "cidrs": {
       "type": "array",
       "minItems": 1,
@@ -1601,31 +1626,6 @@
     "pgSite": {
       "type": "string",
       "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
-    },
-    "pgRoleName": {
-      "type": "string",
-      "pattern": "^[a-z0-9]+(_[a-z0-9]+)+$",
-      "maxLength": 63
-    },
-    "pgRoles": {
-      "type": "object",
-      "propertyNames": {
-        "$ref": "#/definitions/pgRoleName"
-      },
-      "additionalProperties": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "setRole": {
-            "type": "array",
-            "minItems": 1,
-            "uniqueItems": true,
-            "items": {
-              "$ref": "#/definitions/pgRoleName"
-            }
-          }
-        }
-      }
     }
   }
 }
