@@ -48,9 +48,16 @@ metadata:
   namespace: {{ $.Release.Namespace }}
 spec:
   schedule: "0 30 {{ add 17 $i }} * * *"
-  suspend: {{ eq $b.volumeSnapshotClass "none" }}
   backupOwnerReference: self
   cluster: {name: {{ $key }}-pg}
+  {{- if eq $b.volumeSnapshotClass "none" }}
+  # VolumeSnapshot CRD가 없으면 CNPG 웹훅이 멈춰 둔 예약의 volumeSnapshot도 거부함
+  suspend: true
+  method: plugin
+  pluginConfiguration: {name: barman-cloud.cloudnative-pg.io}
+  {{- else }}
+  suspend: false
   method: volumeSnapshot
+  {{- end }}
 {{- end }}
 {{- end }}

@@ -124,7 +124,7 @@ def every_cluster_is_backed_up_daily():
             same((remote["cluster"]["name"], remote["method"], remote["pluginConfiguration"]["name"],
                   remote["immediate"], remote.get("suspend", False)), (name, "plugin", PLUGIN, True, False), name)
             same((snapshot["cluster"]["name"], snapshot["method"], snapshot["suspend"]),
-                 (name, "volumeSnapshot", target == "local"), name)
+                 (name, "plugin", True) if target == "local" else (name, "volumeSnapshot", False), name)
             for spec in (remote, snapshot):
                 fields = spec["schedule"].split()
                 same((len(fields), fields[0], fields[3:]), (6, "0", ["*", "*", "*"]), f"{name} 일정")
@@ -304,17 +304,17 @@ heartbeat_moves_wal_while_idle() {
     is_true "$pg" "$db" "SELECT archived_count >= $before + 2 FROM pg_stat_archiver"
 }
 
-# 실제 스냅샷은 CSI 드라이버가 필요해 Backup 객체만 만듦
+# 실제 스냅샷은 CSI 드라이버가 필요해 Backup 객체만 만듦. 정리는 방식이 아닌 예약 이름의 라벨로 고름
 old_snapshot_backups_are_deleted() {
   local item name phase schedule=$pg-snapshot
   # 최근 것이 실패했어도 완료된 셋이 남아야 함
   local backups="20260101173000:completed 20260102173000:failed 20260103173000:completed
     20260104173000:completed 20260105173000:completed 20260106173000:failed"
   for item in $backups; do
-    printf -- '---\napiVersion: postgresql.cnpg.io/v1\nkind: Backup\nmetadata: {name: %s, labels: {cnpg.io/scheduled-backup: %s}}\nspec: {method: volumeSnapshot, cluster: {name: none}}\n' \
+    printf -- '---\napiVersion: postgresql.cnpg.io/v1\nkind: Backup\nmetadata: {name: %s, labels: {cnpg.io/scheduled-backup: %s}}\nspec: {method: plugin, pluginConfiguration: {name: none}, cluster: {name: none}}\n' \
       "$schedule-${item%:*}" "$schedule"
   done >"$tmp/backups.yaml"
-  printf -- '---\napiVersion: postgresql.cnpg.io/v1\nkind: Backup\nmetadata: {name: manual-20250101173000}\nspec: {method: volumeSnapshot, cluster: {name: none}}\n' \
+  printf -- '---\napiVersion: postgresql.cnpg.io/v1\nkind: Backup\nmetadata: {name: manual-20250101173000}\nspec: {method: plugin, pluginConfiguration: {name: none}, cluster: {name: none}}\n' \
     >>"$tmp/backups.yaml"
   k apply -f "$tmp/backups.yaml" >/dev/null || return 1
   # 운영자가 없는 클러스터의 백업을 실패로 표시한 뒤에 상태를 바꿈

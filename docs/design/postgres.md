@@ -109,6 +109,8 @@
 - 로컬은 클러스터 안의 SeaweedFS에 백업함. 같은 기기라 지키는 것은 없고 같은 경로를 실행해 보는 용도. 버킷 하나만 쓰는 계정을 `local/secrets.sh k8s`가 만듦
 - `heartbeat`는 클러스터마다 Deployment 하나. 앱 역할로 접속하고 `ops.heartbeat`의 `SELECT`, `UPDATE`만 받음. `synchronous_commit=local`이라 동기 대기가 없어도 WAL을 만듦
 - 표와 권한은 클러스터를 처음 만들 때 `postInitSQL`이 만듦. 이미 있는 클러스터에는 적용되지 않음
+- 사내 클러스터에는 `VolumeSnapshot` CRD가 CNPG 운영자보다 먼저 있어야 함. 없으면 웹훅이 스냅샷 예약을 거부해 2단계 설치가 실패. 나중에 넣었으면 운영자를 재시작
+- `volumeSnapshotClass`가 `none`이면 스냅샷 예약을 멈춰 두고 방식을 `plugin`으로 적음. 웹훅은 멈춘 예약의 `volumeSnapshot`도 거부함
 - 스냅샷 정리는 `Backup`을 지우고 `VolumeSnapshot`은 소유 관계로 함께 지워짐. `VolumeSnapshotClass`의 `deletionPolicy`가 `Delete`여야 디스크의 스냅샷도 지워짐
 - 저장소가 오래 멈추면 WAL 볼륨이 차고 쓰기가 멈춤. C와 같이 WAL을 버리지 않고 경보로 먼저 알림
 

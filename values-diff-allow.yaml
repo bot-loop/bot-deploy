@@ -76,6 +76,8 @@ rendered:
   - {resource: NetworkPolicy/postgres-backup-external, path: "spec/egress/*/to/*/ipBlock/cidr", why: 원격지 백업 저장소의 주소}
   - {resource: NetworkPolicy/postgres-backup-external, path: "spec/egress/*/ports/*/*", why: 원격지 백업 저장소의 포트}
   - {resource: "ScheduledBackup/*-pg-snapshot", path: spec/suspend, why: 로컬에는 스냅샷 클래스가 없음}
+  - {resource: "ScheduledBackup/*-pg-snapshot", path: spec/method, why: 위와 같음. 멈춰 둔 예약}
+  - {resource: "ScheduledBackup/*-pg-snapshot", path: spec/pluginConfiguration/name, why: 위와 같음. 멈춰 둔 예약}
   - {resource: Secret/bot-platform-s3-sftp-secret, path: "stringData/*", why: 렌더링마다 무작위. 읽는 파드 없음}
   - {resource: "Certificate/*", path: spec/issuerRef/name, why: 인증서 발급자}
   - {resource: Certificate/edge-tls, path: "spec/dnsNames/*", why: 도메인}
