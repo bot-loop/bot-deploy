@@ -1,0 +1,29 @@
+# 운영 중인 Cluster 하나를 읽어 시점 복구용 Cluster <이름>-restore를 만듦
+# TARGET: 목표 시각. 시간대를 붙임. 예: 2026-12-23 09:41:00+09:00
+# plugins를 넣지 않아 복구한 클러스터는 원본의 WAL 보관소에 쓰지 않음
+{
+  "apiVersion": .apiVersion,
+  "kind": .kind,
+  "metadata": {"name": .metadata.name + "-restore", "namespace": .metadata.namespace},
+  "spec": {
+    "instances": 1,
+    "imageName": .spec.imageName,
+    "storage": .spec.storage,
+    "walStorage": .spec.walStorage,
+    "resources": .spec.resources,
+    "postgresql": (.spec.postgresql | del(.synchronous)),
+    "bootstrap": {"recovery": {
+      "source": "origin",
+      "database": .spec.bootstrap.initdb.database,
+      "owner": .spec.bootstrap.initdb.owner,
+      "recoveryTarget": {"targetTime": strenv(TARGET)}
+    }},
+    "externalClusters": [{"name": "origin", "plugin": {
+      "name": "barman-cloud.cloudnative-pg.io",
+      "parameters": {
+        "barmanObjectName": .spec.plugins[0].parameters.barmanObjectName,
+        "serverName": .metadata.name
+      }
+    }}]
+  }
+}

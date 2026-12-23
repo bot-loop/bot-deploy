@@ -17,6 +17,24 @@ spec:
     initdb:
       database: {{ $key }}
       owner: {{ $key }}
+      # superuser로 postgres DB에서 실행. 표는 Compose(compose/postgres/entrypoint.sh)와 같음
+      postInitSQL:
+        - CREATE SCHEMA ops
+        - CREATE TABLE ops.heartbeat (one boolean PRIMARY KEY DEFAULT true CHECK (one), at timestamptz NOT NULL)
+        - INSERT INTO ops.heartbeat (at) VALUES (clock_timestamp())
+        - GRANT CONNECT ON DATABASE postgres TO {{ $key }}
+        - GRANT USAGE ON SCHEMA ops TO {{ $key }}
+        - GRANT SELECT, UPDATE ON ops.heartbeat TO {{ $key }}
+  # 저장소와 일정: templates/pg-backup/backup.yaml
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: postgres-backup
+  backup:
+    volumeSnapshot:
+      className: {{ $pg.backup.volumeSnapshotClass }}
+      snapshotOwnerReference: backup
   failoverDelay: 0
   switchoverDelay: 120
   stopDelay: 120
@@ -47,6 +65,8 @@ spec:
     {{- toYaml $c.resources | nindent 4 }}
   postgresql:
     parameters:
+      # heartbeat가 1분 안에 WAL을 만들므로 조용해도 이 간격으로 세그먼트가 바뀜
+      archive_timeout: 60s
       # 복제 슬롯이 붙잡는 WAL은 WAL 볼륨의 절반까지
       {{- $unit := dict "Mi" 1 "Gi" 1024 "Ti" 1048576 }}
       max_slot_wal_keep_size: {{ printf "%dMB" (div (mul (atoi (regexFind "^[0-9]+" $c.walStorageSize)) (get $unit (regexFind "[A-Za-z]+$" $c.walStorageSize))) 2) | quote }}

@@ -86,6 +86,8 @@ single:
   - {helm: StatefulSet/opensearch-cluster-master/configfile, image: opensearch, why: 설정 파일을 만드는 초기화 컨테이너}
   - {helm: Deployment/bot-platform-redis/bot-platform-redis-init, image: valkey, why: 설정 파일을 만드는 초기화 컨테이너}
   - {helm: Job/bot-platform-bucket-hook/post-install-job, image: seaweedfs, why: 버킷을 만드는 설치 훅}
+  - {helm: Deployment/*-pg-heartbeat/heartbeat, image: postgresql, why: "1분 heartbeat. Compose는 백업 컨테이너가 씀(#28)"}
+  - {helm: CronJob/postgres-snapshot-cleanup/cleanup, image: seaweedfs, why: 볼륨 스냅샷은 쿠버네티스에만 있음}
   - {compose: secrets-owner, image: busybox, why: 비밀값 파일의 소유자를 맞춤. 쿠버네티스는 Secret 볼륨이 맡음}
   - {compose: pgbouncer, image: pgbouncer, why: 쿠버네티스는 CNPG Pooler(#25)}
   - {compose: "*-pg-backup", image: postgresql, why: pgBackRest 백업과 감시. 쿠버네티스는 CNPG 운영자와 Barman 플러그인(#20)}

@@ -35,7 +35,7 @@
 | `ONTOLOGY_SYNC_DB_PASSWORD` | `ontology-sync-db` / `password` | 위와 같음 |
 | `POSTGRES_REPLICATION_PASSWORD` | `postgres-replication` / `password` | Compose 서버 2대의 대기 복제. 쿠버네티스에서는 쓰지 않음. 두 서버가 같은 값 |
 | `POSTGRES_BACKUP_PASSPHRASE` | `postgres-backup-cipher` / `passphrase` | pgBackRest 저장소 암호. 위와 같음. 잃으면 백업을 읽을 수 없으므로 서버 밖에도 둠 |
-| `POSTGRES_BACKUP_S3_ACCESS_KEY`, `POSTGRES_BACKUP_S3_SECRET_KEY` | `postgres-backup-s3` / `access-key`, `secret-key` | 원격 백업 저장소. 쿠버네티스에서는 #20이 읽을 예정. 로컬은 원격 저장소를 쓰지 않지만 빈 값은 거부되므로 아무 값이나 적음 |
+| `POSTGRES_BACKUP_S3_ACCESS_KEY`, `POSTGRES_BACKUP_S3_SECRET_KEY` | `postgres-backup-s3` / `access-key`, `secret-key` | 원격 백업 저장소. 로컬 쿠버네티스에서는 내장 SeaweedFS의 백업 계정이 됨. 로컬 Compose는 원격 저장소를 쓰지 않지만 빈 값은 거부되므로 아무 값이나 적음 |
 | `LANGFUSE_SALT` | `langfuse-app` / `salt` | |
 | `LANGFUSE_ENCRYPTION_KEY` | `langfuse-app` / `encryption-key` | 16진수 64자리(`openssl rand -hex 32`) |
 | `LANGFUSE_NEXTAUTH_SECRET` | `langfuse-app` / `nextauth-secret` | |
@@ -47,13 +47,16 @@
 | `LANGFUSE_OIDC_CLIENT_ID`, `LANGFUSE_OIDC_CLIENT_SECRET` | `langfuse-oidc` / `client-id`, `client-secret` | #13이 읽을 예정 |
 | `TEMPORAL_WEB_OIDC_CLIENT_ID`, `TEMPORAL_WEB_OIDC_CLIENT_SECRET` | `temporal-web-oidc` / `client-id`, `client-secret` | #32가 읽을 예정 |
 
-- `langfuse-s3`의 `seaweedfs_s3_config`는 위 두 S3 키로 조립함. 구조는 Langfuse 차트가 만드는 것과 같음
+- `langfuse-s3`의 `seaweedfs_s3_config`는 두 `LANGFUSE_S3` 키로 조립함. 구조는 Langfuse 차트가 만드는 것과 같음. `k8s` 명령은 `postgres-backup` 버킷만 쓰는 계정을 더함. 사내와 Compose의 SeaweedFS에는 원격 백업 저장소의 키를 넣지 않음
 - 값의 형식과 강도(길이, 16진수 여부)는 스크립트가 검사하지 않음. 틀리면 해당 구성요소가 시작할 때 실패함
 - `temporal-internode-tls`, `temporal-frontend-tls`, `temporal-web-tls`, `<클러스터>-pg-server-tls` 넷, `pgbouncer-tls`는 cert-manager가 발급([TLS 인증서](tls.md)). `.env`에 넣지 않음
 
 ## 비밀값 파일
 
 - 위치는 `out/secrets/<Secret>/<키>`(`--out`으로 바꿈). 파일 0600, 폴더 0700, 끝에 줄바꿈 없음. `out/`은 git 밖
+- `check`는 `--out` 폴더와 그 아래 Secret 폴더의 0700도 검사(상위 폴더의 setgid를 물려받은 2700은 허용). 직접 둔 폴더가 넓으면 `chmod 700`
+- `--out`이 저장소 안이면 만들 파일이 모두 git이 무시하는 경로여야 함. 아니거나 이미 추적 중이면 `files`와 `check` 모두 거부. 심볼릭 링크는 풀어서 판단
+- `files`는 모든 대상 경로와 폴더를 확인한 뒤에 파일을 옮김. 파일 자리에 폴더가 있거나 폴더 자리에 파일이 있으면 어떤 파일도 바꾸지 않음. 옮기는 도중의 입출력 오류까지 되돌리지는 않음
 - Compose(#14)는 이 파일을 `secrets:`의 `file:`로 읽기 전용 주입
 - 파일 출처의 Compose secret은 `uid`, `gid`, `mode`를 바꾸지 못함([Compose 명세](https://docs.docker.com/reference/compose-file/services/#secrets)). 리눅스 서버에서 컨테이너 사용자가 파일 소유자와 다르면 0600 파일을 읽지 못할 수 있음. `up`마다 도는 `secrets-owner` 서비스가 소유자를 구성요소별 사용자로 바꿈([표](tasks/dp-compose.md#비밀값-파일의-소유자를-컨테이너-사용자로))
 - 값을 바꾸면 파일을 다시 만들고 `docker compose ... up -d --force-recreate <서비스>`. 리눅스 서버에서는 소유자가 바뀐 뒤라 `local/secrets.sh`를 root로 실행
