@@ -90,3 +90,6 @@ single:
   - {helm: CronJob/postgres-snapshot-cleanup/cleanup, image: seaweedfs, why: 볼륨 스냅샷은 쿠버네티스에만 있음}
   - {compose: secrets-owner, image: busybox, why: 비밀값 파일의 소유자를 맞춤. 쿠버네티스는 Secret 볼륨이 맡음}
   - {compose: pgbouncer, image: pgbouncer, why: 쿠버네티스는 CNPG Pooler(#25)}
+  - {compose: "*-pg-backup", image: postgresql, why: pgBackRest 백업과 감시. 쿠버네티스는 CNPG 운영자와 Barman 플러그인(#20)}
+  - {compose: pgbackrest-files, image: pgbackrest, why: Postgres 이미지에 없는 pgBackRest를 볼륨으로 넘김}
+  - {compose: backup-relay, image: haproxy, why: 원격 백업 저장소로 나가는 길. 쿠버네티스는 네트워크 정책이 맡음}

@@ -14,9 +14,9 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `compose/tls/` | cert-manager `ClusterIssuer`와 Compose용 인증서 발급·검사([TLS 인증서](docs/design/tls.md)) | 있음 |
 | `compose/proxy/` | Compose 프록시의 인증서 발급·검사([웹훅 인바운드](docs/design/ingress.md)) | 있음 |
 | `tools/images.sh` | `versions.yaml`에서 뽑은 이미지 목록 | 있음 |
-| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `cnpg-failover.sh`(Postgres 클러스터 렌더링, kind 장애 조치), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `egress.sh`(아웃바운드 허용 목록, 프록시와 정책을 띄운 접속 확인), `egress-components.sh`(차트를 kind에 설치해 정책 아래에서 구성요소 기동 확인), `ingress.sh`(웹훅 프록시의 경로·발신 IP·크기·속도 제한, docker와 kind 필요), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
+| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `compose-pg.sh`(Compose Postgres의 백업·승격·복구, docker 필요), `cnpg-failover.sh`(Postgres 클러스터 렌더링, kind 장애 조치), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `egress.sh`(아웃바운드 허용 목록, 프록시와 정책을 띄운 접속 확인), `egress-components.sh`(차트를 kind에 설치해 정책 아래에서 구성요소 기동 확인), `ingress.sh`(웹훅 프록시의 경로·발신 IP·크기·속도 제한, docker와 kind 필요), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
 | `values-company.yaml`, `values-local.yaml` | 두 대상에서 다른 Helm 값([계약](docs/design/tasks/dp-values.md)) | 있음 |
-| `compose/`, `env/company.env`, `env/local.env` | Compose 파일과 환경별 값([계약](docs/design/tasks/dp-compose.md)). 관측, 마이그레이션 파일은 비어 있음 | 일부 있음 |
+| `compose/`, `env/company.env`, `env/local.env` | Compose 파일과 환경별 값([계약](docs/design/tasks/dp-compose.md)). `compose/postgres/`는 Postgres의 백업·승격 스크립트와 서버 2대 구성. 관측, 마이그레이션 파일은 비어 있음 | 일부 있음 |
 | `egress-allow.yaml` | 구성요소별 외부 호스트 허용 목록([아웃바운드와 네트워크 정책](docs/design/egress.md)) | 있음 |
 | `values-diff-allow.yaml`, `tools/values-diff` | 환경별 값 차이 허용 목록과 검사기 | 있음 |
 | `config/`, `tools/deploy-consistency` | 서비스별 환경 변수 키와 형식, Helm·Compose 이미지와 환경 변수 키 일치 검사 | 있음. 관측 구성요소의 Compose 쪽과 CNPG 클러스터는 정의가 들어오면 비교 |
@@ -88,7 +88,7 @@ helm template bot-platform charts/bot-platform -n bot-platform \
 
 ## Compose 기동
 
-`docker compose`와 `yq`(mikefarah v4), `python3`가 필요하다. Temporal은 인증서 Secret 셋(`temporal-*-tls`), 프록시는 `edge-tls`가 비밀값 폴더에 있어야 시작한다.
+`docker compose`와 `yq`(mikefarah v4), `python3`가 필요하다. Temporal과 Postgres는 인증서 Secret(`temporal-*-tls`, `*-pg-server-tls`), 프록시는 `edge-tls`가 비밀값 폴더에 있어야 시작한다.
 
 ```sh
 docker compose --env-file env/local.env -f compose/compose.yaml config -q
@@ -100,7 +100,7 @@ compose/proxy/cert.sh issue out/secrets webhook.localhost
 docker compose --env-file env/local.env -f compose/compose.yaml up -d --wait
 ```
 
-사내 서버는 `env/company.env`의 빈 값을 `env/company.private.env`(git 밖)에 채우고 먼저 규칙을 검사한다. 빈 값이 남으면 실패한다.
+사내 서버는 `env/company.env`의 빈 값을 `env/company.private.env`(git 밖)에 채우고 먼저 규칙을 검사한다. 빈 값이 남거나 원격 백업 저장소가 `none`이면 실패한다.
 
 ```sh
 tests/compose.sh check env/company.env env/company.private.env
@@ -108,6 +108,7 @@ PG_INIT=allow docker compose --env-file env/company.env --env-file env/company.p
   -f compose/compose.yaml up -d --wait     # PG_INIT=allow는 첫 설치에만
 ```
 
+- Postgres 서버 2대 구성, 승격, 동기 복제: [수동 승격 런북](docs/runbooks/postgres-manual-promote.md). 새 서버나 특정 시각으로 복구: [백업 복구 런북](docs/runbooks/postgres-compose-restore.md)
 - 서버 준비: `vm.max_map_count`는 262144 이상, `OPENSEARCH_DATA` 폴더의 소유자는 uid 1000
 - 포트는 `proxy`만 열 수 있음. 다른 서비스는 `docker compose exec`로 들어감
 - 프록시는 웹훅 두 경로만 관문으로 넘김. 앞단과 Jira의 주소를 채우는 방법은 [웹훅 인바운드](docs/design/ingress.md#발신-ip)

@@ -112,7 +112,7 @@ k8s_and_files_hold_same_keys() {
   generate || return 1
   rm -f "$tmp/apply.yaml"
   secrets k8s --context fake --env "$tmp/good.env" >/dev/null || return 1
-  same "$(file_keys)" "$( (k8s_keys; schema_keys 'select(.k8s == "cnpg")') | sort)" \
+  same "$(file_keys)" "$( (k8s_keys; schema_keys 'select(has("k8s"))') | sort)" \
     "Secret 목록이 비밀값 파일과 다름" || return 1
   grep -qF -- '--context fake apply --server-side' "$tmp/apply.args" || { cat "$tmp/apply.args"; return 1; }
   local s k
@@ -143,7 +143,7 @@ assert k8s[-1] == {
 
 external_and_k8s_hold_same_keys() {
   secrets external --store site >"$tmp/external.yaml" || return 1
-  same "$(schema_keys 'select(.k8s != "cnpg")')" "$(external_keys "$tmp/external.yaml")" \
+  same "$(schema_keys 'select(has("k8s") | not)')" "$(external_keys "$tmp/external.yaml")" \
     "ExternalSecret의 키가 다름" || return 1
   [ "$(yq -N -r '.spec.secretStoreRef.kind + " " + .spec.secretStoreRef.name' "$tmp/external.yaml" | sort -u)" = "ClusterSecretStore site" ] &&
     [ "$(yq -N -r '.spec.data[].remoteRef.key' "$tmp/external.yaml" | sed 's|^bot-platform/||' | sort -u)" = \
@@ -247,7 +247,7 @@ schema_keys_are_read_by_chart() {
       continue
     fi
     # CNPG가 만드는 Secret은 서비스 템플릿이 들어오기 전까지 Compose만 읽음
-    if schema_keys 'select(.k8s == "cnpg")' | grep -qxF "$s/$k" && compose_refs | grep -qxF "$s/$k"; then
+    if schema_keys 'select(has("k8s"))' | grep -qxF "$s/$k" && compose_refs | grep -qxF "$s/$k"; then
       continue
     fi
     echo "차트가 읽지 않음: $s/$k"
