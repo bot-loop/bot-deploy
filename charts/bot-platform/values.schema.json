@@ -46,7 +46,8 @@
         "image",
         "storageClass",
         "clusters",
-        "backup"
+        "backup",
+        "roles"
       ],
       "additionalProperties": false,
       "properties": {
@@ -134,6 +135,22 @@
             "snapshotsToKeep": {
               "type": "integer",
               "minimum": 1
+            }
+          }
+        },
+        "roles": {
+          "type": "object",
+          "required": [
+            "runtime",
+            "ontology"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "runtime": {
+              "$ref": "#/definitions/pgRoles"
+            },
+            "ontology": {
+              "$ref": "#/definitions/pgRoles"
             }
           }
         }
@@ -1302,7 +1319,8 @@
       "required": [
         "host",
         "user",
-        "secretName"
+        "secretName",
+        "caSecretName"
       ],
       "additionalProperties": false,
       "properties": {
@@ -1314,6 +1332,34 @@
         },
         "secretName": {
           "$ref": "#/definitions/name"
+        },
+        "caSecretName": {
+          "$ref": "#/definitions/name"
+        }
+      }
+    },
+    "pgRoleName": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(_[a-z0-9]+)+$",
+      "maxLength": 63
+    },
+    "pgRoles": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/definitions/pgRoleName"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "setRole": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/definitions/pgRoleName"
+            }
+          }
         }
       }
     },

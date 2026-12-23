@@ -176,6 +176,10 @@ for name, s in services.items():
     for key, value in (s.get("environment") or {}).items():
         if secret_name.search(key) and value != "":
             bad(f"환경 변수에 비밀값: {key}")
+        # 서버 인증서와 호스트 이름을 확인하지 않는 Postgres 접속
+        modes = [value] if key == "PGSSLMODE" else re.findall(r"\bsslmode=([\w-]*)", value or "")
+        if any(mode != "verify-full" for mode in modes):
+            bad(f"Postgres 접속이 verify-full이 아님: {key}")
 
     if "ALL" not in (s.get("cap_drop") or []):
         bad("cap_drop ALL 없음")
@@ -416,6 +420,15 @@ rejects_plain_secret() {
   ui 'environment: {DB_PASSWORD: null}' '환경 변수에 비밀값: DB_PASSWORD'
 }
 
+rejects_unverified_postgres_tls() {
+  local mode
+  for mode in disable allow prefer require verify-ca; do
+    ui "environment: {PGSSLMODE: $mode}" 'Postgres 접속이 verify-full이 아님: PGSSLMODE' || return 1
+  done
+  ui 'environment: {DATABASE_URL: "postgres://db/app?sslmode=require"}' 'Postgres 접속이 verify-full이 아님: DATABASE_URL' &&
+    accepts 'services: {temporal-ui: {environment: {PGSSLMODE: verify-full}}}'
+}
+
 rejects_shared_data_and_wal() {
   rejects 'services: {runtime-pg: {volumes: ["runtime-pg-data:/var/lib/postgresql/wal"]}}' \
     'runtime-pg: 데이터·WAL 볼륨이 나뉘지 않음'
@@ -589,7 +602,7 @@ for t in rules_pass_local rules_pass_company rules_pass_pair rejects_replication
   rejects_two_egress_networks accepts_one_egress_network rejects_shared_egress_proxy rejects_default_network \
   rejects_missing_cap_drop rejects_new_privileges rejects_privileged rejects_host_pid rejects_host_ipc \
   rejects_docker_socket rejects_unknown_image rejects_build rejects_restart rejects_unwaited_one_shot \
-  rejects_other_log_driver rejects_unrotated_logs rejects_plain_secret \
+  rejects_other_log_driver rejects_unrotated_logs rejects_plain_secret rejects_unverified_postgres_tls \
   rejects_shared_data_and_wal rejects_backup_of_other_postgres rejects_missing_wal_volume rejects_stale_config_label rejects_started_dependency \
   render_ignores_shell_variables temporal_pool_fits_postgres temporal_shards_match_chart \
   env_same_keys env_values_differ env_has_no_secret_keys env_keys_used_or_pending variables_are_required \
