@@ -168,24 +168,29 @@ compare() {
 set_image() {
   local patch server
   server=$1-$(major "$2")
-  patch=$(image=$2 server=$server get "$1" '{
-    "metadata": {"annotations": {"bot-platform/postgres-image": strenv(image)}},
-    "spec": {"imageName": strenv(image),
-      "plugins": (.spec.plugins | (.[] | select(.isWALArchiver) | .parameters.serverName) = strenv(server))}
-  } | to_json(0)')
+  patch=$(image=$2 server=$server get "$1" '
+    (.spec.plugins[] | select(.isWALArchiver) | .parameters.serverName) = strenv(server) |
+    (.spec | select(.replica) | .externalClusters[].plugin.parameters.serverName) = strenv(server) | {
+      "metadata": {"annotations": {"bot-platform/postgres-image": strenv(image)}},
+      "spec": {"imageName": strenv(image), "plugins": .spec.plugins, "externalClusters": .spec.externalClusters}
+    } | to_json(0)')
   k patch cluster "$1" --type=merge -p "$patch"
 }
 
 archived() { [ "$(sql "$1" postgres <<<"SELECT last_archived_wal >= '$2' FROM pg_stat_archiver")" = t ]; }
 
 start() {
-  local cluster=$1 image=$2 file=$3 from old new before segment target=""
+  local cluster=$1 image=$2 file=$3 from old new standby before segment target=""
   [ ! -e "$file" ] || die "이미 있는 파일: $file"
   from=$(get "$cluster" .spec.imageName)
   old=$(major "$from")
   new=$(major "$image")
   [ "$from" != "$image" ] || die "이미 $image"
   [ "$new" -ge "$old" ] || die "메이저는 내릴 수 없음: $old -> $new"
+  # pg_upgrade는 대기 데이터를 올리지 못하는데 CNPG가 막지 않음
+  standby=$(get "$cluster" '.spec.replica.primary != .spec.replica.self')
+  [ "$new" = "$old" ] || [ "$standby" = false ] ||
+    die "중단: ${cluster}는 대기 데이터센터의 클러스터라 메이저를 올릴 수 없음. 주 데이터센터를 올린 뒤 새로 복제함"
   settled "$cluster" "$from" || die "중단: ${cluster}의 모든 인스턴스가 준비된 상태가 아님"
   check_backup "$cluster"
 

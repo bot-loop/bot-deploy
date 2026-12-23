@@ -11,16 +11,20 @@ spec:
     matchExpressions:
       - {key: cnpg.io/cluster, operator: Exists}
   policyTypes: [Egress]
+  {{- $open := list }}
+  {{- range list . $.Values.postgres.replica.peerStore }}
   {{- if .endpointCIDRs }}
-  egress:
+  {{- $open = append $open . }}
+  {{- end }}
+  {{- end }}
+  egress: {{- if not $open }} []{{ end }}
+    {{- range $open }}
     - to:
         {{- range .endpointCIDRs }}
         - ipBlock: {cidr: {{ . | quote }}}
         {{- end }}
       ports:
         - {protocol: TCP, port: {{ regexFind ":[0-9]+$" .endpointURL | trimPrefix ":" | default (ternary 443 80 (hasPrefix "https:" .endpointURL)) }}}
-  {{- else }}
-  egress: []
-  {{- end }}
+    {{- end }}
 {{- end }}
 {{- end }}

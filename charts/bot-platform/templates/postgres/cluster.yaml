@@ -10,10 +10,20 @@ kind: Cluster
 metadata:
   name: {{ $name }}
   namespace: {{ $.Release.Namespace }}
+  {{- with $pg.replica.isolated }}
+  annotations:
+    bot-platform/isolated: {{ . }}
+  {{- end }}
 spec:
   instances: {{ $c.instances }}
   imageName: {{ include "bot-platform.image" $pg.image }}
   bootstrap:
+    {{- if include "bot-platform.standby" $ }}
+    recovery:
+      source: {{ $pg.replica.peer }}
+      database: {{ $key }}
+      owner: {{ $key }}
+    {{- else }}
     initdb:
       database: {{ $key }}
       owner: {{ $key }}
@@ -25,14 +35,20 @@ spec:
         - GRANT CONNECT ON DATABASE postgres TO {{ $key }}
         - GRANT USAGE ON SCHEMA ops TO {{ $key }}
         - GRANT SELECT, UPDATE ON ops.heartbeat TO {{ $key }}
+        # 나이 지표를 읽는 CNPG의 cnpg_metrics_exporter는 이때 아직 없고 pg_monitor에 속함
+        - GRANT USAGE ON SCHEMA ops TO pg_monitor
+        - GRANT SELECT ON ops.heartbeat TO pg_monitor
+    {{- end }}
+  {{- if $pg.replica.peer }}
+  {{- include "bot-platform.pg-replica.cluster" (dict "root" $ "key" $key) | nindent 2 }}
+  {{- end }}
   # 저장소와 일정: templates/pg-backup/backup.yaml
   plugins:
     - name: barman-cloud.cloudnative-pg.io
       isWALArchiver: true
       parameters:
         barmanObjectName: postgres-backup
-        # 메이저마다 다른 폴더. pg_upgrade는 타임라인을 1로 되돌려 같은 폴더에 쓰면 옛 WAL을 덮을 수 있음
-        serverName: {{ $name }}-{{ regexFind "^[0-9]+" (toString $pg.image.tag) }}
+        serverName: {{ include "bot-platform.pg-backup.folder" (dict "root" $ "key" $key) }}
   backup:
     volumeSnapshot:
       className: {{ $pg.backup.volumeSnapshotClass }}

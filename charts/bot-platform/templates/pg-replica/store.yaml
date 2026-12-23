@@ -1,0 +1,10 @@
+{{- if and .Values.tags.data .Values.postgres.replica.peer }}
+{{- $peer := .Values.postgres.replica.peerStore }}
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: postgres-peer-backup
+  namespace: {{ .Release.Namespace }}
+spec:
+  {{- include "bot-platform.pg-backup.store" (dict "store" $peer "credentials" $peer.credentialsSecret "resources" .Values.postgres.backup.sidecarResources) | nindent 2 }}
+{{- end }}

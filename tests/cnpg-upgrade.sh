@@ -156,6 +156,9 @@ SH
   attempt '26시간 안이어야 함' "$major" . "$window.lastSuccessfulBackupTime = \"2026-01-01T00:00:00Z\"" || return 1
   attempt 'WAL 아카이브가 멈춰 있음' "$major" '.status.conditions[0].status = "False"' || return 1
   attempt '준비된 상태가 아님' "$major" '.status.readyInstances = 2' || return 1
+  attempt '대기 데이터센터의 클러스터라' "$major" '.spec.replica = {"self": "remote", "primary": "main"}' || return 1
+  attempt "" "$first" '.spec.replica = {"self": "remote", "primary": "main"}' || return 1
+  attempt "" "$major" '.spec.replica = {"self": "main", "primary": "main"}' || return 1
   attempt '메이저는 내릴 수 없음' "${minor/:17./:16.}" . || return 1
   attempt '이미지' "${minor%@*}" . || return 1
 }
@@ -165,7 +168,8 @@ SH
 incomplete_record_stops_upgrade() {
   local stub="$tmp/stub" fail
   image=$minor yq -i -p=json -o=json '.spec.imageName = strenv(image) | .status.readyInstances = 3 |
-    .status.conditions[0].status = "True"' "$stub/cluster.json" || return 1
+    .status.conditions[0].status = "True" | .spec.replica = {"self": "main", "primary": "main"} |
+    .spec.externalClusters = [{"plugin": {"parameters": {"serverName": "old"}}}]' "$stub/cluster.json" || return 1
 
   # run_with <실패시킬 「DB SQL」의 글롭> <인자...>
   run_with() {
@@ -177,6 +181,9 @@ incomplete_record_stops_upgrade() {
   rm -f "$stub/record"
   run_with none start "$pg" "$first" "$stub/record" >"$tmp/out" 2>&1
   grep -q '^patch cluster' "$stub/calls" || { echo "기록이 온전한데 이미지를 바꾸지 않음"; cat "$tmp/out"; return 1; }
+  # 상대 데이터센터와의 복제가 읽는 폴더도 차트처럼 함께 바꿈
+  [ "$(grep -o '"serverName":"[^"]*"' "$stub/calls" | sort | uniq -c | tr -s ' ')" = ' 2 "serverName":"runtime-pg-17"' ] ||
+    { echo "보관 폴더가 다름"; cat "$stub/calls"; return 1; }
   sed "s#^image|.*#image|$minor|$minor#" "$stub/record" >"$stub/finish"
   if ! run_with none finish "$pg" "$stub/finish" >"$tmp/out" 2>&1 || ! grep -q '표 3개, 3행' "$tmp/out"; then
     echo "기록이 온전한데 대조하지 못함"; cat "$tmp/out"; return 1
