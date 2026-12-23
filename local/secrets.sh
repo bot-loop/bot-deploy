@@ -106,16 +106,21 @@ lookup() {
   done
 }
 
+# seaweedfs_config <S3 키> <S3 비밀 키> [<백업 키> <백업 비밀 키>]
 # 내장 SeaweedFS의 S3 계정 설정. Langfuse 차트가 만드는 것과 같은 구조. 값은 인자가 아닌 환경 변수로 넘김
+# 백업 키를 주면 postgres-backup 버킷만 쓰는 계정을 더함
 seaweedfs_config() {
-  AK=$1 SK=$2 yq -n -o=json -I0 '{"identities": [{"name": strenv(AK),
+  AK=$1 SK=$2 BACKUP_AK=${3:-} BACKUP_SK=${4:-} yq -n -o=json -I0 '{"identities": [{"name": strenv(AK),
     "credentials": [{"accessKey": strenv(AK), "secretKey": strenv(SK)}],
-    "actions": ["Admin", "Read", "Write", "List", "Tagging"]}]}'
+    "actions": ["Admin", "Read", "Write", "List", "Tagging"]}, {"name": "postgres-backup",
+    "credentials": [{"accessKey": strenv(BACKUP_AK), "secretKey": strenv(BACKUP_SK)}],
+    "actions": ["Read:postgres-backup", "Write:postgres-backup", "List:postgres-backup", "Tagging:postgres-backup"]}
+    ] | map(select(.credentials[0].accessKey != ""))}'
 }
 
 # .env의 값을 $work/<Secret>/<키> 파일로 만듦. 빠진 키가 하나라도 있으면 아무것도 내보내지 않음
 stage() {
-  local secret key var derive by missing=() ak sk
+  local secret key var derive by missing=() ak sk backup_ak="" backup_sk=""
   load_env
   while IFS='|' read -r secret key var derive by; do
     [ -n "$var" ] || continue
@@ -136,7 +141,14 @@ stage() {
         ak=$found
         lookup LANGFUSE_S3_SECRET_KEY
         sk=$found
-        printf '%s' "$(seaweedfs_config "$ak" "$sk")" >"$work/$secret/$key"
+        # Postgres 백업을 이 저장소에 두는 곳은 로컬 쿠버네티스뿐. 다른 대상에는 원격 저장소의 키를 넣지 않음
+        if [ "$cmd" = k8s ]; then
+          lookup POSTGRES_BACKUP_S3_ACCESS_KEY
+          backup_ak=$found
+          lookup POSTGRES_BACKUP_S3_SECRET_KEY
+          backup_sk=$found
+        fi
+        printf '%s' "$(seaweedfs_config "$ak" "$sk" "$backup_ak" "$backup_sk")" >"$work/$secret/$key"
         ;;
       *) die "모르는 derive: $derive" ;;
     esac

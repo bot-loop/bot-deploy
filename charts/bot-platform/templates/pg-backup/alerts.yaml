@@ -1,0 +1,28 @@
+{{- /* Prometheus 규칙 파일. 지표를 모으는 쪽(#26)이 읽음 */ -}}
+{{- if .Values.tags.data }}
+{{- $age := printf "cnpg_pg_stat_archiver_seconds_since_last_archival{namespace=%q}" .Release.Namespace }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bot-platform-postgres-backup-alerts
+  namespace: {{ .Release.Namespace }}
+data:
+  postgres-backup.rules.yaml: |
+    groups:
+      - name: bot-platform-postgres-backup
+        rules:
+          - alert: PostgresWalArchiveStale
+            expr: {{ $age }} > 300
+            labels:
+              severity: page
+            annotations:
+              summary: '{{ "{{ $labels.pod }}" }}의 마지막 WAL 아카이브가 5분을 넘김. 원격지 RPO 5분을 지키지 못하는 중'
+          # 승격했거나 비정상 종료 뒤 다시 뜬 주 서버는 첫 아카이브가 성공할 때까지 나이가 -1
+          - alert: PostgresWalArchiveNeverSucceeded
+            expr: {{ $age }} == -1
+            for: 5m
+            labels:
+              severity: page
+            annotations:
+              summary: '{{ "{{ $labels.pod }}" }}가 주 서버가 된 뒤 5분 동안 WAL을 하나도 아카이브하지 못함'
+{{- end }}
