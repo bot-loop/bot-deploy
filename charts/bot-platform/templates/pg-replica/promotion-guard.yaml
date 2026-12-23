@@ -1,0 +1,45 @@
+{{- /* 대기 Cluster가 쓰기를 받게 되는 변경을 API 서버가 거부함. helm, Argo CD, kubectl에 똑같이 걸림 */ -}}
+{{- if .Values.tags.operators }}
+{{- $name := printf "%s-postgres-promotion" .Release.Namespace }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [postgresql.cnpg.io]
+        apiVersions: ["*"]
+        operations: [UPDATE]
+        resources: [clusters]
+  variables:
+    # CNPG의 판정과 같음: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.31.0/api/v1/cluster_funcs.go의 IsReplica
+    {{- range $var, $cluster := dict "wasReplica" "oldObject" "isReplica" "object" }}
+    - name: {{ $var }}
+      expression: >-
+        has({{ $cluster }}.spec.replica) && {{ $cluster }}.spec.replica.?enabled.orValue(
+        {{ $cluster }}.spec.replica.?self.orValue({{ $cluster }}.metadata.name) != {{ $cluster }}.spec.replica.?primary.orValue(''))
+    {{- end }}
+    - name: isolated
+      expression: object.metadata.?annotations[?'bot-platform/isolated'].orValue('')
+  validations:
+    - expression: >-
+        !variables.wasReplica || variables.isReplica ||
+        object.spec.?replica.?promotionToken.orValue('') != '' ||
+        (variables.isolated != '' && variables.isolated == oldObject.spec.replica.?primary.orValue(''))
+      messageExpression: >-
+        '승격 거부: 주 데이터센터 ' + oldObject.spec.replica.?primary.orValue('') +
+        '의 격리를 확인하지 않음. docs/runbooks/postgres-dr.md대로 격리한 뒤 postgres.replica.isolated에 그 이름을 적거나 promotionTokens를 줌'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels: {kubernetes.io/metadata.name: {{ .Release.Namespace }}}
+{{- end }}

@@ -14,8 +14,8 @@
     "postgresql": (.spec.postgresql | del(.synchronous)),
     "bootstrap": {"recovery": {
       "source": "origin",
-      "database": .spec.bootstrap.initdb.database,
-      "owner": .spec.bootstrap.initdb.owner,
+      "database": (.spec.bootstrap | .initdb // .recovery).database,
+      "owner": (.spec.bootstrap | .initdb // .recovery).owner,
       "recoveryTarget": {"targetTime": strenv(TARGET)}
     }},
     "externalClusters": [{"name": "origin", "plugin": {

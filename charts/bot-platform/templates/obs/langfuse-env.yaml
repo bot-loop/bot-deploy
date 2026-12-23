@@ -1,4 +1,4 @@
-{{- if .Values.tags.data }}
+{{- if and .Values.tags.data (ne (toString .Values.workloads.enabled) "false") }}
 {{- include "bot-platform.obs.validateLangfuseVersion" . }}
 # langfuse.langfuse.web.pod.additionalEnv가 읽음. 하위 차트는 부모 값을 읽지 못함
 # 값을 바꾸면 bot-platform-langfuse-web을 다시 시작해야 반영됨
