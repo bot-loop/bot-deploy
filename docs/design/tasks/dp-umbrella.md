@@ -386,7 +386,7 @@ tests/schema.sh
 
 ## 확인 못 한 것
 
-- 클러스터 설치: 로컬 kind 노드가 뜨지 않아 두 단계 설치, 운영자 webhook 준비, 1단계 실패 뒤 재설치를 돌려 보지 못함. 3단계로 나눈 뒤도 같음. `dp.kind-smoke`가 확인
+- 클러스터 설치: `ci/kind/smoke.sh`가 CI의 kind에서 cert-manager, 1단계, 2단계를 위 명령 그대로 확인. 서비스가 없어 3단계와, 1단계 실패 뒤 재설치는 돌려 보지 못함
 - 사내 클러스터에 cert-manager나 CNPG 운영자가 이미 있는지: #1에서 확인. 운영자가 이미 있으면 CRD 소유권 충돌로 1단계가 실패하므로 설치를 멈추고 이 계약을 고침
 - [미확인] Temporal 1.33.0의 `postgres12` 플러그인과 Postgres 18 조합. `dp.tp-persist`에서 스키마 생성과 함께 확인
 - [미확인] ClickHouse 운영자는 Langfuse 차트 주석이 alpha 품질이라고 적음. 운영 중 업그레이드와 장애 복구는 `dp.obs`에서 확인
