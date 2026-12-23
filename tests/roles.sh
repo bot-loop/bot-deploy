@@ -3,7 +3,7 @@
 # 앞은 렌더링 검사, 뒤는 Compose의 Postgres 두 개와 PgBouncer에 역할마다 접속하는 한 시나리오
 # docker, helm, yq, go, openssl이 필요함. 만든 컨테이너·네트워크·볼륨은 끝날 때 지움. 이미지를 미리 넣은 곳은 PULL=never
 # 테스트 함수는 run이 이름으로 부름. 작은따옴표 안의 $는 컨테이너의 셸이 풂
-# shellcheck disable=SC2016,SC2329
+# shellcheck disable=SC2016,SC2317,SC2329
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 # shellcheck source=tests/fixtures/migrate/lib.sh
@@ -51,6 +51,8 @@ refuses() {
 
 # --- 렌더링과 목록
 
+# refuses가 부를 때만 인자가 있음
+# shellcheck disable=SC2120
 render() { helm template bot-platform charts/bot-platform -n bot-platform -f values-local.yaml "$@"; }
 database_roles() { yq -N "select(.kind == \"DatabaseRole\") | $1" "$tmp/chart.yaml"; }
 sorted_words() { tr -s ' ,' '\n' | grep . | LC_ALL=C sort; }
@@ -58,6 +60,7 @@ sorted_words() { tr -s ' ,' '\n' | grep . | LC_ALL=C sort; }
 # 역할 하나라도 빠진 곳이 있으면 그 배포 대상에서만 접속이 안 되거나 권한이 다름
 roles_match_everywhere() {
   local db want members file
+  # shellcheck disable=SC2119
   render >"$tmp/chart.yaml" || return 1
   dc config --format json >"$tmp/compose.json" || return 1
   for db in runtime ontology; do

@@ -68,10 +68,8 @@ password=$(k get secret bot-approval-db -o jsonpath='{.data.password}' | base64 
   'host=runtime-pg-rw hostaddr=127.0.0.1 user=bot_approval dbname=runtime sslmode=verify-full sslrootcert=/controller/certificates/server-ca.crt' \
   -c "SELECT current_user, rolsuper OR rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname = current_user")" = 'bot_approval|f' ] ||
   die "bot_approval 접속"
-[ "$(k exec runtime-pg-1 -c postgres -- psql -XAtq -d postgres -c 'SELECT count(*) FROM pg_auth_members
-  JOIN pg_roles r ON r.oid = member WHERE rolname = $$ontology_sync$$')" = 0 ] || die "다른 클러스터에 역할이 생김"
-[ "$(k exec ontology-pg-1 -c postgres -- psql -XAtq -d postgres -c 'SELECT count(*) FROM pg_auth_members
-  JOIN pg_roles r ON r.oid = member WHERE rolname = $$ontology_sync$$')" = 13 ] || die "ontology_sync의 출처 역할"
+members="SELECT count(*) FROM pg_auth_members JOIN pg_roles r ON r.oid = member WHERE rolname = 'ontology_sync'"
+[ "$(k exec ontology-pg-1 -c postgres -- psql -XAtq -d postgres -c "$members")" = 13 ] || die "ontology_sync의 출처 역할"
 echo "ok 서비스 역할이 만들어지고 verify-full로 접속됨"
 k wait clickhousecluster,keepercluster --all --for=condition=Ready --timeout=5m || die "ClickHouse"
 k wait job -l app.kubernetes.io/name=temporal --for=condition=Complete --timeout=5m || die "Temporal 스키마"

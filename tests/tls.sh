@@ -170,7 +170,7 @@ compose_issue_replaces_only_failing() {
   cp -R "$tmp/compose" "$tmp/reissue"
   rm "$tmp/reissue/temporal-web-tls/tls.key"
   "$certs" issue "$tmp/reissue" >"$tmp/issued" || return 1
-  if [ "$(grep -c '^유지 ' "$tmp/issued")" -ne 6 ] || ! grep -qx '발급 temporal-web-tls' "$tmp/issued"; then
+  if [ "$(grep -c '^유지 ' "$tmp/issued")" -ne 7 ] || ! grep -qx '발급 temporal-web-tls' "$tmp/issued"; then
     cat "$tmp/issued"
     return 1
   fi

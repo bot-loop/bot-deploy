@@ -205,7 +205,7 @@ jobs:
           helm repo add langfuse https://langfuse.github.io/langfuse-k8s
           helm repo add opensearch https://opensearch-project.github.io/helm-charts
           helm dependency build charts/bot-platform
-      - run: shellcheck sql/roles/emergency.sh tests/roles.sh
+      - run: shellcheck -x sql/roles/emergency.sh tests/roles.sh
       - run: tests/roles.sh
 
   migrate-kind:
