@@ -341,8 +341,11 @@ out_inside_repo_must_be_ignored() {
     fails '없는 폴더 뒤에 ..이 있음' files --env "$tmp/good.env" --out out/none/../../leak || exit 1
     [ -z "$(find "$repo" "$tmp/outer" -name salt)" ] || { echo "거부하고도 파일을 만듦"; exit 1; }
     for out in out/secrets "$repo/out/new/" ./out/./dot; do
-      secrets files --env "$tmp/good.env" --out "$out" >/dev/null &&
-        secrets check --out "$out" >/dev/null || { echo "무시하는 경로를 거부함: $out"; exit 1; }
+      if ! secrets files --env "$tmp/good.env" --out "$out" >/dev/null ||
+        ! secrets check --out "$out" >/dev/null; then
+        echo "무시하는 경로를 거부함: $out"
+        exit 1
+      fi
     done
     # 무시 규칙에 걸려도 이미 추적 중인 파일이면 커밋됨
     git add -f out/secrets/langfuse-app/salt || exit 1
