@@ -266,6 +266,12 @@ collector_follows_response_table() {
   return "$rc"
 }
 
+# 실패한 때의 컨테이너 상태와 Langfuse 쪽 로그
+diagnose() {
+  dc ps -aq | xargs docker inspect -f '{{.Name}} {{.State.Status}} OOMKilled={{.State.OOMKilled}} 재시작={{.RestartCount}}'
+  dc logs --since 3m --tail 60 langfuse-pg langfuse-web
+}
+
 prepare || exit 1
 ran=0 failed=0
 for t in stack_becomes_healthy daily_job_passes retention_is_applied example_run_is_stored dashboard_shows_example_run \
@@ -280,8 +286,9 @@ for t in stack_becomes_healthy daily_job_passes retention_is_applied example_run
     echo "FAIL $t"
     sed 's/^/    /' "$tmp/out"
     failed=$((failed + 1))
+    diagnose 2>&1 | sed 's/^/    /'
     # 첫 단계가 실패하면 뒤 단계의 실패는 원인을 가림
-    if [ "$t" = stack_becomes_healthy ]; then dc ps -a; dc logs --tail 40; break; fi
+    if [ "$t" = stack_becomes_healthy ]; then dc logs --tail 40; break; fi
   fi
 done
 echo "${ran}개 실행, ${failed}개 실패"

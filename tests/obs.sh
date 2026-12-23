@@ -667,7 +667,8 @@ def daily_alerts_when_trace_does_not_arrive():
 def daily_alerts_on_unmasked_private_key():
     fake, out = fails_with_alert("events_full에 저장됨: privateKey (", mask_without="PRIVATE KEY")
     sent = re.findall(r"[0-9a-f]{64}", fake.trace)
-    check(len(sent) == 2 and not any(s in fake.alerts[0] + out for s in sent), "알림이나 출력에 개인 키가 있음")
+    check(len(sent) == 2, "확인용 trace에 줄바꿈이 있는 개인 키와 JSON 안의 개인 키가 하나씩 있지 않음")
+    check(not any(s in fake.alerts[0] + out for s in sent), "알림이나 출력에 개인 키가 있음")
 
 
 def daily_alerts_when_content_is_dropped():
