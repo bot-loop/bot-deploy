@@ -39,6 +39,8 @@ jobs:
           helm repo add langfuse https://langfuse.github.io/langfuse-k8s
           helm repo add opensearch https://opensearch-project.github.io/helm-charts
           helm dependency build charts/bot-platform
+      - name: 상태 평가 실행용 Lua 설치
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lua5.1
       - run: shellcheck tests/argocd.sh
       - run: tests/argocd.sh
 
