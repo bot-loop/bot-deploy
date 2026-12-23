@@ -21,6 +21,7 @@ components:
   clickhouse: {app: {{ $instance }}-langfuse-clickhouse, clickhouse.com/role: clickhouse-server}
   clickhouse-keeper: {app: {{ $instance }}-langfuse-keeper, clickhouse.com/role: clickhouse-keeper}
   opensearch: {app.kubernetes.io/name: opensearch, app.kubernetes.io/instance: {{ $instance }}}
+  migrate: {app.kubernetes.io/name: migrate, app.kubernetes.io/instance: {{ $instance }}}
   {{- range $group, $_ := .Values.egress.allow }}
   {{ $group }}: {bot-platform/egress: {{ $group }}}
   egress-{{ $group }}: {app.kubernetes.io/name: egress-{{ $group }}, app.kubernetes.io/instance: {{ $instance }}}
@@ -50,6 +51,8 @@ paths:
   - {from: clickhouse-operator, to: clickhouse, ports: [9001, 9002]}
   - {from: clickhouse-operator, to: clickhouse-keeper, ports: [2181, 9123]}
   - {from: opensearch, to: opensearch, ports: [9200, 9300]}
+  - {from: migrate, to: runtime-pg, ports: [5432]}
+  - {from: migrate, to: ontology-pg, ports: [5432]}
   {{- range $group, $_ := .Values.egress.allow }}
   - {from: {{ $group }}, to: egress-{{ $group }}, ports: [3128]}
   {{- end }}

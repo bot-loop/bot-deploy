@@ -72,7 +72,7 @@ helm template bot-platform charts/bot-platform -n bot-platform \
   -f values-company.yaml -f values-company.private.yaml
 ```
 
-- 두 단계 설치 순서는 `dp-umbrella.md`의 「설치 명령」과 같음. 사내는 두 단계 모두 `-f` 둘을 줌
+- 세 단계 설치 순서는 `dp-umbrella.md`의 「설치 명령」과 같음. 사내는 단계마다 `-f` 둘을 줌
 
 ### 플랫폼 키
 
@@ -203,6 +203,7 @@ temporal:
 | `url` | `^https?://[^@/ ]+(/.*)?$` |
 | `size` | `^[1-9][0-9]*(Mi\|Gi\|Ti)$` |
 | `emptyPlaintext` | 문자열이나 null, `maxLength: 0` |
+| `s3Upload` | `accessKeyId.value`와 `secretAccessKey.value`가 `emptyPlaintext`. 다른 키는 검사하지 않음 |
 | `pgCluster` | `instances`는 `enum: [1, 3]`, `storageSize`·`walStorageSize`는 `size`, `resources`는 `pgResources` |
 | `pgResources` | `requests`와 `limits` 모두 `cpu`(`name`)와 `memory`(`size`)가 있어야 함 |
 
@@ -214,7 +215,7 @@ temporal:
   - `tls`, `ingress`, `oidc.groups`의 나머지와 `postgres.storageClass`, `postgres.backup.bucket`, `postgres.backup.volumeSnapshotClass`: `name`
   - `postgres.backup.endpointCIDRs`: `cidrs`나 빈 배열. `postgres.backup.endpointCASecret`: 문자열. `postgres.backup.snapshotsToKeep`: 1 이상의 정수. `postgres.backup.sidecarResources`: `pgResources`
   - `temporal.server.tls.{internode,frontend}`: `enabled`와 `requireClientAuth`가 `const: true`, `secretName`과 `serverName` 필수. `temporal.web.tls`: `enabled`와 `enableHostVerification`이 `const: true`, 나머지는 같음
-  - `emptyPlaintext`를 쓰는 `langfuse` 아래 13곳: `langfuse.salt.value`, `langfuse.encryptionKey.value`, `langfuse.nextauth.secret.value`, `langfuse.licenseKey.value`, `langfuse.smtp.connectionUrl`, `postgresql.auth.password`, `postgresql.directUrl`, `postgresql.shadowDatabaseUrl`, `redis.auth.password`, `clickhouse.auth.password`, `s3.auth.rootPassword`, `s3.accessKeyId.value`, `s3.secretAccessKey.value`
+  - `emptyPlaintext`를 쓰는 `langfuse` 아래 19곳: `langfuse.salt.value`, `langfuse.encryptionKey.value`, `langfuse.nextauth.secret.value`, `langfuse.licenseKey.value`, `langfuse.smtp.connectionUrl`, `postgresql.auth.password`, `postgresql.directUrl`, `postgresql.shadowDatabaseUrl`, `redis.auth.password`, `clickhouse.auth.password`, `s3.auth.rootPassword`, `s3.accessKeyId.value`, `s3.secretAccessKey.value`, `s3Upload`를 쓰는 `s3.eventUpload`·`s3.mediaUpload`·`s3.batchExport`의 `accessKeyId.value`와 `secretAccessKey.value`
 
 ### 자리표시자 검사(`templates/_helpers.tpl`)
 
@@ -307,7 +308,7 @@ pending:
 | `overlay_keys_take_effect` | company에서 키 하나를 local 값으로 바꾸면 렌더링이 달라짐. `pending` 항목은 바꿔도 같아야 함 |
 | `renders_no_secret_values` | 두 렌더링에서 값이 든 Secret이 `bot-platform-s3-sftp-secret` 하나뿐 |
 | `rendered_env_has_no_inline_secret` | 이름에 비밀값 낱말이 든 환경 변수에 평문 `value`가 없음. 주소에 `사용자:비밀번호@`가 없음. 평문을 넣은 사본은 보고됨 |
-| `schema_rejects_plaintext_secret` | 위 13곳에 값을 주면 13곳 모두 거부 |
+| `schema_rejects_plaintext_secret` | 위 19곳에 값을 주면 19곳 모두 거부 |
 | `schema_rejects_proxy_credentials` | 프록시 URL의 `@` 거부 |
 | `schema_rejects_mtls_off` | 불리언 여섯 개를 `false`로 주면 모두 거부 |
 | `schema_rejects_two_instances` | `instances: 2` 거부 |
@@ -324,6 +325,7 @@ pending:
 | 같은 kind·이름 목록 | company에만 `langfuse.redis.replica.enabled: true` | `renders_same_kinds_and_names` |
 | 같은 키 구조 | local에서 `oidc.groups.viewer` 삭제 | `overlays_have_same_keys` |
 | 비밀값 금지(스키마) | `emptyPlaintext.maxLength` 삭제 | `schema_rejects_plaintext_secret` |
+| 비밀값 금지(S3 업로드 키) | `langfuse.s3`의 `eventUpload`, `mediaUpload`, `batchExport`나 `s3Upload`의 두 키 중 하나 삭제 | `schema_rejects_plaintext_secret` |
 | 비밀값 금지(프록시) | `egress.proxyURL.pattern` 삭제 | `schema_rejects_proxy_credentials` |
 | 비밀값 금지(환경 변수 값) | 기본값의 `langfuse.langfuse.additionalEnv`에 평문 `AUTH_CUSTOM_CLIENT_SECRET` 추가 | `rendered_env_has_no_inline_secret` |
 | 비밀값 금지(환경 변수 검사기) | 이름 검사 조건을 항상 거짓으로 바꿈 | `rendered_env_has_no_inline_secret` |

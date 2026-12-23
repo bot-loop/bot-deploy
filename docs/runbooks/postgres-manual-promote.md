@@ -34,6 +34,8 @@ dc() {
 pgs='runtime ontology temporal langfuse'
 ```
 
+- 새 버전 배포는 주 서버에서만 `compose/deploy.sh env/company.env env/company.private.env`. 마이그레이션이 성공한 뒤 서비스를 바꾸고, `PG_PEER_ADDRESS`가 있으면 `pair.yaml`을 스스로 더함. 대기 서버에서는 실행하지 않음([마이그레이션 계약](../design/tasks/dp-migrate.md#compose))
+
 ## 처음 만들기
 
 1. 두 서버에서 `tests/compose.sh check --pair env/company.env env/company.private.env`
