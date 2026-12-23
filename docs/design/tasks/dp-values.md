@@ -305,7 +305,9 @@ pending:
 | `renders_no_secret_values` | 두 렌더링에서 값이 든 Secret이 `bot-platform-s3-sftp-secret` 하나뿐 |
 | `rendered_env_has_no_inline_secret` | 이름에 비밀값 낱말이 든 환경 변수에 평문 `value`가 없음. 주소에 `사용자:비밀번호@`가 없음. 평문을 넣은 사본은 보고됨 |
 | `schema_rejects_plaintext_secret` | 위 19곳에 값을 주면 19곳 모두 거부 |
-| `schema_rejects_proxy_credentials` | 프록시 URL의 `@` 거부 |
+| `schema_rejects_proxy_credentials` | `egress.proxyURL`, `oidc.issuerURL`, `postgres.backup.endpointURL`의 `사용자:비밀번호@` 거부 |
+| `schema_rejects_malformed_size` | 클러스터 네 곳의 저장 용량과 메모리에 `10`, `10G`, `0Gi`를 주면 모두 거부 |
+| `schema_rejects_malformed_retention` | `postgres.backup.retentionPolicy`의 `35`, `5w`, `0d` 거부 |
 | `schema_rejects_mtls_off` | 불리언 여섯 개를 `false`로 주면 모두 거부 |
 | `schema_rejects_raw_temporal_tls` | `temporal.server.config.tls`에 끄는 값, 켜는 값, 빈 객체를 하나씩 주면 모두 거부 |
 | `schema_rejects_two_instances` | `instances: 2` 거부 |
@@ -324,6 +326,9 @@ pending:
 | 비밀값 금지(스키마) | `emptyPlaintext.maxLength` 삭제 | `schema_rejects_plaintext_secret` |
 | 비밀값 금지(S3 업로드 키) | `langfuse.s3`의 `eventUpload`, `mediaUpload`, `batchExport`나 `s3Upload`의 두 키 중 하나 삭제 | `schema_rejects_plaintext_secret` |
 | 비밀값 금지(프록시) | `egress.proxyURL.pattern` 삭제 | `schema_rejects_proxy_credentials` |
+| 비밀값 금지(주소) | `definitions.url.pattern` 삭제 | `schema_rejects_proxy_credentials` |
+| 용량 형식 | `definitions.size.pattern` 삭제 | `schema_rejects_malformed_size` |
+| 보관 기간 형식 | `postgres.backup.retentionPolicy.pattern` 삭제 | `schema_rejects_malformed_retention` |
 | 비밀값 금지(환경 변수 값) | 기본값의 `langfuse.langfuse.additionalEnv`에 평문 `AUTH_CUSTOM_CLIENT_SECRET` 추가 | `rendered_env_has_no_inline_secret` |
 | 비밀값 금지(환경 변수 검사기) | 이름 검사 조건을 항상 거짓으로 바꿈 | `rendered_env_has_no_inline_secret` |
 | 비밀값 금지(Secret 리소스) | 기본값의 `langfuse.extraManifests`에 값이 든 Secret 추가 | `renders_no_secret_values` |
