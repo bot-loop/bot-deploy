@@ -55,6 +55,14 @@ MTLS_PATHS = [
     "temporal.web.tls.enabled",
     "temporal.web.tls.enableHostVerification",
 ]
+# 하위 차트가 server.tls에서 만든 설정 위에 덮어쓰는 값. 안전한 값과 빈 객체도 거부
+RAW_TLS_VALUES = [
+    {"frontend": {"server": {"requireClientAuth": False}}},
+    {"internode": {"server": {"requireClientAuth": False}}},
+    {"frontend": {"client": {"disableHostVerification": True}}},
+    {"frontend": {"server": {"requireClientAuth": True}}},
+    {},
+]
 CLUSTERS = ["runtime", "ontology", "temporal", "langfuse"]
 CLOSED_OBJECTS = [
     "postgres", "postgres.clusters", "postgres.clusters.runtime", "postgres.backup", "tls",
@@ -359,6 +367,12 @@ def schema_rejects_mtls_off():
                    [(p, "value must be true") for p in MTLS_PATHS])
 
 
+def schema_rejects_raw_temporal_tls():
+    path = "temporal.server.config.tls"
+    for value in RAW_TLS_VALUES:
+        rejected_lines([*LOCAL, "--set-json", f"{path}={json.dumps(value)}"], [(path, "false schema")])
+
+
 def schema_rejects_two_instances():
     paths = [f"postgres.clusters.{c}.instances" for c in CLUSTERS]
     rejected_lines(sets("--set", [(p, 2) for p in paths]), [(p, "value must be one of 1, 3") for p in paths])
@@ -382,8 +396,8 @@ TESTS = [
     rendered_differences_allowed, unlisted_difference_is_reported, missing_resource_is_reported,
     allow_rules_all_used, overlay_keys_take_effect, renders_no_secret_values,
     rendered_env_has_no_inline_secret, schema_rejects_plaintext_secret,
-    schema_rejects_proxy_credentials, schema_rejects_mtls_off, schema_rejects_two_instances,
-    schema_rejects_unknown_platform_key, private_values_ignored,
+    schema_rejects_proxy_credentials, schema_rejects_mtls_off, schema_rejects_raw_temporal_tls,
+    schema_rejects_two_instances, schema_rejects_unknown_platform_key, private_values_ignored,
 ]
 failed = 0
 for test in TESTS:
