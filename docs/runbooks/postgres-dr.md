@@ -136,7 +136,7 @@ kubectl --context <remote> -n bot-platform exec -c postgres runtime-pg-1 -- psql
 3. OpenSearch, ClickHouse, Langfuse의 S3 데이터는 복제하지 않아 빈 상태로 시작함
 4. 잃은 구간에 들어온 웹훅은 GitHub와 Jira에서 다시 보냄. 그 구간의 액션 기록은 외부 시스템의 기록과 대조
 
-- `<클러스터>-pg-app`의 비밀번호는 데이터센터마다 다르고 승격할 때 `remote`의 값으로 바뀜
+- `<클러스터>-pg-app` Secret은 승격할 때 CNPG가 `remote`에 만들고 그 비밀번호를 앱 역할에 넣음. `main`의 비밀번호와 다름
 
 ## 계획된 전환
 
@@ -196,4 +196,9 @@ kubectl --context <remote> -n bot-platform exec -c postgres runtime-pg-1 -- psql
 
 ## 리허설 기록
 
-`tests/cnpg-replica.sh`가 PR마다 CI에서 돌림. 사내 리허설은 아직 하지 못함
+| 날짜 | 환경 | 결과 |
+|---|---|---|
+| 2026-12-23 | GitHub Actions 러너 한 대의 kind 클러스터 둘과 저장소 컨테이너, `runtime-pg` 1인스턴스, 수천 행([CI 실행](https://github.com/bot-loop/bot-deploy/actions/runs/51340015611)) | 데이터센터 하나를 끔: 새 주의 쓰기까지 142초(남은 WAL 확인 120초 포함), 잃은 구간 33초(응답한 1095건 가운데 끝의 242건). 계획된 전환: 강등부터 새 주의 쓰기까지 31초, 유실 0건. 옛 주는 다시 만들지 않고 따라옴 |
+
+- `tests/cnpg-replica.sh`가 PR마다 같은 절차를 돌림. 격리 없이 승격하는 변경 다섯 가지가 거부되는지도 봄
+- 이 값으로 RPO 5분과 RTO 4시간을 판정하지 않음. 데이터센터 사이 회선, 운영 크기의 WAL, 3인스턴스, 호출 응답, 격리 확인, 앱 기동, DNS 변경이 빠져 있음. 사내 리허설에서 전체 시간과 잃은 구간을 재고 이 표에 적음
