@@ -313,8 +313,9 @@ SH
 }
 
 emergency_expires_and_is_recorded() {
-  local role session log
+  local role session log password want
   issue_emergency 1 || return 1
+  password=$(cat "$tmp/emergency")
   role=$(emergency_role)
   is 600 "$(stat -c %a "$tmp/emergency" 2>/dev/null || stat -f %Lp "$tmp/emergency")" || return 1
   emergency "$role" "UPDATE approval_proposals SET run_err = 'fixed by hand'" && emergency "$role" 'CREATE TABLE left_behind ()' &&
@@ -335,6 +336,7 @@ emergency_expires_and_is_recorded() {
     "$role@runtime" "statement: UPDATE approval_proposals SET run_err = 'fixed by hand'"; do
     [[ $log == *"$want"* ]] || { echo "로그에 없음: $want"; return 1; }
   done
+  [[ $log != *"$password"* ]] || { echo "로그에 비밀번호가 있음"; return 1; }
 }
 emergency_is_revoked_on_interrupt() {
   issue_emergency 30 || return 1
