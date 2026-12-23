@@ -255,6 +255,7 @@ helm upgrade bot-platform charts/bot-platform -n bot-platform -f values-local.ya
 ```
 
 - 릴리스 이름과 네임스페이스는 `bot-platform`으로 고정. Secret 이름 `bot-platform-s3-sftp-secret`이 릴리스 이름에서 나옴
+- 2단계 뒤에 `kubectl -n bot-platform wait databaserole --all --for=jsonpath='{.status.applied}'=true`로 서비스 역할을 확인하고 3단계로 감. `--wait`은 이 객체를 기다리지 않고, 역할이 없으면 마이그레이션 Job이 실패함
 - 버전을 올릴 때는 마지막 명령만 실행. `tags.services=false`를 주면 도는 서비스가 지워짐
 - 2단계는 `dp.cnpg-cluster`와 `dp.secrets`가 끝나기 전에는 준비 상태가 되지 않음. 그 전까지 이 차트의 확인 범위는 렌더링
 

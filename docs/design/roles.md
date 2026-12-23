@@ -1,0 +1,120 @@
+# Postgres 서비스별 역할과 비상 접속
+
+서비스는 자기 로그인 역할로만 접속하고 표와 열 단위로 받은 권한만 씀. 모든 클라이언트는 `sslmode=verify-full`. 이슈 #24. 보안 결정의 원본은 [Postgres 구성](postgres.md#보안).
+
+## 역할
+
+| 클러스터 | 역할 | 쓰는 곳 | 권한 |
+|---|---|---|---|
+| `runtime` | `bot_approval` | bot-approval 서비스 | `approval_proposals`, `approval_approvers`의 `SELECT`, `INSERT`. `approval_proposals`는 `rejected_by`, `rejected_at`, `claimed_at`, `finished_at`, `run_err`만 `UPDATE` |
+| `runtime` | `bot_runtime` | bot-runtime 서비스 | 접속과 스키마 `USAGE`까지. 표 권한은 표를 만드는 PR에서 더함 |
+| `ontology` | `ontology_api` | 온톨로지 API | 표 권한은 ontology 저장소의 마이그레이션이 가짐. 아래 셋도 같음 |
+| `ontology` | `ontology_derive` | 파생 작업 | |
+| `ontology` | `ontology_analyst` | 사람의 조회 | |
+| `ontology` | `ontology_sync` | 수집기 | 자기 권한 없음. `SET LOCAL ROLE ontology_sync_<출처>`로 출처 하나를 골라 씀 |
+| `ontology` | `ontology_sync_<출처>` 13개 | 로그인하지 않음 | 출처가 소유한 열의 쓰기 |
+| 둘 다 | `runtime`, `ontology` | 마이그레이션 | DB 소유자. 서비스는 이 역할로 접속하지 않음 |
+
+- 로그인 역할은 모두 `NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`
+- ontology 저장소의 설계에 있는 `ontology_migrator`는 만들지 않음. DB 소유자 `ontology`가 그 일을 함([마이그레이션 계약](tasks/dp-migrate.md#마이그레이션-역할은-db-소유자))
+- `ontology_sync`에 로그인 하나만 둔 이유: 서비스마다 로그인 역할 하나라는 결정을 따름. 출처 13개에 로그인을 따로 주면 비밀번호가 12개 늘고 수집기는 접속 풀을 출처마다 가져야 함
+- 트랜잭션 풀링이라 `SET ROLE`은 다음 트랜잭션에 남지 않는다고 볼 수 없음. 트랜잭션 안에서 `SET LOCAL ROLE`을 씀
+
+## 역할을 만드는 곳
+
+| 대상 | 만드는 것 | 비밀번호 |
+|---|---|---|
+| A 쿠버네티스 | `templates/postgres/roles.yaml`의 `DatabaseRole` | CNPG가 만들어 Secret `<역할>-db`에 둠(밑줄은 붙임표로) |
+| C Compose | 일회성 서비스 `runtime-pg-roles`, `ontology-pg-roles`가 `sql/roles/create/<클러스터>.sql`을 실행 | `.env`의 `<역할>_DB_PASSWORD` |
+| B 공용 PG | 운영 팀이 같은 SQL을 실행 | 환경 변수 `PASSWORD_<역할>` |
+
+- C는 배포할 때마다 실행하므로 비밀번호를 바꾸고 배포하면 반영됨. PgBouncer는 시작할 때 사용자 목록을 만들므로 `up -d --force-recreate pgbouncer`가 더 필요
+- C의 대기 서버에서는 건너뜀. 역할은 주 서버에서 복제됨
+- `password.mode: generate`를 고른 이유: `managed.roles`는 `username`이 든 Secret을 먼저 만들어야 해서 비밀값 스크립트가 늘어남. 교체는 Secret을 지우면 CNPG가 새로 만드는 방식일 것으로 보이나 [미확인]
+- 목록에서 뺀 역할은 저절로 지워지지 않음. `REASSIGN OWNED`, `DROP OWNED`, `DROP ROLE`을 손으로 실행
+
+B에서 실행하는 예
+
+```sh
+PASSWORD_runtime=... PASSWORD_bot_approval=... PASSWORD_bot_runtime=... \
+  psql -X -d postgres -f sql/roles/create/runtime.sql
+```
+
+## 권한을 주는 곳
+
+`bot-migrate up`이 마이그레이션 파일을 적용한 뒤 `sql/roles/<DB>.sql`과 `sql/roles/services/<서비스>.sql`을 한 트랜잭션에서 실행함. 둘 다 도구에 들어 있음.
+
+- 세 대상 모두 「표 생성 → 권한 → 서비스 시작」 순서가 됨. 적용할 파일이 없는 배포에서도 실행해 손으로 바꾼 권한을 되돌림
+- DB 소유자로 실행하므로 superuser가 필요 없음
+- 먼저 `REVOKE ALL`을 하고 다시 줌. 앞 배포나 마이그레이션 파일이 넓게 준 권한이 남지 않음
+- `PUBLIC`의 DB 접속, 임시 표, `public` 스키마 권한을 거둠. 역할을 새로 만들어도 권한을 주기 전에는 접속하지 못함
+- 액션 기록 표(`proposal`, `proposal_event`, `approval`, `execution`, `outcome`)는 `PUBLIC`과 `ontology_*` 역할에서 `UPDATE`, `DELETE`, `TRUNCATE`를 거둠. ontology 저장소가 실수로 줘도 배포할 때 사라짐
+- 권한 SQL에 적은 역할이 DB에 없으면 마이그레이션이 실패함. 역할을 더할 때는 역할이 든 차트를 먼저 배포하고, 권한 SQL이 든 `migrate` 이미지로 올리는 PR을 그다음에 배포
+
+역할을 더하는 PR이 고치는 곳
+
+| 파일 | 내용 |
+|---|---|
+| `charts/bot-platform/values.yaml` | `postgres.roles.<클러스터>` |
+| `sql/roles/create/<클러스터>.sql`, `sql/roles/<클러스터>.sql` | 역할, 접속 권한 |
+| `sql/roles/services/<서비스>.sql` | 표와 열 권한. 표가 이 저장소의 소관일 때 |
+| `compose/postgres.yaml`, `compose/services.yaml` | `PG_SERVICE_ROLES`, `<클러스터>-pg-roles`와 `pgbouncer`의 비밀값 |
+| `secrets.schema.yaml`, [비밀값](secrets.md) | `<역할>-db` |
+
+하나라도 빠지면 `tests/roles.sh`의 `roles_match_everywhere`가 실패함.
+
+## TLS
+
+| 접속 | 서버가 요구 | 클라이언트가 확인 |
+|---|---|---|
+| 마이그레이션 → Postgres | `hostssl`(C) | `bot-migrate`는 `PGSSLMODE`가 `verify-full`이 아니면 접속하기 전에 종료 코드 2 |
+| 서비스 → PgBouncer(C) | `client_tls_sslmode = require` | 인증서 `pgbouncer-tls`, 이름 `pgbouncer` |
+| PgBouncer → Postgres(C) | `hostssl` | `server_tls_sslmode = verify-full` |
+| 비상 접속 → Postgres | `hostssl`(C) | 접속하는 사람이 `verify-full`을 씀 |
+
+- `tests/compose.sh`가 `PGSSLMODE`나 접속 문자열의 `sslmode`가 `verify-full`이 아닌 Compose 서비스를 거부함
+- A의 마이그레이션 Job은 `migrate.databases.<DB>.caSecretName`의 `ca.crt`만 붙임. 지금은 CNPG가 만든 `<클러스터>-ca`. #21이 서버 인증서를 cert-manager 것으로 바꾸면 이 값도 바꿈
+- 아직 평문을 받는 것: `temporal-pg`와 `langfuse-pg`의 앱 접속(C, `PG_OWNER_CONNECTION: host`), CNPG 네 클러스터의 `pg_hba`(A). 앞의 것은 클라이언트인 Temporal과 Langfuse의 설정을, 뒤의 것은 `Cluster` 정의를 바꿔야 함. 둘 다 #21
+
+## 비상 접속
+
+사람이 DB를 직접 고쳐야 할 때만 씀. 요청자와 승인자가 다른 사람이어야 하고 최대 240분.
+
+```sh
+sql/roles/emergency.sh issue --database runtime --minutes 30 --by <요청자> --approved-by <승인자> \
+  --out ./emergency-password -- kubectl -n bot-platform exec -i runtime-pg-1 -c postgres -- psql
+```
+
+- `--` 뒤는 superuser로 주 서버에 접속하는 `psql` 명령. Compose는 `docker exec -i -u postgres <runtime-pg 컨테이너> psql`
+- 역할 `emergency_<임의 8자리>`를 만들고 비밀번호를 권한 0600 파일에 씀. 화면과 서버 로그에는 비밀번호가 남지 않음
+- 역할은 DB 소유자의 권한을 가짐. superuser가 아니라 기록 설정을 끄거나 기한을 늘리지 못함. 소유자이므로 액션 기록 표도 고칠 수 있음
+- 명령은 기한까지 기다렸다가 로그인을 막고, 남은 세션을 끊고, 만든 객체를 DB 소유자에게 넘긴 뒤 역할을 지움. Ctrl-C로 일찍 끝내도 같음
+- 기록: 서버 로그에 발급(요청자, 승인자, 기간), 그 역할의 모든 SQL 문장(`log_statement = all`), 회수가 남음. 로그 보관은 [Postgres 구성](postgres.md#보안)의 감사 항목
+- 두 사람 확인은 이름이 다른지만 봄. 승인 자체는 이슈나 메신저에 남기고, superuser 접속 권한을 가진 사람이 확인한 뒤 실행함
+
+명령을 실행한 단말이 강제 종료(`SIGKILL`, 전원)되면 회수가 실행되지 않음. `VALID UNTIL` 뒤에는 새 접속이 거부되지만 붙어 있던 세션은 남음. 아래로 회수
+
+```sh
+sql/roles/emergency.sh revoke --database runtime emergency_<임의 8자리> -- <psql 명령>
+```
+
+## 확인
+
+`tests/roles.sh`. 렌더링 검사 뒤에 Compose의 `runtime-pg`, `ontology-pg`, `pgbouncer`를 띄우고 역할마다 접속함.
+
+| 안전장치 | 테스트 |
+|---|---|
+| 서비스 역할 사이 쓰기 거부 | `other_service_cannot_write`, `bot_approval_cannot_delete_or_ddl`, `sync_writes_only_its_columns` |
+| 다른 DB 접속 거부 | `other_database_is_closed` |
+| 액션 기록 수정 거부 | `action_journal_is_append_only` |
+| `verify-full`이 아닌 접속 거부 | `migrate_rejects_unverified_server`, `plaintext_is_refused`, `client_refuses_unverified_server`, `pgbouncer_requires_tls_and_service_role`, `tests/compose.sh`의 `rejects_unverified_postgres_tls` |
+| 비상 접속의 기한, 기록, 두 사람 | `emergency_expires_and_is_recorded`, `emergency_is_revoked_on_interrupt`, `emergency_rejects_bad_requests` |
+| 비밀번호가 로그에 남지 않음 | `passwords_stay_out_of_logs` |
+
+A에서 역할이 만들어지고 생성된 비밀번호로 접속되는지는 `tests/egress-components.sh`가 kind에서 확인함.
+
+## 확인 못 한 것
+
+- B의 공용 PG에서 운영 팀이 이 SQL을 실행할 수 있는지. [요구 조건](postgres-shared-request.md)의 회신이 없음
+- CNPG가 만든 비밀번호의 교체
+- 이 문서의 비상 접속 명령을 CNPG 파드에 실행하는 것. 시험은 Compose의 Postgres에서 함

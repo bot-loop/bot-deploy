@@ -3,7 +3,7 @@ name: migrate-image
 on:
   push:
     branches: [main]
-    paths: [tools/migrate/**, images/migrate/**, go.mod, go.sum]
+    paths: [tools/migrate/**, sql/roles/**, images/migrate/**, go.mod, go.sum]
   workflow_dispatch:
 
 permissions:

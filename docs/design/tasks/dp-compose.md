@@ -34,7 +34,7 @@
 | 파일 | 서비스 | `dp.compose.impl`이 하는 일 | 이후 소유 |
 |---|---|---|---|
 | `compose/compose.yaml` | 없음 | `name`, `include`, `networks`만 | #14 |
-| `compose/postgres.yaml` | `runtime-pg`, `ontology-pg`, `temporal-pg`, `langfuse-pg`. #28이 `<이름>-pg-backup` 넷, `backup-relay`, `pgbackrest-files`를 더함 | 구현 | #28 |
+| `compose/postgres.yaml` | `runtime-pg`, `ontology-pg`, `temporal-pg`, `langfuse-pg`. #28이 `<이름>-pg-backup` 넷, `backup-relay`, `pgbackrest-files`를, #24가 `runtime-pg-roles`, `ontology-pg-roles`를 더함 | 구현 | #28, #24 |
 | `compose/postgres/pair.yaml` | `postgres-peer`. 서버 2대 구성에서만 `-f`로 더함 | #28이 만듦 | #28 |
 | `compose/data.yaml` | `temporal-schema`, `temporal`, `temporal-ui`, `opensearch` | 구현 | #32, #33, #34 |
 | `compose/services.yaml` | `secrets-owner`, `pgbouncer` | 구현 | #14. 봇 서비스가 여기에 들어감 |
@@ -116,7 +116,7 @@ networks:
 | 1000 | `temporal-pg-app`, `temporal-internode-tls`, `temporal-frontend-tls`, `temporal-web-tls`, `temporal-web-oidc`, `opensearch-admin` |
 | 1001 | `langfuse-app`, `langfuse-pg-app`, `langfuse-redis-auth`, `langfuse-clickhouse`, `langfuse-s3`, `langfuse-oidc` |
 | 101 | `edge-tls`(#11이 만드는 프록시 인증서) |
-| 바꾸지 않음 | `runtime-pg-app`, `ontology-pg-app`, `*-pg-server-tls`, `postgres-replication`, `postgres-backup-cipher`, `postgres-backup-s3`. root로 시작하는 컨테이너만 읽음 |
+| 바꾸지 않음 | `runtime-pg-app`, `ontology-pg-app`, 서비스 역할의 `*-db`, `*-pg-server-tls`, `pgbouncer-tls`, `postgres-replication`, `postgres-backup-cipher`, `postgres-backup-s3`. root로 시작하는 컨테이너만 읽음 |
 
 - uid는 이미지 설정에서 읽은 값(Temporal·OpenSearch 1000, Langfuse 1001). 이미지를 올릴 때 다시 확인
 - 비밀값을 환경 변수로만 받는 이미지는 시작 명령에서 파일을 읽어 `export`한 뒤 `exec`. 그 변수는 `environment`에 빈 값으로 적음. 값은 `docker inspect`에 남지 않고 #15는 키 집합을 볼 수 있음
@@ -132,13 +132,13 @@ networks:
 
 - 이미지는 Helm과 같은 `ghcr.io/cloudnative-pg/postgresql`. 진입점과 초기화 기능이 없어(이미지 설정 확인) `compose/postgres/entrypoint.sh`를 붙임
 - 볼륨은 컨테이너마다 데이터와 WAL 둘. `initdb --waldir`로 나눔(시제품 확인)
-- superuser는 컨테이너 안 유닉스 소켓의 peer 인증만. 네트워크로는 `pg_hba.conf`에 앱 역할과 그 DB만 있음(원격 superuser 거부를 시제품 확인)
+- superuser는 컨테이너 안 유닉스 소켓의 peer 인증만. 네트워크로는 `pg_hba.conf`에 앱 역할, 서비스 역할, 비상 역할과 그 DB만 있음(원격 superuser 거부를 시제품 확인)
 - `stop_signal: SIGINT`(빠른 종료). 이 이미지에는 종료 신호 설정이 없어 Docker 기본값 SIGTERM이 가고 모든 접속이 끊길 때까지 기다림([PostgreSQL 문서](https://www.postgresql.org/docs/18/server-shutdown.html))
 - 빈 데이터 디렉터리 보호: `PG_INIT=deny`면 초기화를 거부. 디스크 마운트가 빠진 채 재부팅했을 때 빈 DB로 서비스가 시작되는 일을 막음. 데이터만 비고 WAL이 남아 있으면 `allow`여도 거부(둘 다 시제품 확인)
 - 초기화는 `pgdata.init`에서 끝낸 뒤 `pgdata`로 이름을 바꿈. 중간에 죽으면 다음 시작 때 지우고 처음부터 다시 함
 - `PG_INIT`은 빈 볼륨에만 쓰임. `allow`는 새 DB, `standby`는 상대 서버에서 복제, `restore`는 백업에서 복구, `deny`는 거부
 - `pg_hba.conf`는 시작할 때마다 진입 스크립트가 다시 씀. 손으로 고친 내용은 남지 않음
-- 비밀번호 파일을 바꿔도 이미 만든 역할의 비밀번호는 바뀌지 않음. 역할 관리는 #24
+- `runtime-pg`와 `ontology-pg`의 역할과 비밀번호는 `<이름>-pg-roles`가 배포마다 맞춤([역할](../roles.md)). `temporal-pg`와 `langfuse-pg`는 비밀번호 파일을 바꿔도 이미 만든 역할의 비밀번호가 바뀌지 않음
 
 ### Temporal
 
@@ -363,7 +363,7 @@ services:
     deploy: {resources: {limits: {cpus: "0.25", memory: 32M, pids: 16}}}
 
   pgbouncer:
-    labels: {bot-platform.config: "e9e784dba937"}
+    labels: {bot-platform.config: "0b81d950b2f6"}
     image: ghcr.io/cloudnative-pg/pgbouncer:1.26.2-202612211230-trixie@sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28
     user: root
     entrypoint:
@@ -371,9 +371,12 @@ services:
       - -euc
       - |
         umask 077
-        for role in runtime ontology; do
-          printf '"%s" "%s"\n' "$$role" "$$(cat "/run/secrets/$$role-pg-app-password")"
+        for file in /run/secrets/role-*; do
+          printf '"%s" "%s"\n' "$${file##*/role-}" "$$(cat "$$file")"
         done >/run/pgbouncer/userlist.txt
+        cat /run/secrets/runtime-pg-server-tls-ca /run/secrets/ontology-pg-server-tls-ca >/run/pgbouncer/server-ca.crt
+        cp /run/secrets/pgbouncer-tls-crt /run/pgbouncer/tls.crt
+        cp /run/secrets/pgbouncer-tls-key /run/pgbouncer/tls.key
         chown -R pgbouncer:pgbouncer /run/pgbouncer
         exec setpriv --reuid=pgbouncer --regid=pgbouncer --init-groups pgbouncer /etc/pgbouncer/bot.ini
     restart: unless-stopped
@@ -383,11 +386,24 @@ services:
     security_opt: ["no-new-privileges:true"]
     logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
     configs: [{source: pgbouncer-config, target: /etc/pgbouncer/bot.ini}]
-    secrets: [runtime-pg-app-password, ontology-pg-app-password]
+    # DB 소유자(runtime, ontology)는 마이그레이션만 쓰고 여기를 거치지 않음
+    secrets:
+      - {source: bot-approval-db-password, target: role-bot_approval}
+      - {source: bot-runtime-db-password, target: role-bot_runtime}
+      - {source: ontology-analyst-db-password, target: role-ontology_analyst}
+      - {source: ontology-api-db-password, target: role-ontology_api}
+      - {source: ontology-derive-db-password, target: role-ontology_derive}
+      - {source: ontology-sync-db-password, target: role-ontology_sync}
+      - runtime-pg-server-tls-ca
+      - ontology-pg-server-tls-ca
+      - pgbouncer-tls-crt
+      - pgbouncer-tls-key
     tmpfs: [/run/pgbouncer]
     depends_on:
       runtime-pg: {condition: service_healthy}
+      runtime-pg-roles: {condition: service_completed_successfully}
       ontology-pg: {condition: service_healthy}
+      ontology-pg-roles: {condition: service_completed_successfully}
     networks: [data, app]
     healthcheck:
       test: [CMD, pg_isready, -q, -h, 127.0.0.1, -p, "6432"]
@@ -410,6 +426,11 @@ configs:
       unix_socket_dir =
       auth_type = scram-sha-256
       auth_file = /run/pgbouncer/userlist.txt
+      client_tls_sslmode = require
+      client_tls_cert_file = /run/pgbouncer/tls.crt
+      client_tls_key_file = /run/pgbouncer/tls.key
+      server_tls_sslmode = verify-full
+      server_tls_ca_file = /run/pgbouncer/server-ca.crt
       pool_mode = transaction
       max_prepared_statements = 200
       max_client_conn = 1000
