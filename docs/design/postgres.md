@@ -182,7 +182,7 @@
 
 ### 감사 로그
 
-- 비밀번호: `CREATE ROLE`, `ALTER ROLE`의 비밀번호는 pgAudit이 `<REDACTED>`로 바꿈
+- 비밀번호: 역할과 사용자 매핑 구문은 pgAudit이 `password` 뒤를 `<REDACTED>`로 바꿈. 접속 문자열을 받는 `CREATE SUBSCRIPTION` 같은 구문은 가리지 않으므로 비밀번호를 구문에 적지 않음
 - 액션 기록 표: `ontology`의 로그인할 수 없는 역할 `action_audit`이 `pgaudit.role`. 표를 만드는 마이그레이션이 다음 구문을 함께 실행해야 그 표의 쓰기가 남음. Compose의 `ontology-pg`에도 같은 역할이 있음
 
 ```sql

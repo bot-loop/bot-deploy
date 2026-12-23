@@ -429,11 +429,12 @@ ddl_is_audited() {
 }
 
 passwords_are_not_logged() {
-  sql "CREATE ROLE password_probe LOGIN PASSWORD 'leak-create'" &&
-    sql "ALTER ROLE password_probe PASSWORD 'leak-alter'" || return 1
+  # pgAudit은 password라는 낱말 뒤를 가리므로 역할 이름에 그 낱말을 넣지 않음
+  sql "CREATE ROLE login_probe LOGIN PASSWORD 'leak-create'" &&
+    sql "alter role login_probe password 'leak-alter'" || return 1
   wait_until 30 "ALTER ROLE의 감사 기록" audited '.class == "ROLE" and .command == "ALTER ROLE" and (.statement | test("REDACTED"))' ||
     { tail -n 5 "$tmp/audit"; return 1; }
-  audited '.class == "ROLE" and .command == "CREATE ROLE" and (.statement | test("password_probe"))' ||
+  audited '.class == "ROLE" and .command == "CREATE ROLE" and (.statement | test("login_probe"))' ||
     { tail -n 5 "$tmp/audit"; return 1; }
   if grep -n 'leak-' "$tmp/log"; then echo "로그에 비밀번호가 있음"; return 1; fi
 }
@@ -475,7 +476,7 @@ audit_log_reaches_opensearch() {
   k rollout status statefulset/opensearch-cluster-master --timeout=600s &&
     k rollout status daemonset/pg-audit --timeout=600s || return 1
   wait_until 120 "감사 기록 도착" stored ddl_probe || return 1
-  wait_until 60 "역할 변경 기록 도착" stored password_probe || return 1
+  wait_until 60 "역할 변경 기록 도착" stored login_probe || return 1
   wait_until 180 "색인의 보관 정책" retained || { cat "$tmp/explain"; return 1; }
   if os 'pg-audit-*/_search?size=1000' | grep -o 'leak-[a-z]*'; then echo "OpenSearch에 비밀번호가 있음"; return 1; fi
 }
