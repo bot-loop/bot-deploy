@@ -317,8 +317,7 @@ old_snapshot_backups_are_deleted() {
   printf -- '---\napiVersion: postgresql.cnpg.io/v1\nkind: Backup\nmetadata: {name: manual-20250101173000}\nspec: {method: plugin, pluginConfiguration: {name: none}, cluster: {name: none}}\n' \
     >>"$tmp/backups.yaml"
   k apply -f "$tmp/backups.yaml" >/dev/null || return 1
-  # 운영자가 없는 클러스터의 백업을 실패로 표시한 뒤에 상태를 바꿈
-  wait_until 60 "운영자의 상태 기록" all_backups_have_phase || return 1
+  # 운영자는 completed와 failed인 백업을 다시 처리하지 않음
   for item in $backups; do
     name=$schedule-${item%:*} phase=${item#*:}
     k patch backup "$name" --subresource=status --type=merge -p "{\"status\": {\"phase\": \"$phase\"}}" >/dev/null || return 1
@@ -329,10 +328,6 @@ old_snapshot_backups_are_deleted() {
   diff <(printf '%s\n' manual-20250101173000 "$schedule-20260103173000" "$schedule-20260104173000" \
     "$schedule-20260105173000" "$schedule-20260106173000") \
     <(k get backup -o name | sed 's|.*/||' | grep -v "^$pg-remote-" | sort)
-}
-
-all_backups_have_phase() {
-  [ "$(k get -f "$tmp/backups.yaml" -o json | yq -p=json '[.items[] | select(.status.phase == "failed")] | length')" = 7 ]
 }
 
 # 주 서버 파드의 exporter가 내보내는 값
