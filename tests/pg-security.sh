@@ -507,6 +507,15 @@ compose_temporal_uses_tls() {
     JOIN pg_stat_activity USING (pid) WHERE usename = 'temporal'")" = t ] || { echo "TLS가 아닌 Temporal 접속"; return 1; }
 }
 
+temporal_psql() {
+  dc exec -T -e PGPASSWORD="$(cat "$work/secrets/temporal-pg-app/password")" -e PGSSLROOTCERT=/run/secrets/pg-tls-ca \
+    temporal-pg psql -XAtq -d "host=temporal-pg-rw dbname=temporal user=temporal sslmode=$1" -c 'SELECT 1'
+}
+compose_temporal_refuses_plaintext() {
+  temporal_psql verify-full >/dev/null || return 1
+  refused "no encryption" temporal_psql disable
+}
+
 compose_action_records_are_audited() {
   dc_sql ontology-pg ontology "CREATE TABLE action_probe (id int);
     GRANT INSERT, UPDATE, DELETE ON action_probe TO action_audit; INSERT INTO action_probe VALUES (1)" || return 1
@@ -544,7 +553,7 @@ fi
 for t in create_cluster install plaintext_connection_is_refused replication_uses_cert_manager_certificate \
   replication_refuses_other_ca ddl_is_audited passwords_are_not_logged action_records_are_audited \
   audit_log_reaches_opensearch audit_log_survives_outage \
-  compose_starts compose_temporal_uses_tls compose_action_records_are_audited; do
+  compose_starts compose_temporal_uses_tls compose_temporal_refuses_plaintext compose_action_records_are_audited; do
   step "$t"
 done
 echo "${run}개 실행, 0개 실패"

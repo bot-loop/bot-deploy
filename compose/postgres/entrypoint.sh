@@ -15,10 +15,15 @@ wal=$root/wal/pg_wal
 sock=/var/run/postgresql
 
 write_hba() {
+  # Temporal은 TLS로만 접속함(compose/data.yaml). 나머지 앱 접속은 #24
+  case $PG_ROLE in
+    temporal) connection=hostssl ;;
+    *) connection=host ;;
+  esac
   {
     echo 'local all postgres peer'
     for db in $PG_DATABASES; do
-      echo "host $db $PG_ROLE samenet scram-sha-256"
+      echo "$connection $db $PG_ROLE samenet scram-sha-256"
     done
     [ "$PG_PEER" = none ] || echo 'hostssl replication standby samenet scram-sha-256'
   } >"$1/pg_hba.conf"
