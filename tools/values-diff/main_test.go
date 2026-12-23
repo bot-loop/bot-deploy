@@ -42,6 +42,12 @@ func TestCompareValues(t *testing.T) {
 			[]string{"한쪽에만 있는 키: m (values-company.yaml)"}},
 		{"null은 없는 키", "{hosts: null}", "{hosts: [x]}",
 			[]string{"한쪽에만 있는 키: hosts (values-local.yaml)"}},
+		{"점이 든 키와 중첩 키는 다른 키", `{"a.b": 1}`, "{a: {b: 1}}", []string{
+			"한쪽에만 있는 키: a.b (values-local.yaml)",
+			`한쪽에만 있는 키: a\.b (values-company.yaml)`}},
+		{"역슬래시로 끝나는 키도 점이 든 키와 다른 키", `{'a\': {b: 1}}`, `{"a.b": 1}`, []string{
+			`한쪽에만 있는 키: a\.b (values-local.yaml)`,
+			`한쪽에만 있는 키: a\\.b (values-company.yaml)`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := compareValues(values(t, tc.company), values(t, tc.local), rules)
@@ -115,6 +121,11 @@ func TestRun(t *testing.T) {
 			localFile: "replicas: 1\nextra: false\nshards: 8\n", chartDir + "/templates/cm.yaml": `{{ fail "boom" }}`},
 			2, "허용 목록 밖 차이: shards"},
 		{"렌더링 실패", map[string]string{chartDir + "/templates/cm.yaml": `{{ fail "boom" }}`}, 2, "boom"},
+		{"빈 렌더링", map[string]string{chartDir + "/templates/cm.yaml": ""}, 2, "렌더링 결과가 비어 있음"},
+		{"kind 없는 문서", map[string]string{chartDir + "/templates/cm.yaml": "apiVersion: v1\nmetadata:\n  name: base\n"},
+			2, "kind나 metadata.name이 없는 문서"},
+		{"metadata.name 없는 문서", map[string]string{chartDir + "/templates/cm.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {}\n"},
+			2, "kind나 metadata.name이 없는 문서"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -133,6 +144,21 @@ func repoRules(t *testing.T) []rule {
 		t.Fatal(err)
 	}
 	return rules
+}
+
+// go run은 종료 코드 2를 1로 바꾼다. CI는 README의 종료 코드가 보이도록 빌드한 실행 파일을 돌린다.
+func TestWorkflowRunsBuiltBinary(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(repoRoot, ".github/workflows/values-diff.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "go run ./tools/values-diff") {
+		t.Error("검사를 go run으로 실행함")
+	}
+	if !strings.Contains(string(data), `go build -o "$RUNNER_TEMP/values-diff" ./tools/values-diff`) ||
+		!strings.Contains(string(data), `run: '"$RUNNER_TEMP/values-diff"'`) {
+		t.Error("빌드한 실행 파일을 돌리는 단계가 없음")
+	}
 }
 
 // shard 수는 만든 뒤 바꿀 수 없어 두 환경이 같아야 한다(ADR-0005).

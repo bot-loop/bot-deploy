@@ -58,12 +58,14 @@ spec:
             - {name: PGPORT, value: "5432"}
             - {name: PGDATABASE, value: {{ $m.database | quote }}}
             - {name: PGUSER, value: {{ $db.user | quote }}}
-            - {name: PGSSLMODE, value: prefer}
+            - {name: PGSSLMODE, value: verify-full}
+            - {name: PGSSLROOTCERT, value: /run/postgres-ca/ca.crt}
           securityContext: *security
           resources: *resources
           volumeMounts:
             - {name: bin, mountPath: /opt/bot-migrate, readOnly: true}
             - {name: password, mountPath: /run/secrets, readOnly: true}
+            - {name: postgres-ca, mountPath: /run/postgres-ca, readOnly: true}
       volumes:
         - name: bin
           emptyDir: {sizeLimit: 64Mi}
@@ -72,5 +74,10 @@ spec:
             secretName: {{ $db.secretName }}
             defaultMode: 0440
             items: [{key: password, path: migrate-password}]
+        # CNPG가 만든 CA Secret에는 CA 키도 있어 인증서만 붙임
+        - name: postgres-ca
+          secret:
+            secretName: {{ $db.caSecretName }}
+            items: [{key: ca.crt, path: ca.crt}]
 {{- end }}
 {{- end }}

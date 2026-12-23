@@ -18,7 +18,10 @@ write_hba() {
   {
     echo 'local all postgres peer'
     for db in $PG_DATABASES; do
-      echo "host $db $PG_ROLE samenet scram-sha-256"
+      echo "$PG_OWNER_CONNECTION $db $PG_ROLE samenet scram-sha-256"
+      [ -z "$PG_SERVICE_ROLES" ] || echo "hostssl $db $PG_SERVICE_ROLES samenet scram-sha-256"
+      # sql/roles/emergency.sh가 시간 제한을 걸어 만드는 역할
+      echo "hostssl $db /^emergency_ samenet scram-sha-256"
     done
     [ "$PG_PEER" = none ] || echo 'hostssl replication standby samenet scram-sha-256'
   } >"$1/pg_hba.conf"

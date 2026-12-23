@@ -27,6 +27,12 @@
 | `ONTOLOGY_DB_PASSWORD` | `ontology-pg-app` / `password` | 위와 같음 |
 | `TEMPORAL_DB_PASSWORD` | `temporal-pg-app` / `password` | 위와 같음 |
 | `LANGFUSE_DB_PASSWORD` | `langfuse-pg-app` / `password` | 위와 같음 |
+| `BOT_APPROVAL_DB_PASSWORD` | `bot-approval-db` / `password` | 서비스의 로그인 역할([역할](roles.md)). 쿠버네티스에서는 CNPG가 만듦 |
+| `BOT_RUNTIME_DB_PASSWORD` | `bot-runtime-db` / `password` | 위와 같음 |
+| `ONTOLOGY_ANALYST_DB_PASSWORD` | `ontology-analyst-db` / `password` | 위와 같음 |
+| `ONTOLOGY_API_DB_PASSWORD` | `ontology-api-db` / `password` | 위와 같음 |
+| `ONTOLOGY_DERIVE_DB_PASSWORD` | `ontology-derive-db` / `password` | 위와 같음 |
+| `ONTOLOGY_SYNC_DB_PASSWORD` | `ontology-sync-db` / `password` | 위와 같음 |
 | `POSTGRES_REPLICATION_PASSWORD` | `postgres-replication` / `password` | Compose 서버 2대의 대기 복제. 쿠버네티스에서는 쓰지 않음. 두 서버가 같은 값 |
 | `POSTGRES_BACKUP_PASSPHRASE` | `postgres-backup-cipher` / `passphrase` | pgBackRest 저장소 암호. 위와 같음. 잃으면 백업을 읽을 수 없으므로 서버 밖에도 둠 |
 | `POSTGRES_BACKUP_S3_ACCESS_KEY`, `POSTGRES_BACKUP_S3_SECRET_KEY` | `postgres-backup-s3` / `access-key`, `secret-key` | 원격 백업 저장소. 로컬 쿠버네티스에서는 내장 SeaweedFS의 백업 계정이 됨. 로컬 Compose는 원격 저장소를 쓰지 않지만 빈 값은 거부되므로 아무 값이나 적음 |
@@ -46,7 +52,7 @@
 
 - `langfuse-s3`의 `seaweedfs_s3_config`는 두 `LANGFUSE_S3` 키로 조립함. 구조는 Langfuse 차트가 만드는 것과 같음. `k8s` 명령은 `postgres-backup` 버킷만 쓰는 계정을 더함. 사내와 Compose의 SeaweedFS에는 원격 백업 저장소의 키를 넣지 않음
 - 값의 형식과 강도(길이, 16진수 여부)는 스크립트가 검사하지 않음. 틀리면 해당 구성요소가 시작할 때 실패함
-- `temporal-internode-tls`, `temporal-frontend-tls`, `temporal-web-tls`, `<클러스터>-pg-server-tls` 넷은 cert-manager가 발급([TLS 인증서](tls.md)). `.env`에 넣지 않음
+- `temporal-internode-tls`, `temporal-frontend-tls`, `temporal-web-tls`, `<클러스터>-pg-server-tls` 넷, `pgbouncer-tls`는 cert-manager가 발급([TLS 인증서](tls.md)). `.env`에 넣지 않음
 
 ## 비밀값 파일
 
@@ -86,7 +92,6 @@ local/secrets.sh external --store <이름> [--store-kind SecretStore] [--remote-
 | 비밀값 | 이슈 |
 |---|---|
 | 인증이 필요한 아웃바운드 프록시 | #10 |
-| 서비스별 DB 역할 비밀번호 | #24 |
 | Codec 키 | #35 |
 
 더하는 PR은 `secrets.schema.yaml`과 위 표를 함께 고침.

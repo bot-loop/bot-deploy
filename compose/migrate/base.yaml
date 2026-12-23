@@ -26,7 +26,8 @@ services:
     environment:
       MIGRATE_PASSWORD_FILE: /run/secrets/migrate-password
       PGPORT: "5432"
-      PGSSLMODE: prefer
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/secrets/postgres-ca
     volumes: [migrate-bin:/opt/bot-migrate:ro]
     networks: [data]
     deploy: {resources: {limits: {cpus: "0.25", memory: 64M, pids: 32}}}

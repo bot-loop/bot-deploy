@@ -64,6 +64,23 @@ local/secrets.sh k8s --context "kind-$cluster" --env "$tmp/env" >/dev/null || di
 helm upgrade bot-platform "$chart" -n "$ns" -f values-local.yaml --set postgres.clusters.runtime.instances=3 \
   --timeout 12m >/dev/null || die "2단계 설치와 버킷 생성"
 k wait cluster --all --for=condition=Ready --timeout=8m || die "Postgres와 복제"
+k wait databaserole --all --for=jsonpath='{.status.applied}'=true --timeout=3m || die "서비스 역할"
+# 마이그레이션 Job이 하는 일. CNPG의 DB 소유자도 권한을 줄 수 있음
+for db in runtime ontology; do
+  k exec -i "$db-pg-1" -c postgres -- psql -Xq1 -v ON_ERROR_STOP=1 -d "$db" -c "SET ROLE $db" -f - <"sql/roles/$db.sql" ||
+    die "$db 권한"
+done
+# CNPG가 만든 비밀번호와 마이그레이션 Job이 붙이는 CA로 접속됨
+password=$(k get secret bot-approval-db -o jsonpath='{.data.password}' | base64 -d)
+[ "$(k get secret runtime-pg-ca -o jsonpath='{.data.ca\.crt}' | base64 -d)" = \
+  "$(k exec runtime-pg-1 -c postgres -- cat /controller/certificates/server-ca.crt)" ] || die "runtime-pg-ca가 서버의 CA가 아님"
+[ "$(k exec runtime-pg-1 -c postgres -- env PGPASSWORD="$password" psql -XAtq -d \
+  'host=runtime-pg-rw hostaddr=127.0.0.1 user=bot_approval dbname=runtime sslmode=verify-full sslrootcert=/controller/certificates/server-ca.crt' \
+  -c "SELECT current_user, rolsuper OR rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname = current_user")" = 'bot_approval|f' ] ||
+  die "bot_approval 접속"
+members="SELECT count(*) FROM pg_auth_members JOIN pg_roles r ON r.oid = member WHERE rolname = 'ontology_sync'"
+[ "$(k exec ontology-pg-1 -c postgres -- psql -XAtq -d postgres -c "$members")" = 13 ] || die "ontology_sync의 출처 역할"
+echo "ok 서비스 역할이 만들어지고 verify-full로 접속됨"
 k wait clickhousecluster,keepercluster --all --for=condition=Ready --timeout=5m || die "ClickHouse"
 k wait job -l app.kubernetes.io/name=temporal --for=condition=Complete --timeout=5m || die "Temporal 스키마"
 for name in $(k get deployment,statefulset -o name); do

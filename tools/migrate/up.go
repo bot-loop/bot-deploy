@@ -12,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
+
+	"github.com/bot-loop/bot-deploy/sql/roles"
 )
 
 // 환경 변수나 SQL 파일로 바꾸지 못함. 이유는 계약 문서의 「잠금과 시간 상한」
@@ -28,7 +30,7 @@ const (
 
 var requiredEnv = []string{
 	"MIGRATE_SERVICE", "MIGRATE_RELEASE", "MIGRATE_PASSWORD_FILE",
-	"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGSSLMODE",
+	"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGSSLMODE", "PGSSLROOTCERT",
 }
 
 type config struct {
@@ -48,6 +50,9 @@ func readConfig() (config, error) {
 		if os.Getenv(key) == "" {
 			return c, usageError{key + "가 비어 있음"}
 		}
+	}
+	if mode := os.Getenv("PGSSLMODE"); mode != "verify-full" {
+		return c, usageError{"PGSSLMODE는 verify-full만 됨: " + mode}
 	}
 	password, err := os.ReadFile(os.Getenv("MIGRATE_PASSWORD_FILE"))
 	if err != nil {
@@ -117,6 +122,9 @@ func up(ctx context.Context, c config, files []file, stderr io.Writer) error {
 			return fmt.Errorf("%s: %w", f.name, err)
 		}
 		fmt.Fprintf(stderr, "%s 적용 %s\n", f.name, time.Since(start).Round(time.Millisecond))
+	}
+	if err := grant(ctx, conn, c); err != nil {
+		return fmt.Errorf("역할 권한: %w", err)
 	}
 	fmt.Fprintf(stderr, "%s: 파일 %d개 가운데 %d개 적용\n", c.service, len(files), len(pending))
 	return nil
@@ -315,6 +323,25 @@ SELECT format('%I.%I', n.nspname, c.relname), i.indisvalid
 		return "", false, nil
 	}
 	return name, valid, err
+}
+
+// grant는 서비스 역할의 권한을 정해 둔 상태로 맞춤. 파일을 적용하지 않은 실행에서도 돎
+func grant(ctx context.Context, conn *pgx.Conn, c config) error {
+	sqls, err := roles.Grants(c.conn.Database, c.service)
+	if err != nil {
+		return err
+	}
+	if _, err := conn.Exec(ctx, "RESET ALL"); err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		for _, sql := range sqls {
+			if _, err := tx.Exec(ctx, sql); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func record(ctx context.Context, db querier, c config, f file) error {

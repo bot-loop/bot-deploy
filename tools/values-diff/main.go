@@ -29,6 +29,7 @@ const (
 )
 
 // rule은 값이 달라도 되는 키 경로다. 마디는 점으로 나누고 *는 마디 하나와 맞는다.
+// 점이 든 키는 이름으로 적을 수 없고 *로만 맞는다.
 type rule struct {
 	Key string `yaml:"key"`
 	Why string `yaml:"why"`
@@ -54,6 +55,17 @@ func leaves(doc map[string]any) map[string]leaf {
 	return out
 }
 
+// keyEscape는 키 안의 점을 Helm --set처럼 \.로 적어 마디를 나누는 점과 구분한다.
+var keyEscape = strings.NewReplacer(`\`, `\\`, `.`, `\.`)
+
+func pathKey(path []string) string {
+	escaped := make([]string, len(path))
+	for i, part := range path {
+		escaped[i] = keyEscape.Replace(part)
+	}
+	return strings.Join(escaped, ".")
+}
+
 // flatten은 객체를 끝까지 내려가 점으로 이은 경로별 값을 모은다. 목록은 값 하나로 본다.
 // null은 Helm이 기본값 키를 지우는 표시라 없는 키로 본다.
 func flatten(value any, path []string, out map[string]leaf) {
@@ -66,7 +78,7 @@ func flatten(value any, path []string, out map[string]leaf) {
 		}
 		return
 	}
-	out[strings.Join(path, ".")] = leaf{path, value}
+	out[pathKey(path)] = leaf{path, value}
 }
 
 func compareValues(company, local map[string]any, rules []rule) []string {
