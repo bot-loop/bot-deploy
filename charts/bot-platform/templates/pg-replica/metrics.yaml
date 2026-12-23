@@ -17,7 +17,7 @@ data:
             usage: GAUGE
             description: 마지막으로 재생한 heartbeat의 나이. 대기 데이터센터에서는 지금 전환하면 잃는 구간
 {{- end }}
-{{- if and .Values.tags.data (include "bot-platform.pg-replica.standby" .) }}
+{{- if and .Values.tags.data (include "bot-platform.standby" .) }}
 ---
 apiVersion: v1
 kind: ConfigMap

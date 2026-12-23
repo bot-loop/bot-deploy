@@ -185,6 +185,19 @@ def standby_runs_postgres_only():
     same("Deployment/bot-platform-temporal-frontend" in promoted, True, "승격한 뒤의 Temporal")
 
 
+def migrations_wait_for_promotion():
+    # 서비스 차트가 아직 없어 값 스키마 밖의 예시 서비스를 줌
+    def jobs(name, primary):
+        image = {"repository": "registry.example.com/x", "tag": "v1@sha256:" + "0" * 64}
+        values = site(name, primary)
+        values.update(migrate={"image": image, "services": {"example": {"database": "runtime"}}}, example={"image": image})
+        out = helm("company", values, "--skip-schema-validation")
+        if out.returncode:
+            raise AssertionError(out.stderr)
+        return "name: migrate-example" in out.stdout
+    same((jobs("remote", "main"), jobs("remote", "remote")), (False, True), "대기와 주의 마이그레이션 Job")
+
+
 def isolation_is_written_on_the_cluster():
     docs = render("company", site("remote", "remote", isolated="main"))
     for key in KEYS:
@@ -261,6 +274,7 @@ def standby_can_be_restored_to_a_point_in_time():
 TESTS = [
     one_site_has_no_replication, sites_replicate_through_each_others_store,
     peer_store_is_reachable_and_uses_its_own_credentials, standby_runs_postgres_only,
+    migrations_wait_for_promotion,
     isolation_is_written_on_the_cluster, each_cluster_gets_its_own_token, bad_topology_is_rejected,
     promotion_guard_covers_the_namespace, standby_alerts_on_every_cluster,
     heartbeat_age_is_readable_by_the_exporter, standby_can_be_restored_to_a_point_in_time,
@@ -322,7 +336,7 @@ start_store() {
       "credentials": [{"accessKey": strenv(site), "secretKey": strenv(key)}],
       "actions": (["Read", "Write", "List", "Tagging"] | map(. + ":" + strenv(site))) +
         (["Read", "List"] | map(. + ":" + strenv(peer)))}'
-  done | yq -p=json -o=json -I0 ea '{"identities": [.]}' >"$tmp/s3.json" || return 1
+  done | yq -p=json -o=json -I0 ea '[.] | {"identities": .}' >"$tmp/s3.json" || return 1
 
   store=cnpg-replica-$$-store
   docker create --name "$store" --network kind --entrypoint weed "$ref" server -dir=/data -ip.bind=0.0.0.0 \

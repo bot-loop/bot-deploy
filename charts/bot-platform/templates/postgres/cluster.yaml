@@ -18,7 +18,7 @@ spec:
   instances: {{ $c.instances }}
   imageName: {{ include "bot-platform.image" $pg.image }}
   bootstrap:
-    {{- if include "bot-platform.pg-replica.standby" $ }}
+    {{- if include "bot-platform.standby" $ }}
     recovery:
       source: {{ $pg.replica.peer }}
       database: {{ $key }}
