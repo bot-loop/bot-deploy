@@ -498,6 +498,8 @@ compose_starts() {
   printf 'BOT_SECRETS_DIR=%s\n' "$work/secrets" >"$work/env"
   local/secrets.sh files --env "$work/dotenv" --out "$work/secrets" >/dev/null &&
     compose/tls/certs.sh issue "$work/secrets" >/dev/null || return 1
+  # secrets-owner가 소유자를 바꾸면 호스트에서 읽지 못함
+  cp "$work/secrets/temporal-pg-app/password" "$tmp/temporal-password" || return 1
   dc up -d --wait --wait-timeout 300 --quiet-pull --pull "$pull" ontology-pg temporal >"$tmp/up" 2>&1 ||
     { cat "$tmp/up"; dc logs --tail 40; return 1; }
 }
@@ -508,7 +510,7 @@ compose_temporal_uses_tls() {
 }
 
 temporal_psql() {
-  dc exec -T -e PGPASSWORD="$(cat "$work/secrets/temporal-pg-app/password")" -e PGSSLROOTCERT=/run/secrets/pg-tls-ca \
+  dc exec -T -e PGPASSWORD="$(cat "$tmp/temporal-password")" -e PGSSLROOTCERT=/run/secrets/pg-tls-ca \
     temporal-pg psql -XAtq -d "host=temporal-pg-rw dbname=temporal user=temporal sslmode=$1" -c 'SELECT 1'
 }
 compose_temporal_refuses_plaintext() {
