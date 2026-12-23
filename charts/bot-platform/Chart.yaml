@@ -3,7 +3,7 @@ name: bot-platform
 description: 봇 플랫폼의 운영자와 데이터 구성요소
 type: application
 version: 0.1.0
-kubeVersion: ">=1.29.0-0"
+kubeVersion: ">=1.30.0-0"
 dependencies:
   - name: cloudnative-pg
     version: "0.30.0"

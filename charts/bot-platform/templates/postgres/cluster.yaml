@@ -31,6 +31,8 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: postgres-backup
+        # 메이저마다 다른 폴더. pg_upgrade는 타임라인을 1로 되돌려 같은 폴더에 쓰면 옛 WAL을 덮을 수 있음
+        serverName: {{ $name }}-{{ regexFind "^[0-9]+" (toString $pg.image.tag) }}
   backup:
     volumeSnapshot:
       className: {{ $pg.backup.volumeSnapshotClass }}
