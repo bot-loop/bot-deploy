@@ -87,7 +87,7 @@ helm template bot-platform charts/bot-platform -n bot-platform \
 | `postgres.backup.retentionPolicy` | `35d` | `7d` | 시점 복구 범위 |
 | `postgres.backup.volumeSnapshotClass` | `postgres-snapshot-class.invalid` | `none`(스냅샷 백업을 멈춤) | 볼륨 스냅샷 종류 |
 | `postgres.backup.endpointCIDRs` | `[postgres-backup-address.invalid]` | `[]` | Postgres 파드가 클러스터 밖으로 나갈 수 있는 저장소 주소 |
-| `postgres.backup.sidecarResources` | 1 CPU, 1Gi(요청과 상한이 같음) | 50m, 128Mi / 상한 512Mi | 백업 사이드카의 자원 |
+| `postgres.backup.sidecarResources` | 500m, 1Gi(요청과 상한이 같음) | 50m, 128Mi / 상한 1 CPU, 512Mi | 백업 사이드카의 자원 |
 | `postgres.backup.endpointCASecret`, `postgres.backup.snapshotsToKeep` | 공통 값. 오버레이에 두지 않음 | 공통 값 | 저장소 인증서의 CA, 남길 스냅샷 수 |
 | `tls.clusterIssuer` | `tls-cluster-issuer.invalid` | `local-ca` | `Certificate`의 발급자 |
 | `tls.certificates.<이름>` | 공통 값. 오버레이에 두지 않음 | 공통 값 | `Certificate`와 Secret 이름, SAN(`dnsNames`), 용도(`usages`). `compose/tls/certs.sh`도 읽음([TLS 인증서](../tls.md)) |

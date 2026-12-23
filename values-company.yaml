@@ -56,9 +56,10 @@ postgres:
     endpointCIDRs: [postgres-backup-address.invalid]
     sidecarResources:
       requests:
-        cpu: "1"
+        cpu: 500m
         memory: 1Gi
       limits:
+        cpu: 500m
         memory: 1Gi
 
 tls:

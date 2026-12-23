@@ -63,9 +63,11 @@ apply_object_store() {
 
 # promtool_test <폴더>: 폴더의 test.yaml을 돌림
 promtool_test() {
+  local image=$prometheus@$prometheus_digest
   printf 'images:\n  - {repository: %s, tag: %s, digest: "%s"}\nprerequisites: []\n' \
     "$prometheus" "$prometheus_tag" "$prometheus_digest" >"$tmp/prometheus.yaml"
-  local/preload.sh "$tmp/prometheus.yaml" >/dev/null || return 1
+  docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
+    local/preload.sh "$tmp/prometheus.yaml" >/dev/null || return 1
   tar -C "$1" -cf - . | docker run --rm -i --network none --entrypoint sh \
-    "$prometheus@$prometheus_digest" -c 'cd /tmp && tar -xf - && promtool test rules test.yaml'
+    "$image" -c 'cd /tmp && tar -xf - && promtool test rules test.yaml'
 }
