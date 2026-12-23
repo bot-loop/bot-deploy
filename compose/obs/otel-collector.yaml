@@ -33,23 +33,32 @@ processors:
   transform/expose:
     error_mode: propagate
     trace_statements:
-      - set(span.trace_state, "")
-      - set(span.links, nil)
-      # redaction이 자기가 쓴 요약으로 보고 검사하지 않는 이름
-      - delete_matching_keys(resource.attributes, "^redaction[.]")
-      - delete_matching_keys(scope.attributes, "^redaction[.]")
-      - delete_matching_keys(span.attributes, "^redaction[.]")
-      - delete_matching_keys(spanevent.attributes, "^redaction[.]")
-      # 속성 이름. 되돌릴 때 가려졌는지만 봄
-      - set(resource.attributes["redact.keys"], Keys(resource.attributes))
-      - set(scope.attributes["redact.keys"], Keys(scope.attributes))
-      - set(span.attributes["redact.keys"], Keys(span.attributes))
-      - set(spanevent.attributes["redact.keys"], Keys(spanevent.attributes))
-      - set(scope.attributes["redact.name"], scope.name)
-      - set(scope.attributes["redact.version"], scope.version)
-      - set(span.attributes["redact.name"], span.name)
-      - set(span.attributes["redact.status"], span.status.message)
-      - set(spanevent.attributes["redact.name"], spanevent.name)
+      # 묶음 하나는 가장 아래 단위마다 실행됨. 합치면 이벤트가 없는 span에서 아무 문장도 실행되지 않음
+      - context: resource
+        statements:
+          # redaction이 자기가 쓴 요약으로 보고 검사하지 않는 이름
+          - delete_matching_keys(resource.attributes, "^redaction[.]")
+          # 속성 이름. 되돌릴 때 가려졌는지만 봄
+          - set(resource.attributes["redact.keys"], Keys(resource.attributes))
+      - context: scope
+        statements:
+          - delete_matching_keys(scope.attributes, "^redaction[.]")
+          - set(scope.attributes["redact.keys"], Keys(scope.attributes))
+          - set(scope.attributes["redact.name"], scope.name)
+          - set(scope.attributes["redact.version"], scope.version)
+      - context: span
+        statements:
+          - set(span.trace_state, "")
+          - set(span.links, nil)
+          - delete_matching_keys(span.attributes, "^redaction[.]")
+          - set(span.attributes["redact.keys"], Keys(span.attributes))
+          - set(span.attributes["redact.name"], span.name)
+          - set(span.attributes["redact.status"], span.status.message)
+      - context: spanevent
+        statements:
+          - delete_matching_keys(spanevent.attributes, "^redaction[.]")
+          - set(spanevent.attributes["redact.keys"], Keys(spanevent.attributes))
+          - set(spanevent.attributes["redact.name"], spanevent.name)
   redaction:
     allow_all_keys: true
     # 정수, 배열, 맵 속성도 문자열로 바꿔 검사
@@ -76,25 +85,33 @@ processors:
   transform/restore:
     error_mode: propagate
     trace_statements:
-      # 이름 하나라도 가려졌으면 영문자, 점, 밑줄로만 된 이름만 남김. 가리지 않은 목록은 문자열이 아니라 배열
-      - keep_matching_keys(resource.attributes, "^[A-Za-z]{1,19}([._][A-Za-z]{1,19})*$$") where IsString(resource.attributes["redact.keys"])
-      - keep_matching_keys(scope.attributes, "^[A-Za-z]{1,19}([._][A-Za-z]{1,19})*$$") where IsString(scope.attributes["redact.keys"])
-      - keep_matching_keys(span.attributes, "^[A-Za-z]{1,19}([._][A-Za-z]{1,19})*$$") where IsString(span.attributes["redact.keys"])
-      - keep_matching_keys(spanevent.attributes, "^[A-Za-z]{1,19}([._][A-Za-z]{1,19})*$$") where IsString(spanevent.attributes["redact.keys"])
-      - delete_key(resource.attributes, "redact.keys")
-      - delete_key(scope.attributes, "redact.keys")
-      - delete_key(span.attributes, "redact.keys")
-      - delete_key(spanevent.attributes, "redact.keys")
-      - set(scope.name, scope.attributes["redact.name"])
-      - delete_key(scope.attributes, "redact.name")
-      - set(scope.version, scope.attributes["redact.version"])
-      - delete_key(scope.attributes, "redact.version")
-      - set(span.name, span.attributes["redact.name"])
-      - delete_key(span.attributes, "redact.name")
-      - set(span.status.message, span.attributes["redact.status"])
-      - delete_key(span.attributes, "redact.status")
-      - set(spanevent.name, spanevent.attributes["redact.name"])
-      - delete_key(spanevent.attributes, "redact.name")
+      - context: resource
+        statements:
+          # 이름 하나라도 가려졌으면 영문자, 점, 밑줄로만 된 이름만 남김. 가리지 않은 목록은 문자열이 아니라 배열
+          - keep_matching_keys(resource.attributes, "^[A-Za-z]{1,19}([._][A-Za-z]{1,19})*$$") where IsString(resource.attributes["redact.keys"])
+          - delete_key(resource.attributes, "redact.keys")
+      - context: scope
+        statements:
+          - keep_matching_keys(scope.attributes, "^[A-Za-z]{1,19}([._][A-Za-z]{1,19})*$$") where IsString(scope.attributes["redact.keys"])
+          - delete_key(scope.attributes, "redact.keys")
+          - set(scope.name, scope.attributes["redact.name"])
+          - delete_key(scope.attributes, "redact.name")
+          - set(scope.version, scope.attributes["redact.version"])
+          - delete_key(scope.attributes, "redact.version")
+      - context: span
+        statements:
+          - keep_matching_keys(span.attributes, "^[A-Za-z]{1,19}([._][A-Za-z]{1,19})*$$") where IsString(span.attributes["redact.keys"])
+          - delete_key(span.attributes, "redact.keys")
+          - set(span.name, span.attributes["redact.name"])
+          - delete_key(span.attributes, "redact.name")
+          - set(span.status.message, span.attributes["redact.status"])
+          - delete_key(span.attributes, "redact.status")
+      - context: spanevent
+        statements:
+          - keep_matching_keys(spanevent.attributes, "^[A-Za-z]{1,19}([._][A-Za-z]{1,19})*$$") where IsString(spanevent.attributes["redact.keys"])
+          - delete_key(spanevent.attributes, "redact.keys")
+          - set(spanevent.name, spanevent.attributes["redact.name"])
+          - delete_key(spanevent.attributes, "redact.name")
 # Langfuse는 Valkey나 SeaweedFS가 멈추면 500을 내고 otlp_http는 500과 401을 재시도하지 않고 버림
 # failover는 갈 곳이 없으면 일시 오류를 돌려주므로 디스크 큐가 그대로 두고 다시 보냄. 400과 413은 버림
 connectors:

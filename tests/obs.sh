@@ -523,7 +523,11 @@ class Fake:
         self.mask = True
         self.mask_without = ""
         self.mask_names = True
+        # 이벤트가 없는 span과 그 resource, scope를 가리지 않는 Collector
+        self.skip_without_events = False
         self.arrives = True
+        # ClickHouse에 저장되는 span 수의 상한
+        self.stored_spans = 2
         # 저장되는 내용을 바꾸는 함수
         self.rewrite = lambda stored: stored
         # 보낸 것과 가린 것을 받아 버킷에 남는 원본을 만드는 함수
@@ -603,14 +607,22 @@ class Fake:
         trace = urllib.parse.parse_qs(url.query).get("param_trace", [""])[0]
         if not self.arrives or not self.trace or trace not in self.trace:
             return 200, ""
-        return 200, json.dumps({"trace_id": trace, "project_id": "test-project", "row": self.rewrite(self.masked())},
-                               ensure_ascii=False)
+        return 200, "\n".join(json.dumps({"trace_id": trace, "span_id": r["scopeSpans"][0]["spans"][0]["spanId"],
+                                          "project_id": "test-project",
+                                          "row": self.rewrite(self.mask_resource(r))}, ensure_ascii=False)
+                              for r in self.sent()[:self.stored_spans])
+
+    def sent(self):
+        return json.loads(self.trace)["resourceSpans"]
+
+    def mask_resource(self, resource):
+        if self.skip_without_events and not resource["scopeSpans"][0]["spans"][0]["events"]:
+            return json.dumps(resource, ensure_ascii=False)
+        stored = json.dumps(mask_named(resource) if self.mask_names else resource, ensure_ascii=False)
+        return mask(stored, self.mask_without) if self.mask else stored
 
     def masked(self):
-        stored = self.trace
-        if self.mask_names:
-            stored = json.dumps(mask_named(json.loads(stored)), ensure_ascii=False)
-        return mask(stored, self.mask_without) if self.mask else stored
+        return "[" + ", ".join(self.mask_resource(r) for r in self.sent()) + "]"
 
     def bucket(self, url, headers):
         """목록의 첫 쪽에는 다른 trace, 둘째 쪽에 확인용 trace가 있는 버킷"""
@@ -673,19 +685,40 @@ def fails_with_alert(wanted, **broken):
 
 def daily_alerts_on_unmasked_data():
     fake, out = fails_with_alert("가려지지 않은 개인정보가 events_full에 저장됨: phone,", mask=False)
-    sent = re.findall(r"010-0000-\d{4}", fake.trace)
+    check("; 이벤트 없는 span: phone," in fake.alerts[0], fake.alerts[0])
+    sent = re.findall(r"010-00\d0-\d{4}", fake.trace)
+    check(len(set(sent)) == 2 and not any(s in fake.alerts[0] + out for s in sent), "알림이나 출력에 개인정보가 있음")
+
+
+def daily_alerts_on_spans_without_events():
+    fails_with_alert("가려지지 않은 개인정보가 events_full에 저장됨: 이벤트 없는 span: phone,", skip_without_events=True)
+    # ClickHouse에는 가려져 있고 버킷의 수신 원본에만 남은 경우
+    fake, out = fails_with_alert("langfuse-events에 저장됨: 이벤트 없는 span: phone,",
+                                 received=lambda sent, masked: masked + json.dumps(json.loads(sent)["resourceSpans"][1]))
+    sent = re.findall(r"010-001\d-\d{4}", fake.trace)
     check(sent and not any(s in fake.alerts[0] + out for s in sent), "알림이나 출력에 개인정보가 있음")
 
 
 def daily_alerts_on_unmasked_names():
-    fake, out = fails_with_alert("events_full에 저장됨: password, secret, api_key, authorization (", mask_names=False)
+    names = "password, secret, api_key, authorization"
+    fake, out = fails_with_alert(f"events_full에 저장됨: {names}; 이벤트 없는 span: {names} (", mask_names=False)
     sent = re.findall(r"plain-[0-9a-f]{8}", fake.trace)
-    check(len(set(sent)) == 4 and not any(s in fake.alerts[0] + out for s in sent), "알림이나 출력에 비밀값이 있음")
+    check(len(set(sent)) == 8 and not any(s in fake.alerts[0] + out for s in sent), "알림이나 출력에 비밀값이 있음")
 
 
 def daily_alerts_when_trace_does_not_arrive():
     fails_with_alert("확인용 trace가 events_full에 저장되지 않음", arrives=False)
     fails_with_alert("확인용 trace가 langfuse-events에 저장되지 않음", received=lambda sent, masked: "[]")
+    # 두 span 가운데 하나만 도착
+    fails_with_alert("확인용 trace가 events_full에 저장되지 않음", stored_spans=1)
+    fails_with_alert("확인용 trace가 langfuse-events에 저장되지 않음",
+                     received=lambda sent, masked: json.dumps(json.loads(masked)[:1]))
+
+
+def odd_attributes(resource):
+    """이름에 번호가 든 속성이 있는 곳. 이벤트가 있으면 이벤트, 없으면 span"""
+    span = resource["scopeSpans"][0]["spans"][0]
+    return span["events"][0]["attributes"] if span["events"] else span["attributes"]
 
 
 # 속성값이 아니거나 redaction이 건너뛰는 자리와, 확인용 trace에서 그 자리를 읽는 함수
@@ -694,9 +727,8 @@ OTHER_PLACES = {
     "traceState": lambda r: r["scopeSpans"][0]["spans"][0]["traceState"],
     "linkTraceState": lambda r: r["scopeSpans"][0]["spans"][0]["links"][0]["traceState"],
     "linkAttribute": lambda r: r["scopeSpans"][0]["spans"][0]["links"][0]["attributes"],
-    "attributeName": lambda r: [a["key"] for a in r["scopeSpans"][0]["spans"][0]["events"][0]["attributes"]],
-    "summaryAttribute": lambda r: [a["value"] for a in r["scopeSpans"][0]["spans"][0]["events"][0]["attributes"]
-                                   if a["key"] == "redaction.masked.keys"],
+    "attributeName": lambda r: [a["key"] for a in odd_attributes(r)],
+    "summaryAttribute": lambda r: [a["value"] for a in odd_attributes(r) if a["key"] == "redaction.masked.keys"],
     "schemaUrl": lambda r: r["schemaUrl"],
     "entityRef": lambda r: r["resource"]["entityRefs"],
 }
@@ -704,18 +736,19 @@ OTHER_PLACES = {
 
 def daily_alerts_on_unmasked_places():
     """ClickHouse에는 없고 버킷의 수신 원본에만 남은 것도 알림이 가는지, 어느 자리인지 적는지"""
-    for place, read in OTHER_PLACES.items():
-        def received(sent, masked, read=read):
-            return masked + json.dumps(read(json.loads(sent)["resourceSpans"][0]), ensure_ascii=False)
-        fake, out = fails_with_alert(f"langfuse-events에 저장됨: {place} (", received=received)
-        sent = re.findall(r"010-000\d-\d{4}", fake.trace)
-        check(not any(s in fake.alerts[0] + out for s in sent), "알림이나 출력에 개인정보가 있음")
+    for i, prefix in enumerate(("", "이벤트 없는 span: ")):
+        for place, read in OTHER_PLACES.items():
+            def received(sent, masked, i=i, read=read):
+                return masked + json.dumps(read(json.loads(sent)["resourceSpans"][i]), ensure_ascii=False)
+            fake, out = fails_with_alert(f"langfuse-events에 저장됨: {prefix}{place} (", received=received)
+            sent = re.findall(r"010-00\d\d-\d{4}", fake.trace)
+            check(sent and not any(s in fake.alerts[0] + out for s in sent), "알림이나 출력에 개인정보가 있음")
 
 
 def daily_alerts_on_unmasked_private_key():
-    fake, out = fails_with_alert("events_full에 저장됨: privateKey (", mask_without="PRIVATE KEY")
+    fake, out = fails_with_alert("events_full에 저장됨: privateKey; 이벤트 없는 span: privateKey (", mask_without="PRIVATE KEY")
     sent = re.findall(r"[0-9a-f]{64}", fake.trace)
-    check(len(sent) == 2, "확인용 trace에 줄바꿈이 있는 개인 키와 JSON 안의 개인 키가 하나씩 있지 않음")
+    check(len(sent) == 4 and len(set(sent)) == 2, "확인용 trace의 span마다 줄바꿈이 있는 개인 키와 JSON 안의 개인 키가 하나씩 있지 않음")
     check(not any(s in fake.alerts[0] + out for s in sent), "알림이나 출력에 개인 키가 있음")
 
 
@@ -891,7 +924,7 @@ TESTS = [
     redaction_masks_sensitive_names, redaction_patterns_keep_ordinary_values, langfuse_images_are_patched, template_rejects_old_langfuse,
     compose_env_matches_helm, worker_waits_for_clickhouse, migration_is_not_killed_by_liveness, login_is_sso_only, retention_is_same_everywhere, template_rejects_bad_retention,
     daily_passes_and_is_idempotent, daily_alerts_on_unmasked_data, daily_alerts_on_unmasked_names, daily_alerts_on_unmasked_private_key,
-    daily_alerts_on_unmasked_places,
+    daily_alerts_on_unmasked_places, daily_alerts_on_spans_without_events,
     daily_is_ready_only_after_passing, daily_alerts_when_trace_does_not_arrive,
     daily_alerts_when_content_is_dropped, daily_alerts_on_stored_llm_key, daily_alerts_when_retention_is_not_applied,
     daily_alerts_when_langfuse_is_down, daily_reports_failed_alert_without_url, daily_fails_without_webhook,

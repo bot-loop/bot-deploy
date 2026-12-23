@@ -76,34 +76,50 @@ def forward(config, body):
         subprocess.run(["docker", "rm", "-f", container], capture_output=True)
 
 
+# transform은 문장 묶음을 가장 아래 단위마다 실행하므로, 이벤트가 없는 span이 처리에서 빠질 수 있음
+WITH_EVENT, WITHOUT_EVENT = KINDS = ("이벤트 있는 span", "이벤트 없는 span")
+
+
 def text(value):
     return {"stringValue": value}
 
 
 class Dirty:
-    """자리마다 다른 가짜 번호가 든 trace"""
+    """자리마다 다른 가짜 번호가 든 trace. 이벤트가 있는 span과 없는 span을 resource부터 따로 둠"""
 
     def __init__(self):
         self.places = {}
-        self.body = {"resourceSpans": [{
-            "schemaUrl": self.fake("resource schemaUrl"),
-            "resource": {"attributes": self.attributes("resource"), "entityRefs": [{
-                "schemaUrl": self.fake("entityRefs schemaUrl"), "type": self.fake("entityRefs type"),
-                "idKeys": [self.fake("entityRefs idKeys")], "descriptionKeys": [self.fake("entityRefs descriptionKeys")]}]},
+        self.body = {"resourceSpans": [self.resource_spans(kind) for kind in KINDS]}
+
+    def resource_spans(self, kind):
+        def fake(place):
+            return self.fake(f"{kind}: {place}")
+
+        def attributes(where):
+            return self.attributes(f"{kind}: {where}")
+
+        span = {
+            "traceId": "a" * 32, "spanId": "b" * 16, "traceState": "k=" + fake("span traceState"),
+            "name": fake("span name"), "startTimeUnixNano": "1766450123456789012",
+            "endTimeUnixNano": "1766450123456789013", "attributes": attributes("span"),
+            "status": {"code": 2, "message": fake("span status")},
+            "links": [{"traceId": "c" * 32, "spanId": "d" * 16, "traceState": "k=" + fake("link traceState"),
+                       "attributes": attributes("link")}],
+        }
+        if kind == WITH_EVENT:
+            span["events"] = [{"timeUnixNano": "1766450123456789012", "name": fake("event name"),
+                               "attributes": attributes("event")}]
+        return {
+            "schemaUrl": fake("resource schemaUrl"),
+            "resource": {"attributes": attributes("resource"), "entityRefs": [{
+                "schemaUrl": fake("entityRefs schemaUrl"), "type": fake("entityRefs type"),
+                "idKeys": [fake("entityRefs idKeys")], "descriptionKeys": [fake("entityRefs descriptionKeys")]}]},
             "scopeSpans": [{
-                "schemaUrl": self.fake("scope schemaUrl"),
-                "scope": {"name": self.fake("scope name"), "version": self.fake("scope version"),
-                          "attributes": self.attributes("scope")},
-                "spans": [{
-                    "traceId": "a" * 32, "spanId": "b" * 16, "traceState": "k=" + self.fake("span traceState"),
-                    "name": self.fake("span name"), "startTimeUnixNano": "1766450123456789012",
-                    "endTimeUnixNano": "1766450123456789013", "attributes": self.attributes("span"),
-                    "status": {"code": 2, "message": self.fake("span status")},
-                    "events": [{"timeUnixNano": "1766450123456789012", "name": self.fake("event name"),
-                                "attributes": self.attributes("event")}],
-                    "links": [{"traceId": "c" * 32, "spanId": "d" * 16, "traceState": "k=" + self.fake("link traceState"),
-                               "attributes": self.attributes("link")}],
-                }]}]}]}
+                "schemaUrl": fake("scope schemaUrl"),
+                "scope": {"name": fake("scope name"), "version": fake("scope version"), "attributes": attributes("scope")},
+                "spans": [span],
+            }],
+        }
 
     def fake(self, place):
         number = f"010-1111-{len(self.places) + 1:04d}"
@@ -141,6 +157,14 @@ CLEAN = {"resourceSpans": [{
             ],
             "events": [{"timeUnixNano": "1766450123456789012", "name": "step", "attributes": [{"key": "n", "value": text("1")}]}],
             "status": {"message": "실패", "code": 2},
+        }]}]}, {
+    "resource": {"attributes": [{"key": "service.name", "value": text("work-bot")}]},
+    "scopeSpans": [{
+        "scope": {"name": "bot-record"},
+        "spans": [{
+            "traceId": "a" * 32, "spanId": "e" * 16, "name": "이벤트 없음", "kind": 1,
+            "startTimeUnixNano": "1766450123456789012", "endTimeUnixNano": "1766450123456789013",
+            "attributes": [{"key": "x-1", "value": text("1")}], "status": {},
         }]}]}]}
 
 
@@ -148,16 +172,19 @@ def no_place_leaks():
     dirty = Dirty()
     out = forward(CONFIG, dirty.body)
     check(not dirty.leaked(out), f"가려지지 않은 자리: {sorted(dirty.leaked(out))}")
-    resource = out["resourceSpans"][0]
-    scope = resource["scopeSpans"][0]
-    span = scope["spans"][0]
-    check(span["traceId"] == "a" * 32 and span["startTimeUnixNano"] == "1766450123456789012", f"식별자나 시각이 바뀜: {span}")
-    masked = [scope["scope"]["name"], scope["scope"]["version"], span["name"], span["status"]["message"], span["events"][0]["name"]]
-    check(masked == ["v ****"] * 5, f"통째로 사라지거나 바뀐 자리: {masked}")
-    for where, item in (("resource", resource["resource"]), ("scope", scope["scope"]), ("span", span), ("event", span["events"][0])):
-        found = {a["key"]: a["value"] for a in item["attributes"]}
-        check(found == {"contact": text("v ****"), "nested": text('{"v ****":"v ****"}'), "langfuse.kept": {"intValue": "7"}},
-              f"{where}의 남은 속성: {found}")
+    check(len(out["resourceSpans"]) == len(KINDS), f"resource 수: {len(out['resourceSpans'])}")
+    for kind, resource in zip(KINDS, out["resourceSpans"]):
+        scope = resource["scopeSpans"][0]
+        span = scope["spans"][0]
+        events = span.get("events", [])
+        check(len(events) == (1 if kind == WITH_EVENT else 0), f"{kind}의 이벤트: {events}")
+        check(span["traceId"] == "a" * 32 and span["startTimeUnixNano"] == "1766450123456789012", f"식별자나 시각이 바뀜: {span}")
+        masked = [scope["scope"]["name"], scope["scope"]["version"], span["name"], span["status"]["message"], *(e["name"] for e in events)]
+        check(set(masked) == {"v ****"}, f"{kind}에서 통째로 사라지거나 바뀐 자리: {masked}")
+        for where, item in (("resource", resource["resource"]), ("scope", scope["scope"]), ("span", span), *(("event", e) for e in events)):
+            found = {a["key"]: a["value"] for a in item["attributes"]}
+            check(found == {"contact": text("v ****"), "nested": text('{"v ****":"v ****"}'), "langfuse.kept": {"intValue": "7"}},
+                  f"{kind}: {where}의 남은 속성: {found}")
 
 
 def clean_trace_is_unchanged():
@@ -171,9 +198,10 @@ def leaks_are_visible_without_protection():
     config["service"]["pipelines"]["traces"]["processors"] = ["memory_limiter", "redaction"]
     dirty = Dirty()
     leaked = dirty.leaked(forward(config, dirty.body))
-    covered = {f"{where} {what}" for where in ("resource", "scope", "span", "event")
+    covered = {f"{kind}: {where} {what}" for kind in KINDS for where in ("resource", "scope", "span", "event")
                for what in ("속성값", "맵 속의 이름", "맵 속의 값")}
-    check(leaked == set(dirty.places.values()) - covered, f"예상과 다른 자리: {sorted(leaked ^ (set(dirty.places.values()) - covered))}")
+    expected = set(dirty.places.values()) - covered
+    check(leaked == expected, f"예상과 다른 자리: {sorted(leaked ^ expected)}")
 
 
 TESTS = [no_place_leaks, clean_trace_is_unchanged, leaks_are_visible_without_protection]

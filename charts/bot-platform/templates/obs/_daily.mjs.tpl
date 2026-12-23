@@ -186,20 +186,21 @@ const OTHER_PLACES = [
   "scopeVersion", "traceState", "linkTraceState", "linkAttribute", "attributeName", "summaryAttribute", "schemaUrl", "entityRef",
 ];
 
-function fakePersonalData() {
+// group은 0이나 1. 묶음끼리 값이 겹치지 않게 번호의 앞부분에 넣음
+function fakePersonalData(group) {
   const digits = (n) => Array.from({ length: n }, () => randomInt(10)).join("");
   const tail = digits(4);
   const card = digits(4);
   const rrn = digits(6);
   return {
-    phone: `010-0000-${tail}`,
-    phoneDigits: `0100000${tail}`,
-    phoneNational: `10-0000-${tail}`,
-    rrn: `000101-3${rrn}`,
+    phone: `010-00${group}0-${tail}`,
+    phoneDigits: `01000${group}0${tail}`,
+    phoneNational: `10-00${group}0-${tail}`,
+    rrn: `00010${group + 1}-3${rrn}`,
     email: `canary-${randomBytes(4).toString("hex")}@example.com`,
-    card: `4000-0000-0000-${card}`,
-    cardDigits: `400000000000${card}`,
-    ...Object.fromEntries(OTHER_PLACES.map((place, i) => [place, `010-000${i + 1}-${digits(4)}`])),
+    card: `4000-000${group}-0000-${card}`,
+    cardDigits: `4000000${group}0000${card}`,
+    ...Object.fromEntries(OTHER_PLACES.map((place, i) => [place, `010-00${group}${i + 1}-${digits(4)}`])),
     // 개인 키 본문의 마지막 줄. JSON으로 저장되면 줄바꿈이 \n으로 바뀌므로 한 줄만 찾고, /가 \/로 바뀌지 않게 16진수로 둠
     privateKey: randomBytes(32).toString("hex"),
   };
@@ -217,63 +218,74 @@ const attributes = (values) => Object.entries(values).map(([key, value]) => ({
   key, value: typeof value === "string" ? { stringValue: value } : value,
 }));
 
+// 이벤트가 있는 span과 없는 span. Collector가 이벤트마다 처리하면 뒤의 것만 가려지지 않으므로 값도 따로 둠
+const canarySpans = () => [true, false].map((withEvent, group) => ({
+  withEvent,
+  marker: `canary-${randomBytes(6).toString("hex")}`,
+  fake: fakePersonalData(group),
+  named: fakeNamedSecrets(),
+}));
+
 // SDK 마스킹을 거치지 않은 trace. 지나갈 수 있는 자리마다 가짜 개인정보를 둠
-function canaryTrace(traceId, marker, fake, named) {
+function canaryTrace(traceId, spans) {
   const now = BigInt(Date.now()) * 1_000_000n;
   return {
-    resourceSpans: [{
-      schemaUrl: `https://example.com/${fake.schemaUrl}`,
-      resource: {
-        attributes: attributes({ "service.name": "obs-daily", "canary.owner": fake.phone }),
-        entityRefs: [{ type: "service", idKeys: [fake.entityRef] }],
-      },
-      scopeSpans: [{
+    resourceSpans: spans.map(({ withEvent, marker, fake, named }) => {
+      const oddAttributes = {
+        [`contact ${fake.attributeName}`]: "이름에 번호가 든 속성",
+        // redaction이 자기가 쓴 요약으로 보고 건너뛰는 이름
+        "redaction.masked.keys": fake.summaryAttribute,
+      };
+      return {
         schemaUrl: `https://example.com/${fake.schemaUrl}`,
-        scope: { name: `obs-daily ${fake.email}`, version: `1.0 ${fake.scopeVersion}` },
-        spans: [{
-          traceId,
-          spanId: randomBytes(8).toString("hex"),
-          traceState: `canary=${fake.traceState}`,
-          name: `obs-daily ${fake.phone}`,
-          kind: 1,
-          startTimeUnixNano: String(now - 1_000_000n),
-          endTimeUnixNano: String(now),
-          attributes: attributes({
-            "langfuse.environment": CANARY_ENVIRONMENT,
-            "langfuse.observation.input": JSON.stringify({ marker, text: `연락처\n${fake.phone}\n${fake.phoneDigits}\n${pem(fake.privateKey)}` }),
-            "langfuse.observation.output": `${marker} ${fake.email} ${fake.rrn} +82 ${fake.phoneNational}`,
-            "langfuse.observation.metadata.contact": fake.phone,
-            "langfuse.observation.metadata.pem": pem(fake.privateKey),
-            "canary.card": { intValue: fake.cardDigits },
-            "canary.list": { arrayValue: { values: [{ stringValue: fake.card }] } },
-            ...Object.fromEntries(Object.entries(named).map(([name, value]) => [`canary.${name}`, value])),
-          }),
-          status: { code: 2, message: `실패 ${fake.phone}` },
-          events: [{
-            timeUnixNano: String(now),
-            name: `문의 ${fake.phone}`,
-            attributes: attributes({
-              email: fake.email,
-              [`contact ${fake.attributeName}`]: "이름에 번호가 든 속성",
-              // redaction이 자기가 쓴 요약으로 보고 건너뛰는 이름
-              "redaction.masked.keys": fake.summaryAttribute,
-            }),
-          }],
-          links: [{
-            traceId: randomBytes(16).toString("hex"),
+        resource: {
+          attributes: attributes({ "service.name": "obs-daily", "canary.owner": fake.phone }),
+          entityRefs: [{ type: "service", idKeys: [fake.entityRef] }],
+        },
+        scopeSpans: [{
+          schemaUrl: `https://example.com/${fake.schemaUrl}`,
+          scope: { name: `obs-daily ${fake.email}`, version: `1.0 ${fake.scopeVersion}` },
+          spans: [{
+            traceId,
             spanId: randomBytes(8).toString("hex"),
-            traceState: `canary=${fake.linkTraceState}`,
-            attributes: attributes({ contact: fake.linkAttribute }),
+            traceState: `canary=${fake.traceState}`,
+            name: `obs-daily ${fake.phone}`,
+            kind: 1,
+            startTimeUnixNano: String(now - 1_000_000n),
+            endTimeUnixNano: String(now),
+            attributes: attributes({
+              "langfuse.environment": CANARY_ENVIRONMENT,
+              "langfuse.observation.input": JSON.stringify({ marker, text: `연락처\n${fake.phone}\n${fake.phoneDigits}\n${pem(fake.privateKey)}` }),
+              "langfuse.observation.output": `${marker} ${fake.email} ${fake.rrn} +82 ${fake.phoneNational}`,
+              "langfuse.observation.metadata.contact": fake.phone,
+              "langfuse.observation.metadata.pem": pem(fake.privateKey),
+              "canary.card": { intValue: fake.cardDigits },
+              "canary.list": { arrayValue: { values: [{ stringValue: fake.card }] } },
+              ...Object.fromEntries(Object.entries(named).map(([name, value]) => [`canary.${name}`, value])),
+              ...(withEvent ? {} : oddAttributes),
+            }),
+            status: { code: 2, message: `실패 ${fake.phone}` },
+            events: withEvent ? [{
+              timeUnixNano: String(now),
+              name: `문의 ${fake.phone}`,
+              attributes: attributes({ email: fake.email, ...oddAttributes }),
+            }] : [],
+            links: [{
+              traceId: randomBytes(16).toString("hex"),
+              spanId: randomBytes(8).toString("hex"),
+              traceState: `canary=${fake.linkTraceState}`,
+              attributes: attributes({ contact: fake.linkAttribute }),
+            }],
           }],
         }],
-      }],
-    }],
+      };
+    }),
   };
 }
 
 // Langfuse가 받은 그대로 올려 둔 원본. ClickHouse에 옮기지 않는 자리까지 들어 있음
 // 이름이 otel/<프로젝트>/<UTC로 분까지>/<임의 값>.json이라 보낸 때부터 지금까지를 훑어 표시로 찾음
-async function received(projectId, marker, since) {
+async function received(projectId, markers, since) {
   const seen = new Set();
   return until(config.arriveSeconds, `확인용 trace가 ${config.s3Bucket}에 저장되지 않음`, async () => {
     for (let minute = Math.floor(since / 60_000); minute <= Date.now() / 60_000; minute++) {
@@ -284,7 +296,7 @@ async function received(projectId, marker, since) {
         for (const [, key] of page.matchAll(/<Key>([^<]+)<\/Key>/g)) {
           if (seen.has(key)) continue;
           const text = await s3(`/${config.s3Bucket}/${key}`);
-          if (text.includes(marker)) return text;
+          if (markers.every((marker) => text.includes(marker))) return text;
           seen.add(key);
         }
         const next = page.match(/<NextContinuationToken>([^<]+)</);
@@ -298,34 +310,35 @@ async function received(projectId, marker, since) {
 
 async function masking() {
   const traceId = randomBytes(16).toString("hex");
-  const marker = `canary-${randomBytes(6).toString("hex")}`;
-  const fake = fakePersonalData();
-  const named = fakeNamedSecrets();
+  const spans = canarySpans();
+  const markers = spans.map(({ marker }) => marker);
   const sent = Date.now();
   await request(`${config.collector}/v1/traces`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(canaryTrace(traceId, marker, fake, named)),
+    body: JSON.stringify(canaryTrace(traceId, spans)),
   });
   const check = (place, text) => {
-    const leaked = Object.entries({ ...fake, ...named }).filter(([, value]) => text.includes(value)).map(([kind]) => kind);
-    if (leaked.length) throw new Error(`가려지지 않은 개인정보가 ${place}에 저장됨: ${leaked.join(", ")} (trace ${traceId})`);
+    const leaked = spans.flatMap(({ withEvent, fake, named }) => {
+      const kinds = Object.entries({ ...fake, ...named }).filter(([, value]) => text.includes(value)).map(([kind]) => kind);
+      return kinds.length ? [`${withEvent ? "" : "이벤트 없는 span: "}${kinds.join(", ")}`] : [];
+    });
+    if (leaked.length) throw new Error(`가려지지 않은 개인정보가 ${place}에 저장됨: ${leaked.join("; ")} (trace ${traceId})`);
   };
   const stored = {};
   for (const table of ["events_full", "events_core"]) {
     stored[table] = await until(config.arriveSeconds, `확인용 trace가 ${table}에 저장되지 않음`, async () => {
       const rows = await clickhouse(
         `SELECT * FROM ${table} WHERE trace_id = {trace:String} FORMAT JSONEachRow`, { trace: traceId });
-      return rows.length > 0 && rows;
+      return new Set(rows.map((row) => JSON.parse(row).span_id)).size === spans.length && rows;
     });
     check(table, stored[table].join("\n"));
   }
   // 내용이 통째로 빠진 것을 가려진 것으로 읽지 않음
-  const full = stored.events_full.join("\n");
-  if (!full.includes(marker) || !full.includes(MASK)) {
+  if (!markers.every((marker) => stored.events_full.some((row) => row.includes(marker) && row.includes(MASK)))) {
     throw new Error(`확인용 trace의 내용이 저장되지 않음 (trace ${traceId})`);
   }
-  check(config.s3Bucket, await received(JSON.parse(stored.events_full[0]).project_id, marker, sent));
+  check(config.s3Bucket, await received(JSON.parse(stored.events_full[0]).project_id, markers, sent));
   await api("DELETE", `/api/public/traces/${traceId}`);
 }
 
