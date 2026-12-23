@@ -43,14 +43,15 @@ tool_values=(--set-string "migrate.image.tag=test@sha256:$zeros")
 render() { helm template bot-platform "$tmp/chart" -n bot-platform "$@"; }
 migrate_jobs() { yq -N 'select(.kind == "Job" and .metadata.name == "migrate-*") | .metadata.name' "$1"; }
 
-# 마이그레이션 역할은 Cluster가 만드는 DB 소유자
+# 마이그레이션 역할은 Cluster가 만드는 DB 소유자. CA는 서버 인증서의 Secret에 있음
 databases_match_clusters() {
   local want
   want=$(yq '.migrate.databases | to_entries | .[] |
-    .value.host + " " + .value.user + " " + .value.secretName + " " + .key' charts/bot-platform/values.yaml | sort)
+    .value.host + " " + .value.user + " " + .value.secretName + " " +
+    .value.caSecretName + " " + .key' charts/bot-platform/values.yaml | sort)
   is "$want" "$(yq -N 'select(.kind == "Cluster" and (.metadata.name == "runtime-pg" or .metadata.name == "ontology-pg")) |
     .metadata.name + "-rw " + .spec.bootstrap.initdb.owner + " " + .metadata.name + "-app " +
-    .spec.bootstrap.initdb.database' "$tmp/real.yaml" | sort)"
+    .spec.certificates.serverCASecret + " " + .spec.bootstrap.initdb.database' "$tmp/real.yaml" | sort)"
 }
 
 render_fixture() {
@@ -156,7 +157,7 @@ unknown_database_rejected() {
 
 # make_site <폴더>: 규칙 검사에 필요한 파일의 사본. migrate.yaml은 예시 서비스
 make_site() {
-  mkdir -p "$1/tests" && cp -R compose env versions.yaml "$1" && cp tests/compose.sh "$1/tests" &&
+  mkdir -p "$1/tests" && cp -R compose env sql versions.yaml "$1" && cp tests/compose.sh "$1/tests" &&
     cp "$fixtures/migrate.yaml" "$1/compose/migrate.yaml" &&
     mkdir -p "$1/$network" "$1/$ingress" && cp "$network/_egress-proxy.sh.tpl" "$1/$network" &&
     cp "$ingress/_edge-proxy.sh.tpl" "$1/$ingress"
@@ -175,7 +176,7 @@ compose_fixture_passes_rules() {
 same_env_keys_in_helm_and_compose() {
   local want
   want=$(printf '%s\n' MIGRATE_PASSWORD_FILE MIGRATE_RELEASE MIGRATE_SERVICE \
-    PGDATABASE PGHOST PGPORT PGSSLMODE PGUSER)
+    PGDATABASE PGHOST PGPORT PGSSLMODE PGSSLROOTCERT PGUSER)
   is "$want" "$(job '.spec.template.spec.containers[0].env[].name' | LC_ALL=C sort)" || return 1
   docker compose --env-file "$tmp/rules/env/local.env" -f "$tmp/rules/compose/compose.yaml" \
     config --format json >"$tmp/compose.json" || return 1
@@ -191,16 +192,22 @@ db_ready() { docker exec "$db_container" pg_isready -q -h 127.0.0.1; }
 
 go_db_tests() {
   local address
-  docker run -d --name "$db_container" -p 127.0.0.1::5432 --entrypoint bash "$postgres_image" -euc '
+  mkdir "$tmp/db-tls" &&
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=db-test \
+      -addext subjectAltName=IP:127.0.0.1 -keyout "$tmp/db-tls/tls.key" -out "$tmp/db-tls/tls.crt" 2>/dev/null &&
+    chmod 644 "$tmp/db-tls/tls.key" || return 1
+  docker run -d --name "$db_container" -p 127.0.0.1::5432 -v "$tmp/db-tls:/tls:ro" --entrypoint bash "$postgres_image" -euc '
+    install -m 0600 /tls/tls.key /tmp/tls.key
     initdb -D /tmp/pg -U postgres --auth-local=trust --auth-host=scram-sha-256 >/dev/null
-    echo "host all all all scram-sha-256" >>/tmp/pg/pg_hba.conf
-    exec postgres -D /tmp/pg -c listen_addresses="*" -c unix_socket_directories=/tmp' || return 1
+    echo "hostssl all all all scram-sha-256" >>/tmp/pg/pg_hba.conf
+    exec postgres -D /tmp/pg -c ssl=on -c ssl_cert_file=/tls/tls.crt -c ssl_key_file=/tmp/tls.key -c listen_addresses="*" -c unix_socket_directories=/tmp' || return 1
   wait_until 60 "Postgres 시작" db_ready || { docker logs "$db_container"; return 1; }
   # 운영의 마이그레이션 역할처럼 superuser가 아님
   openssl rand -hex 16 | tr -d '\n' >"$tmp/db-password"
   db_psql -c "CREATE ROLE migrator LOGIN CREATEDB PASSWORD '$(cat "$tmp/db-password")'" || return 1
   address=$(docker port "$db_container" 5432/tcp) || return 1
   PGHOST=${address%:*} PGPORT=${address##*:} PGUSER=migrator MIGRATE_PASSWORD_FILE=$tmp/db-password \
+    PGSSLROOTCERT=$tmp/db-tls/tls.crt \
     go test -race -count=1 -tags integration ./tools/migrate/...
 }
 
@@ -240,7 +247,7 @@ compose_first_install() {
   make_secrets "$tmp" || return 1
   echo "BOT_SECRETS_DIR=$tmp/secrets" >"$site/test.env"
   yq -i '.include = ["postgres.yaml", "migrate.yaml"]' "$site/compose/compose.yaml" &&
-    yq -i '.services |= pick(["pgbackrest-files", "backup-relay", "runtime-pg"])' "$site/compose/postgres.yaml" || return 1
+    yq -i '.services |= pick(["pgbackrest-files", "backup-relay", "runtime-pg", "runtime-pg-roles"])' "$site/compose/postgres.yaml" || return 1
   use_version v1
   deploy && runs_version v1 && writes "note = 'v1'"
 }

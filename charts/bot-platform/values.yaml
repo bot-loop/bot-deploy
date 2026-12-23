@@ -76,6 +76,31 @@ postgres:
     endpointCASecret: ""
     # 클러스터마다 남길 완료된 볼륨 스냅샷 수
     snapshotsToKeep: 3
+  # 서비스마다 로그인 역할 하나(docs/design/roles.md). CNPG가 비밀번호를 만들어 Secret <역할의 _를 -로 바꾼 이름>-db에 둠
+  # setRole은 로그인하지 않고 SET ROLE로만 쓰는 역할
+  roles:
+    runtime:
+      bot_approval: {}
+      bot_runtime: {}
+    ontology:
+      ontology_analyst: {}
+      ontology_api: {}
+      ontology_derive: {}
+      ontology_sync:
+        setRole:
+          - ontology_sync_alert
+          - ontology_sync_botdef
+          - ontology_sync_botrun
+          - ontology_sync_catalog
+          - ontology_sync_deploy
+          - ontology_sync_doc
+          - ontology_sync_doc_extract
+          - ontology_sync_github
+          - ontology_sync_idp
+          - ontology_sync_incident
+          - ontology_sync_issue
+          - ontology_sync_ops_board
+          - ontology_sync_slack
 
 # 스키마 마이그레이션 Job(docs/design/tasks/dp-migrate.md). 서비스 이미지는 하위 차트의 <서비스>.image를 읽음
 migrate:
@@ -84,14 +109,17 @@ migrate:
     repository: ghcr.io/bot-loop/migrate
     tag: ""
   databases:
+    # caSecretName: 서버 인증서의 Secret. Job에는 ca.crt만 붙임
     runtime:
       host: runtime-pg-rw
       user: runtime
       secretName: runtime-pg-app
+      caSecretName: runtime-pg-server-tls
     ontology:
       host: ontology-pg-rw
       user: ontology
       secretName: ontology-pg-app
+      caSecretName: ontology-pg-server-tls
   # <서비스 하위 차트의 키>: {database: runtime}
   services: {}
 
@@ -119,6 +147,9 @@ tls:
       usages: [server auth]
     langfuse-pg-server-tls:
       dnsNames: [langfuse-pg-rw, langfuse-pg-r, langfuse-pg-ro]
+      usages: [server auth]
+    pgbouncer-tls:
+      dnsNames: [pgbouncer]
       usages: [server auth]
 
 ingress:

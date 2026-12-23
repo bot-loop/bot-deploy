@@ -22,16 +22,22 @@ spec:
             - {name: PGPORT, value: "5432"}
             - {name: PGDATABASE, value: runtime}
             - {name: PGUSER, value: runtime}
-            - {name: PGSSLMODE, value: prefer}
+            - {name: PGSSLMODE, value: verify-full}
+            - {name: PGSSLROOTCERT, value: /run/postgres-ca/ca.crt}
           readinessProbe:
             exec: {command: [/example, health]}
             periodSeconds: 2
             timeoutSeconds: 5
           volumeMounts:
             - {name: password, mountPath: /run/secrets, readOnly: true}
+            - {name: postgres-ca, mountPath: /run/postgres-ca, readOnly: true}
       volumes:
         - name: password
           secret:
             secretName: runtime-pg-app
             defaultMode: 0440
             items: [{key: password, path: example-password}]
+        - name: postgres-ca
+          secret:
+            secretName: runtime-pg-server-tls
+            items: [{key: ca.crt, path: ca.crt}]

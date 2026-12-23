@@ -34,6 +34,7 @@ spec:
           env:
             - {name: PG_ROLE, value: runtime}
             - {name: PG_DATABASES, value: runtime}
+            - {name: PG_SERVICE_ROLES, value: ""}
             - {name: PG_INIT, value: allow}
             - {name: PG_PEER, value: none}
             - {name: POSTGRES_BACKUP_ENDPOINT_URL, value: none}

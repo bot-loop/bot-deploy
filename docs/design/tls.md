@@ -20,6 +20,7 @@
 | `temporal-frontend-tls` | `temporal-frontend` | 서버, 클라이언트 | Temporal frontend, admin-tools |
 | `temporal-web-tls` | `temporal-web` | 클라이언트 | Temporal UI |
 | `<클러스터>-pg-server-tls` | `<클러스터>-pg-rw`, `-r`, `-ro` | 서버 | CNPG `Cluster` 넷(`runtime`, `ontology`, `temporal`, `langfuse`). `temporal`의 CA는 Temporal 서버와 스키마 Job도 읽음 |
+| `pgbouncer-tls` | `pgbouncer` | 서버 | Compose의 PgBouncer. 쿠버네티스의 `Pooler`는 #25 |
 
 - SAN: 접속 이름마다 `<이름>`, `<이름>.<네임스페이스>`, `.svc`, `.svc.cluster.local`
 - 키: ECDSA P-256. 갱신 때마다 새 키

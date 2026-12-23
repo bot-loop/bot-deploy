@@ -157,8 +157,10 @@ def ddl_and_role_are_audited():
 
 def action_audit_role_cannot_log_in():
     for target, docs in DOCS.items():
-        role = docs["DatabaseRole", "ontology-pg-action-audit"]["spec"]
-        same(role, {"cluster": {"name": "ontology-pg"}, "name": "action_audit", "login": False}, target)
+        role = docs["DatabaseRole", "action-audit"]["spec"]
+        same([role["cluster"]["name"], role["name"], role["login"]], ["ontology-pg", "action_audit", False], target)
+        members = [n for (k, n), d in docs.items() if k == "DatabaseRole" and "action_audit" in d["spec"].get("inRoles", [])]
+        same(members, [], f"{target} action_audit의 구성원")
 
 
 def temporal_verifies_database_certificate():
@@ -326,7 +328,7 @@ create_cluster() {
 install() {
   helm template bot-platform "$chart" -n "$ns" -f values-local.yaml --set postgres.clusters.ontology.instances=3 \
     --set postgres.clusters.ontology.resources.requests.memory=256Mi |
-    yq 'select((.metadata.name | test("^(ontology-pg|pg-selfsigned|pg-audit|opensearch-cluster-master)")) and
+    yq 'select((.metadata.name | test("^(ontology-|action-audit$|pg-selfsigned|pg-audit|opensearch-cluster-master)")) and
       .kind != "NetworkPolicy" and .kind != "ScheduledBackup") |
       del(select(.kind == "Cluster") | .spec.plugins, select(.kind == "Cluster") | .spec.backup)' >"$tmp/install.yaml" || return 1
   printf 'Aa1-%s' "$(openssl rand -hex 16)" >"$tmp/password"
@@ -334,7 +336,7 @@ install() {
   wait_until 60 "리소스 적용" k apply -f "$tmp/install.yaml" || return 1
   k wait "cluster/$pg" --for=condition=Ready --timeout=600s || return 1
   wait_until 300 "대기 서버 둘" sql_is "SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming'" 2 || return 1
-  k wait databaserole/ontology-pg-action-audit --for=jsonpath='{.status.applied}'=true --timeout=60s || return 1
+  k wait databaserole --all --for=jsonpath='{.status.applied}'=true --timeout=180s || return 1
   k apply -f - >/dev/null <<YAML || return 1
 apiVersion: v1
 kind: Pod
@@ -425,18 +427,20 @@ passwords_are_not_logged() {
 }
 
 action_records_are_audited() {
-  client sslmode=require "CREATE TABLE action_probe (id int); CREATE TABLE other_probe (id int);
-    GRANT INSERT, UPDATE, DELETE ON action_probe TO action_audit" || return 1
+  client sslmode=require "CREATE TABLE outcome (id int); CREATE TABLE other_probe (id int)" || return 1
+  # 마이그레이션 Job이 하는 일
+  k exec -i "$(primary)" -c postgres -- psql -Xq1 -v ON_ERROR_STOP=1 -d "$db" -c "SET ROLE $db" -f - \
+    <"sql/roles/$db.sql" || return 1
   client sslmode=require "INSERT INTO other_probe VALUES (1)" || return 1
-  client sslmode=require "INSERT INTO action_probe VALUES (1)" &&
-    client sslmode=require "UPDATE action_probe SET id = 2" || return 1
+  client sslmode=require "INSERT INTO outcome VALUES (1)" &&
+    client sslmode=require "UPDATE outcome SET id = 2" || return 1
   wait_until 30 "UPDATE의 객체 감사 기록" audited \
-    '.audit_type == "OBJECT" and .class == "WRITE" and .command == "UPDATE" and .object_name == "public.action_probe"' ||
+    '.audit_type == "OBJECT" and .class == "WRITE" and .command == "UPDATE" and .object_name == "public.outcome"' ||
     { tail -n 5 "$tmp/audit"; return 1; }
-  audited '.audit_type == "OBJECT" and .command == "INSERT" and .object_name == "public.action_probe"' ||
+  audited '.audit_type == "OBJECT" and .command == "INSERT" and .object_name == "public.outcome"' ||
     { echo "INSERT의 기록이 없음"; return 1; }
   if audited '.command == "INSERT" and .object_name == "public.other_probe"'; then
-    echo "GRANT하지 않은 표의 쓰기가 기록됨"
+    echo "액션 기록이 아닌 표의 쓰기가 기록됨"
     return 1
   fi
 }
@@ -499,8 +503,8 @@ compose_starts() {
   local/secrets.sh files --env "$work/dotenv" --out "$work/secrets" >/dev/null &&
     compose/tls/certs.sh issue "$work/secrets" >/dev/null || return 1
   # secrets-owner가 소유자를 바꾸면 호스트에서 읽지 못함
-  cp "$work/secrets/temporal-pg-app/password" "$tmp/temporal-password" || return 1
-  dc up -d --wait --wait-timeout 300 --quiet-pull --pull "$pull" ontology-pg temporal >"$tmp/up" 2>&1 ||
+  cp -R "$work/secrets" "$tmp/secrets" || return 1
+  dc up -d --wait --wait-timeout 300 --quiet-pull --pull "$pull" temporal langfuse-pg >"$tmp/up" 2>&1 ||
     { cat "$tmp/up"; dc logs --tail 40; return 1; }
 }
 
@@ -509,23 +513,17 @@ compose_temporal_uses_tls() {
     JOIN pg_stat_activity USING (pid) WHERE usename = 'temporal'")" = t ] || { echo "TLS가 아닌 Temporal 접속"; return 1; }
 }
 
-temporal_psql() {
-  dc exec -T -e PGPASSWORD="$(cat "$tmp/temporal-password")" -e PGSSLROOTCERT=/run/secrets/pg-tls-ca \
-    temporal-pg psql -XAtq -d "host=temporal-pg-rw dbname=temporal user=temporal sslmode=$1" -c 'SELECT 1'
+# runtime-pg와 ontology-pg는 tests/roles.sh가 봄
+compose_plaintext_is_refused() {
+  local name
+  for name in temporal langfuse; do
+    dc_client "$name" verify-full >/dev/null && refused "no encryption" dc_client "$name" disable || return 1
+  done
 }
-compose_temporal_refuses_plaintext() {
-  temporal_psql verify-full >/dev/null || return 1
-  refused "no encryption" temporal_psql disable
+dc_client() {
+  dc exec -T -e PGPASSWORD="$(cat "$tmp/secrets/$1-pg-app/password")" -e PGSSLROOTCERT=/run/secrets/pg-tls-ca "$1-pg" \
+    psql -XAtq -d "host=$1-pg-rw dbname=$1 user=$1 sslmode=$2" -c 'SELECT 1'
 }
-
-compose_action_records_are_audited() {
-  dc_sql ontology-pg ontology "CREATE TABLE action_probe (id int);
-    GRANT INSERT, UPDATE, DELETE ON action_probe TO action_audit; INSERT INTO action_probe VALUES (1)" || return 1
-  wait_until 10 "INSERT의 객체 감사 기록" compose_logged 'AUDIT: OBJECT,.*,WRITE,INSERT,TABLE,public.action_probe' &&
-    compose_logged 'AUDIT: SESSION,.*,DDL,CREATE TABLE,TABLE,public.action_probe' ||
-    { grep AUDIT "$tmp/log" | tail -n 5; return 1; }
-}
-compose_logged() { dc logs --no-log-prefix ontology-pg >"$tmp/log" 2>&1 && grep -q "$1" "$tmp/log"; }
 
 diagnose() {
   echo "--- 진단"
@@ -555,7 +553,7 @@ fi
 for t in create_cluster install plaintext_connection_is_refused replication_uses_cert_manager_certificate \
   replication_refuses_other_ca ddl_is_audited passwords_are_not_logged action_records_are_audited \
   audit_log_reaches_opensearch audit_log_survives_outage \
-  compose_starts compose_temporal_uses_tls compose_temporal_refuses_plaintext compose_action_records_are_audited; do
+  compose_starts compose_temporal_uses_tls compose_plaintext_is_refused; do
   step "$t"
 done
 echo "${run}개 실행, 0개 실패"

@@ -1,13 +1,4 @@
-# 이 역할에 GRANT한 표의 쓰기만 객체 감사 대상이 됨. 표를 만드는 마이그레이션이 GRANT함(docs/design/postgres.md 「보안」)
+{{- /* 이 역할에 GRANT한 표의 쓰기만 객체 감사 대상이 됨. GRANT는 sql/roles/ontology.sql(docs/design/postgres.md 「감사 로그」) */ -}}
 {{- if .Values.tags.data }}
-apiVersion: postgresql.cnpg.io/v1
-kind: DatabaseRole
-metadata:
-  name: ontology-pg-action-audit
-  namespace: {{ .Release.Namespace }}
-spec:
-  cluster:
-    name: ontology-pg
-  name: action_audit
-  login: false
+{{- include "bot-platform.database-role" (dict "cluster" "ontology" "namespace" .Release.Namespace "role" "action_audit" "login" false) }}
 {{- end }}

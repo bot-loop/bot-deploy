@@ -6,6 +6,7 @@
   "properties": {
     "PG_ROLE": {"type": "string", "pattern": "^[a-z]+$", "x-only": "compose", "x-why": "Compose 진입 스크립트가 읽음. CNPG는 Cluster 정의로 받음"},
     "PG_DATABASES": {"type": "string", "pattern": "^[a-z_]+( [a-z_]+)*$", "x-only": "compose", "x-why": "Compose 진입 스크립트가 읽음. CNPG는 Cluster 정의로 받음"},
+    "PG_SERVICE_ROLES": {"type": "string", "pattern": "^([a-z0-9_]+(,[a-z0-9_]+)*)?$", "x-only": "compose", "x-why": "Compose 진입 스크립트가 pg_hba.conf를 만들 때 씀. CNPG는 역할을 DatabaseRole로 받음"},
     "PG_INIT": {"type": "string", "enum": ["allow", "deny", "standby", "restore"], "x-only": "compose", "x-why": "Compose 진입 스크립트가 읽음. CNPG는 Cluster 정의로 받음"},
     "PG_PEER": {"type": "string", "pattern": "^[a-z0-9.-]+$", "x-only": "compose", "x-why": "Compose 진입 스크립트가 읽음. CNPG는 Cluster 정의로 받음"},
     "POSTGRES_BACKUP_ENDPOINT_URL": {"type": "string", "pattern": "^(none|https?://[a-z0-9.-]+(:[0-9]+)?)$", "x-only": "compose", "x-why": "Compose 진입 스크립트가 읽음. CNPG는 Cluster 정의로 받음"},

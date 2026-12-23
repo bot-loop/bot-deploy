@@ -15,7 +15,7 @@
 
 | 항목 | 맡는 이슈 |
 |---|---|
-| 서비스별 로그인 역할, 표·열 권한, `sslmode=verify-full` | #24 |
+| 서비스별 로그인 역할, 표·열 권한, `sslmode=verify-full` | #24. [역할과 비상 접속](../roles.md) |
 | Temporal과 Langfuse의 스키마. 각 제품의 도구가 적용 | #32, #13 |
 | 서비스 이미지와 차트, 서비스 저장소의 CI | 서비스 저장소. 아래 「서비스 저장소가 할 일」 |
 | 정의 차이에서 SQL 초안 만들기 | bot-loop/ontology#8 |
@@ -36,8 +36,8 @@
 ### 마이그레이션 역할은 DB 소유자
 
 - `runtime` DB는 `runtime`, `ontology` DB는 `ontology`가 적용. 두 역할은 superuser가 아님. C에서는 `compose/postgres/entrypoint.sh`가 이미 만들고 A에서는 CNPG가 `Cluster`(#19)의 `initdb.owner`로 만듦
-- 서비스는 이 역할로 접속하지 않음. 서비스별 로그인 역할은 #24가 만들고, PgBouncer 사용자 목록도 그때 바뀜. #24가 끝나기 전에는 봇 서비스를 사내에 배포하지 않음
-- `runtime-pg-app`, `ontology-pg-app` Secret을 그대로 써서 새 비밀값이 없음. #24가 역할 이름을 바꾸면(예: `ontology_migrator`) 값 파일의 `migrate.databases`만 고침
+- 서비스는 이 역할로 접속하지 않음. 서비스별 로그인 역할과 권한은 [역할과 비상 접속](../roles.md)
+- `runtime-pg-app`, `ontology-pg-app` Secret을 그대로 써서 새 비밀값이 없음. ontology 저장소의 `ontology_migrator`는 이 `ontology`를 가리킴
 - PgBouncer를 거치지 않고 `<클러스터>-rw`에 직접 연결. 세션 잠금(advisory lock)을 쓰기 때문
 
 ### 깨지는 변경은 SQL 문장 대신 카탈로그로 판정
@@ -99,7 +99,7 @@
 - 폴더에는 `NNNN_이름.sql`만 둠. 이름은 영문 소문자, 숫자, 밑줄. 번호는 `0001`부터 빠짐없이 이어짐
 - 한 번 배포한 파일은 고치거나 지우거나 이름을 바꾸지 않음
 - 파일 하나가 트랜잭션 하나. `BEGIN`, `COMMIT`과 psql 명령(`\...`)은 쓰지 않음
-- 표 이름에 스키마를 적지 않으면 `public`. 파일에 역할 이름을 적는 `GRANT`는 #24가 정한 이름만 씀
+- 표 이름에 스키마를 적지 않으면 `public`. 파일에 역할 이름을 적는 `GRANT`는 [역할 목록](../roles.md#역할)의 이름만 씀
 - 지시문은 첫 SQL보다 앞의 주석 줄에 적음
 
 | 지시문 | 뜻 |
@@ -139,10 +139,10 @@ ALTER TABLE proposals DROP COLUMN reason;
 | `MIGRATE_SERVICE` | 서비스 이름. 적용 기록의 구분자라 바꾸지 않음 |
 | `MIGRATE_RELEASE` | 서비스 이미지 문자열(`repository:tag@digest`). 앞 배포인지 가르는 값 |
 | `MIGRATE_PASSWORD_FILE` | 비밀번호 파일의 경로 |
-| `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGSSLMODE` | libpq와 같은 뜻 |
+| `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGSSLMODE`, `PGSSLROOTCERT` | libpq와 같은 뜻 |
 
-- `PGSSLMODE`는 두 대상 모두 `prefer`. Compose의 Postgres는 TLS를 받지만 앱 접속에 강제하지 않음(#28). #24가 `verify-full`과 `PGSSLROOTCERT`로 바꿈
-- 위 여덟 개 중 하나라도 비면 접속하기 전에 2로 끝남. `PGPASSWORD`와 `PGOPTIONS`는 쓰지 않음
+- `PGSSLMODE`는 `verify-full`만 받음. 다른 값이면 접속하기 전에 2로 끝남
+- 위 아홉 개 중 하나라도 비면 접속하기 전에 2로 끝남. `PGPASSWORD`와 `PGOPTIONS`는 쓰지 않음
 
 ### `up`의 순서
 
@@ -153,6 +153,7 @@ ALTER TABLE proposals DROP COLUMN reason;
 5. 기록과 비교. 이름이나 체크섬이 다른 파일이 있으면 실패
 6. 남은 축소 파일의 `after` 조건을 모두 확인. 어기면 아무것도 적용하지 않고 실패
 7. 파일마다 한 트랜잭션에서 표·열 목록 → SQL → 표·열 목록 비교 → 기록 추가 → 커밋. 실패하면 거기서 멈추고 앞 파일은 적용된 채로 남음
+8. 서비스 역할의 권한을 한 트랜잭션에서 다시 맞춤([권한을 주는 곳](../roles.md#권한을-주는-곳)). 남은 파일이 없어도 실행
 
 - 종료 신호를 받으면 서버에 취소 요청을 보냄(pgx의 `CancelRequestContextWatcherHandler`). 연결만 끊으면 서버의 문장이 상한까지 계속 돌고 다음 실행이 그동안 기다림(시제품에서 19초)
 - 이미지보다 앞선 번호가 기록에 있으면 그 수를 로그에 적고 성공. 서비스를 이전 이미지로 되돌릴 때 막지 않기 위함
@@ -214,10 +215,12 @@ migrate:
       host: runtime-pg-rw
       user: runtime
       secretName: runtime-pg-app
+      caSecretName: runtime-pg-server-tls
     ontology:
       host: ontology-pg-rw
       user: ontology
       secretName: ontology-pg-app
+      caSecretName: ontology-pg-server-tls
   # <서비스 하위 차트의 키>: {database: runtime}
   services: {}
 ```
@@ -282,10 +285,12 @@ spec:
             - {name: PGPORT, value: "5432"}
             - {name: PGDATABASE, value: {{ $m.database }}}
             - {name: PGUSER, value: {{ $db.user }}}
-            - {name: PGSSLMODE, value: prefer}
+            - {name: PGSSLMODE, value: verify-full}
+            - {name: PGSSLROOTCERT, value: /run/postgres-ca/ca.crt}
           volumeMounts:
             - {name: bin, mountPath: /opt/bot-migrate, readOnly: true}
             - {name: password, mountPath: /run/secrets, readOnly: true}
+            - {name: postgres-ca, mountPath: /run/postgres-ca, readOnly: true}
       volumes:
         - name: bin
           emptyDir: {sizeLimit: 64Mi}
@@ -294,6 +299,10 @@ spec:
             secretName: {{ $db.secretName }}
             defaultMode: 0440
             items: [{key: password, path: migrate-password}]
+        - name: postgres-ca
+          secret:
+            secretName: {{ $db.caSecretName }}
+            items: [{key: ca.crt, path: ca.crt}]
 {{- end }}
 {{- end }}
 ```
@@ -334,7 +343,8 @@ services:
     environment:
       MIGRATE_PASSWORD_FILE: /run/secrets/migrate-password
       PGPORT: "5432"
-      PGSSLMODE: prefer
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/secrets/postgres-ca
     volumes: [migrate-bin:/opt/bot-migrate:ro]
     networks: [data]
     deploy: {resources: {limits: {cpus: "0.25", memory: 64M, pids: 32}}}
@@ -356,10 +366,12 @@ services:
       PGHOST: runtime-pg-rw
       PGDATABASE: runtime
       PGUSER: runtime
-    secrets: [{source: runtime-pg-app-password, target: migrate-password}]
+    secrets:
+      - {source: runtime-pg-app-password, target: migrate-password}
+      - {source: runtime-pg-server-tls-ca, target: postgres-ca}
     depends_on:
       migrate-install: {condition: service_completed_successfully}
-      runtime-pg: {condition: service_healthy}
+      runtime-pg-roles: {condition: service_completed_successfully}
 volumes:
   migrate-bin:
 ```
@@ -607,7 +619,7 @@ go run ./tools/values-diff
 클러스터와 레지스트리가 필요한 것
 
 - Argo CD의 `PreSync` 대응과 실패 뒤 재시도. 문서로만 확인하고 적용해 보지 못함
-- CNPG가 띄운 Postgres에 `PGSSLMODE=prefer`로 붙는 것과 `runtime-pg-app` Secret의 키. kind 테스트의 Postgres는 Compose와 같은 시작 스크립트로 띄운 것이고 `Cluster` 정의와는 이름만 대조함. kind 스모크(#5)에서 확인
+- CNPG가 띄운 Postgres에 마이그레이션 Job이 붙는 것과 `runtime-pg-app` Secret의 키. kind 테스트의 Postgres는 Compose와 같은 시작 스크립트로 띄운 것이고 `Cluster` 정의와는 이름만 대조함. kind 스모크(#5)에서 확인
 - 이미지 발행 워크플로. `main`에 병합된 뒤 처음 돎. [미확인] 이 조직에서 `GITHUB_TOKEN`의 `packages: write`만으로 새 GHCR 패키지가 만들어지는지
 
 운영에서 정할 것

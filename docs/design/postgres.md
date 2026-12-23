@@ -191,10 +191,10 @@
 
 ## 보안
 
-- 연결: `hostssl`만 허용, `scram-sha-256`, 클라이언트 `sslmode=verify-full`. C는 복제와 `temporal-pg`의 앱 접속이 `hostssl`이고, 나머지 앱 접속은 클라이언트 설정과 함께 #24에서 바꿈. Temporal은 두 대상 모두 `verify-full`로 접속. 인증서 유효 90일, 만료 14일 전 경보
-- 역할: 서비스마다 로그인 역할 하나, 객체·열 단위 `GRANT`. DDL은 마이그레이션 역할만. 마이그레이션 역할은 DB 소유자(`runtime`, `ontology`)이고 superuser가 아니며 서비스는 이 역할로 접속하지 않는다([마이그레이션 계약](tasks/dp-migrate.md)). 액션 기록 표는 어떤 서비스 역할에도 `UPDATE`, `DELETE`를 주지 않는다
+- 연결: `hostssl`만 허용, `scram-sha-256`, 클라이언트 `sslmode=verify-full`. 두 대상의 네 클러스터 모두 평문을 거부함. Temporal도 `verify-full`로 접속. 인증서 유효 90일, 만료 14일 전 경보
+- 역할: 서비스마다 로그인 역할 하나, 객체·열 단위 `GRANT`. DDL은 마이그레이션 역할만. 마이그레이션 역할은 DB 소유자(`runtime`, `ontology`)이고 superuser가 아니며 서비스는 이 역할로 접속하지 않는다([마이그레이션 계약](tasks/dp-migrate.md)). 액션 기록 표는 어떤 서비스 역할에도 `UPDATE`, `DELETE`를 주지 않는다. 역할 목록과 권한은 [역할과 비상 접속](roles.md)
 - 감사: pgAudit `pgaudit.log = 'ddl, role'`, 액션 기록 표는 객체 감사. 로그는 DB 서버 밖으로 보내 13개월 보관한다([감사 로그](#감사-로그))
-- 비상 접속: 시간 제한 역할을 두 사람 승인으로 발급하고 세션을 기록한다
+- 비상 접속: 시간 제한 역할을 두 사람 승인으로 발급하고 세션을 기록한다([절차](roles.md#비상-접속))
 - 비밀값: A는 Secret, C는 권한 0600 파일을 읽기 전용으로 붙인다
 
 ### CloudNativePG의 인증서와 접속 규칙
@@ -215,11 +215,7 @@
 ### 감사 로그
 
 - 비밀번호: 역할과 사용자 매핑 구문은 pgAudit이 `password` 뒤를 `<REDACTED>`로 바꿈. 접속 문자열을 받는 `CREATE SUBSCRIPTION` 같은 구문은 가리지 않으므로 비밀번호를 구문에 적지 않음
-- 액션 기록 표: `ontology`의 로그인할 수 없는 역할 `action_audit`이 `pgaudit.role`. 표를 만드는 마이그레이션이 다음 구문을 함께 실행해야 그 표의 쓰기가 남음. Compose의 `ontology-pg`에도 같은 역할이 있음
-
-```sql
-GRANT INSERT, UPDATE, DELETE ON <표> TO action_audit;
-```
+- 액션 기록 표: `ontology`의 로그인할 수 없는 역할 `action_audit`이 `pgaudit.role`. `sql/roles/ontology.sql`이 배포마다 액션 기록 표 다섯에 `INSERT`, `UPDATE`, `DELETE`를 이 역할에 주고, pgAudit은 그 표의 쓰기를 누가 했든 남김. `TRUNCATE`는 객체 감사 대상이 아니고 서비스 역할에는 권한이 없음
 
 - 수집: 노드마다 `pg-audit` 파드(OpenTelemetry Collector)가 `/var/log/pods`에서 Postgres 로그의 pgAudit 기록만 골라 OpenSearch의 월별 색인 `pg-audit-YYYY.MM`(UTC)에 넣음
 - 보관: 월별 색인을 만든 지 428일 뒤 삭제. 월말 기록도 13개월(최대 397일)을 채우도록 31일을 더함

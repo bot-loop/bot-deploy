@@ -15,15 +15,13 @@ wal=$root/wal/pg_wal
 sock=/var/run/postgresql
 
 write_hba() {
-  # Temporal은 TLS로만 접속함(compose/data.yaml). 나머지 앱 접속은 #24
-  case $PG_ROLE in
-    temporal) connection=hostssl ;;
-    *) connection=host ;;
-  esac
   {
     echo 'local all postgres peer'
     for db in $PG_DATABASES; do
-      echo "$connection $db $PG_ROLE samenet scram-sha-256"
+      echo "hostssl $db $PG_ROLE samenet scram-sha-256"
+      [ -z "$PG_SERVICE_ROLES" ] || echo "hostssl $db $PG_SERVICE_ROLES samenet scram-sha-256"
+      # sql/roles/emergency.sh가 시간 제한을 걸어 만드는 역할
+      echo "hostssl $db /^emergency_ samenet scram-sha-256"
     done
     [ "$PG_PEER" = none ] || echo 'hostssl replication standby samenet scram-sha-256'
   } >"$1/pg_hba.conf"
@@ -38,6 +36,7 @@ serve() {
   if [ "$PG_PEER" != none ]; then
     set -- -c "primary_conninfo=$peer" -c wal_keep_size=1GB "$@"
   fi
+  # 역할은 sql/roles/create/ontology.sql이 만듦
   if [ "$PG_ROLE" = ontology ]; then
     set -- -c pgaudit.role=action_audit "$@"
   fi
@@ -68,10 +67,6 @@ CREATE TABLE ops.heartbeat (one boolean PRIMARY KEY DEFAULT true CHECK (one), at
 INSERT INTO ops.heartbeat (at) VALUES (clock_timestamp());
 SQL
   unset PG_APP_PASSWORD PG_STANDBY_PASSWORD
-  # 이 역할에 GRANT한 표의 쓰기만 객체 감사 대상이 됨(docs/design/postgres.md 「보안」)
-  if [ "$PG_ROLE" = ontology ]; then
-    as_postgres psql -v ON_ERROR_STOP=1 -d postgres -c 'CREATE ROLE action_audit NOLOGIN'
-  fi
   for db in $PG_DATABASES; do
     as_postgres psql -v ON_ERROR_STOP=1 -v role="$PG_ROLE" -v db="$db" -d postgres <<'SQL'
 CREATE DATABASE :"db" OWNER :"role";
