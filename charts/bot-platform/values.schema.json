@@ -280,6 +280,7 @@
                 "persistence"
               ],
               "properties": {
+                "tls": false,
                 "persistence": {
                   "type": "object",
                   "required": [

@@ -209,6 +209,7 @@ temporal:
   - `ingress.trustedProxies`, `ingress.allow.*`: `cidrs`. 하나 이상의 `<주소>/<1 이상의 길이>`나 `<이름>.invalid`. 전체를 여는 `/0`은 거부
   - `tls`, `ingress`, `oidc.groups`의 나머지와 `postgres.storageClass`, `postgres.backup.bucket`: `name`
   - `temporal.server.tls.{internode,frontend}`: `enabled`와 `requireClientAuth`가 `const: true`, `secretName`과 `serverName` 필수. `temporal.web.tls`: `enabled`와 `enableHostVerification`이 `const: true`, 나머지는 같음
+  - `temporal.server.config.tls`: 값과 관계없이 거부. 하위 차트가 `temporal.server.tls`로 만든 설정 위에 이 값을 덮어쓰므로 `requireClientAuth: false`가 위 `const`를 거치지 않음
   - `emptyPlaintext`를 쓰는 `langfuse` 아래 19곳: `langfuse.salt.value`, `langfuse.encryptionKey.value`, `langfuse.nextauth.secret.value`, `langfuse.licenseKey.value`, `langfuse.smtp.connectionUrl`, `postgresql.auth.password`, `postgresql.directUrl`, `postgresql.shadowDatabaseUrl`, `redis.auth.password`, `clickhouse.auth.password`, `s3.auth.rootPassword`, `s3.accessKeyId.value`, `s3.secretAccessKey.value`, `s3Upload`를 쓰는 `s3.eventUpload`·`s3.mediaUpload`·`s3.batchExport`의 `accessKeyId.value`와 `secretAccessKey.value`
 
 ### 자리표시자 검사(`templates/_helpers.tpl`)
@@ -306,6 +307,7 @@ pending:
 | `schema_rejects_plaintext_secret` | 위 19곳에 값을 주면 19곳 모두 거부 |
 | `schema_rejects_proxy_credentials` | 프록시 URL의 `@` 거부 |
 | `schema_rejects_mtls_off` | 불리언 여섯 개를 `false`로 주면 모두 거부 |
+| `schema_rejects_raw_temporal_tls` | `temporal.server.config.tls`에 끄는 값, 켜는 값, 빈 객체를 하나씩 주면 모두 거부 |
 | `schema_rejects_two_instances` | `instances: 2` 거부 |
 | `schema_rejects_unknown_platform_key` | 새 객체 11곳(`postgres`, `postgres.clusters`, `postgres.clusters.runtime`, `postgres.backup`, `tls`, `ingress`, `ingress.hosts`, `ingress.allow`, `egress`, `oidc`, `oidc.groups`)의 모르는 키 거부 |
 | `private_values_ignored` | `git check-ignore`가 `values-company.private.yaml`을 무시 대상으로 답함 |
@@ -329,6 +331,7 @@ pending:
 | 회사 값 금지 | `ingress.hosts.webhook`에 `.invalid`가 아닌 주소 | `company_placeholders_match_site_fixture` |
 | 자리표시자 검사 | 템플릿의 `fail` 삭제 | `company_without_site_values_rejected` |
 | mTLS 강제 | `requireClientAuth`의 `const` 삭제 | `schema_rejects_mtls_off` |
+| mTLS 강제(직접 지정) | `temporal.server.config`의 `tls: false` 삭제 | `schema_rejects_raw_temporal_tls` |
 | 인스턴스 수 | `instances.enum` 삭제 | `schema_rejects_two_instances` |
 | 플랫폼 키 오타 | `oidc`의 `additionalProperties` 삭제 | `schema_rejects_unknown_platform_key` |
 | 하위 차트 키 오타 | 두 오버레이에 `temporal.server.histroy.replicaCount` 추가 | `overlay_keys_take_effect` |
