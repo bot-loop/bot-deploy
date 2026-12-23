@@ -1,0 +1,51 @@
+{{- /* CNPG의 cnpg_pg_replication_lag는 다시 뜬 뒤 WAL을 하나도 재생하지 못하면 0이라 쓰지 않음 */ -}}
+{{- if and .Values.tags.data .Values.postgres.replica.peer }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-heartbeat-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    cnpg.io/reload: ""
+data:
+  queries: |
+    pg_heartbeat:
+      query: SELECT pg_catalog.date_part('epoch', pg_catalog.clock_timestamp() - at) AS age_seconds FROM ops.heartbeat
+      target_databases: [postgres]
+      metrics:
+        - age_seconds:
+            usage: GAUGE
+            description: 마지막으로 재생한 heartbeat의 나이. 대기 데이터센터에서는 지금 전환하면 잃는 구간
+{{- end }}
+{{- if and .Values.tags.data (include "bot-platform.standby" .) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bot-platform-postgres-replica-alerts
+  namespace: {{ .Release.Namespace }}
+data:
+  postgres-replica.rules.yaml: |
+    groups:
+      - name: bot-platform-postgres-replica
+        rules:
+          {{- range $key, $_ := .Values.postgres.clusters }}
+          {{- $age := printf "cnpg_pg_heartbeat_age_seconds{namespace=%q,pod=~\"%s-pg-[0-9]+\"}" $.Release.Namespace $key }}
+          - alert: PostgresReplicaClusterStale
+            expr: min({{ $age }}) > 300
+            labels:
+              severity: page
+              cluster: {{ $key }}-pg
+            annotations:
+              summary: '{{ $key }}-pg의 대기 데이터센터가 5분 넘게 뒤처짐. 지금 전환하면 RPO 5분을 넘겨 잃음'
+          # 파드가 없거나 지표 질의가 실패하면 위 규칙은 울리지 않음
+          - alert: PostgresReplicaClusterAgeMissing
+            expr: absent({{ $age }})
+            for: 5m
+            labels:
+              severity: page
+              cluster: {{ $key }}-pg
+            annotations:
+              summary: '{{ $key }}-pg의 대기 데이터센터에서 지연을 5분 동안 재지 못함'
+          {{- end }}
+{{- end }}
