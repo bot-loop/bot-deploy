@@ -1,0 +1,33 @@
+{{- /* 이미지가 바뀌면 바로 업그레이드가 시작되므로 백업을 확인하는 스크립트만 바꿀 수 있게 함. 쿠버네티스 1.30부터 */ -}}
+{{- if .Values.tags.data }}
+{{- $name := printf "%s-postgres-image" .Release.Name }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [postgresql.cnpg.io]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [clusters]
+  validations:
+    - expression: >-
+        object.spec.?imageName == oldObject.spec.?imageName ||
+        object.metadata.?annotations[?'bot-platform/postgres-image'] == object.spec.?imageName
+      message: Postgres 이미지는 docs/runbooks/postgres-upgrade.sh로 먼저 올린 뒤 매니페스트를 적용함
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}
+{{- end }}

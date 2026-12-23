@@ -82,7 +82,7 @@
 | `langfuse` | 없음 | `2.4.1` | `https://langfuse.github.io/langfuse-k8s` | `data` | `b199fb7bffdd3ad875cbd5b68c045213ecd37031c1697816fc9cf5020c0f3c67` |
 | `opensearch` | 없음 | `3.11.0` | `https://opensearch-project.github.io/helm-charts` | `data` | `ea0330deb142151c9a6378edb2e63bfdbc351b01fc62ac6d0fd1bdb2ddb9fb5d` |
 
-- `Chart.yaml`: `apiVersion: v2`, `name: bot-platform`, `type: application`, `version: 0.1.0`, `kubeVersion: ">=1.30.0-0"`(승격을 막는 `ValidatingAdmissionPolicy`의 요구. CNPG 차트는 1.29)
+- `Chart.yaml`: `apiVersion: v2`, `name: bot-platform`, `type: application`, `version: 0.1.0`, `kubeVersion: ">=1.30.0-0"`(승격과 이미지 변경을 막는 `ValidatingAdmissionPolicy` v1의 요구. CNPG 차트는 1.29)
 - 버전은 범위(`^`, `~`, `x`) 없이 정확히 적음
 - `Chart.lock`을 커밋하고 `charts/bot-platform/charts/`는 `.gitignore`에 넣음
 - `Chart.lock`은 버전 목록만 고정하고 압축 파일 내용은 고정하지 않음. 내용은 `versions.yaml`의 `sha256`으로 대조

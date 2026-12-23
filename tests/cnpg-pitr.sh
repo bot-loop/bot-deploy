@@ -29,6 +29,9 @@ while read -r name version; do
     { echo "helm dependency build $chart 먼저 실행" >&2; exit 2; }
 done < <(yq '.dependencies[] | .name + " " + .version' "$chart/Chart.yaml")
 
+# 저장소 안의 폴더 이름은 클러스터 이름과 메이저 버전
+server=$pg-$(yq '.platform.postgres | sub("\..*", "")' versions.yaml)
+
 tmp=$(mktemp -d)
 kind_name=
 cleanup() {
@@ -42,7 +45,7 @@ trap 'exit 130' INT TERM
 . tests/lib/cnpg-backup.sh
 
 render_checks() {
-  PYTHONUTF8=1 python3 - <<'PY'
+  MAJOR=${server##*-} PYTHONUTF8=1 python3 - <<'PY'
 import json
 import os
 import subprocess
@@ -55,6 +58,7 @@ TARGETS = {
 }
 NAMES = ["langfuse-pg", "ontology-pg", "runtime-pg", "temporal-pg"]
 PLUGIN = "barman-cloud.cloudnative-pg.io"
+MAJOR = os.environ["MAJOR"]
 
 
 def same(got, want, where):
@@ -83,9 +87,9 @@ def every():
 
 
 def wal_goes_through_plugin_only():
-    for where, _, spec in every():
-        same(spec["plugins"], [{"name": PLUGIN, "isWALArchiver": True,
-                                "parameters": {"barmanObjectName": "postgres-backup"}}], where)
+    for where, name, spec in every():
+        same(spec["plugins"], [{"name": PLUGIN, "isWALArchiver": True, "parameters": {
+            "barmanObjectName": "postgres-backup", "serverName": f"{name}-{MAJOR}"}}], where)
         same(spec["postgresql"]["parameters"]["archive_timeout"], "60s", where)
         # 내장 barmanObjectStore는 1.32에서 빠짐
         same(sorted(spec["backup"]), ["volumeSnapshot"], where)
@@ -172,7 +176,7 @@ def restore_manifest_reads_the_original_archive():
         same(s["bootstrap"], {"recovery": {"source": "origin", "database": db, "owner": db,
                                            "recoveryTarget": {"targetTime": "2026-12-23 09:41:00+09:00"}}}, where)
         same(s["externalClusters"], [{"name": "origin", "plugin": {
-            "name": PLUGIN, "parameters": {"barmanObjectName": "postgres-backup", "serverName": name}}}], where)
+            "name": PLUGIN, "parameters": {"barmanObjectName": "postgres-backup", "serverName": f"{name}-{MAJOR}"}}}], where)
         # 원본의 보관소에 쓰지 않고, 1인스턴스라 동기 복제도 두지 않음
         same(("plugins" in s, "backup" in s, "synchronous" in s["postgresql"], s["instances"]),
              (False, False, False, 1), where)
@@ -257,8 +261,8 @@ stored() {
 base_backup_and_wal_reach_the_store() {
   k wait "cluster/$pg" --for=condition=ContinuousArchiving --timeout=180s || return 1
   wait_until 300 "첫 기본 백업" backup_completed || return 1
-  stored "$pg/base/" | grep -q . || { echo "저장소에 기본 백업이 없음"; return 1; }
-  stored "$pg/wals/" | grep -q . || { echo "저장소에 WAL이 없음"; return 1; }
+  stored "$server/base/" | grep -q . || { echo "저장소에 기본 백업이 없음"; return 1; }
+  stored "$server/wals/" | grep -q . || { echo "저장소에 WAL이 없음"; return 1; }
 }
 
 backup_completed() {

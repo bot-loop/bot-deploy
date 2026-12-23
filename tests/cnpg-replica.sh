@@ -147,11 +147,12 @@ def sites_replicate_through_each_others_store():
                 where = f"{target}/{name}/{primary}/{key}"
                 doc = docs[f"Cluster/{key}-pg"]
                 spec = doc["spec"]
+                major = spec["imageName"].split(":")[1].split(".")[0]
                 same(spec["replica"], {"self": name, "primary": primary, "source": peer}, where)
                 same({e["name"]: e["plugin"] for e in spec["externalClusters"]}, {
-                    s: {"name": PLUGIN, "parameters": {"barmanObjectName": store, "serverName": f"{key}-pg"}}
+                    s: {"name": PLUGIN, "parameters": {"barmanObjectName": store, "serverName": f"{key}-pg-{major}"}}
                     for s, store in ((name, "postgres-backup"), (peer, "postgres-peer-backup"))}, where)
-                same(spec["plugins"][0]["parameters"], {"barmanObjectName": "postgres-backup"}, where)
+                same(spec["plugins"][0]["parameters"], {"barmanObjectName": "postgres-backup", "serverName": f"{key}-pg-{major}"}, where)
                 same("annotations" in doc["metadata"], False, where)
                 same(docs[f"Deployment/{key}-pg-heartbeat"]["spec"]["replicas"], int(name == primary), where)
                 if name == primary:

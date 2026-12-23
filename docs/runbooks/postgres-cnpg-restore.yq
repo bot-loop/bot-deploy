@@ -22,7 +22,7 @@
       "name": "barman-cloud.cloudnative-pg.io",
       "parameters": {
         "barmanObjectName": .spec.plugins[0].parameters.barmanObjectName,
-        "serverName": .metadata.name
+        "serverName": .spec.plugins[0].parameters.serverName
       }
     }}]
   }
