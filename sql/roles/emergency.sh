@@ -49,8 +49,10 @@ superuser_sql() {
     cat; } | "${psql[@]}" -XAtq -v ON_ERROR_STOP=1 -d "$database" -f -
 }
 
+# revoke [먼저 실행할 SQL]
 revoke() {
   superuser_sql <<SQL
+${1:-}
 ALTER ROLE $role NOLOGIN;
 SELECT count(pg_terminate_backend(pid, 5000)) FROM pg_stat_activity WHERE usename = '$role' \g /dev/null
 SELECT format('REASSIGN OWNED BY $role TO %I', pg_get_userbyid(datdba)) FROM pg_database WHERE datname = current_database() \gexec
@@ -89,7 +91,11 @@ finish() {
   trap '' HUP INT TERM
   if [ -n "${timer:-}" ]; then kill "$timer" 2>/dev/null || true; fi
   rm -f "$out"
-  if revoke; then
+  # 발급이 커밋됐는지 모르고 끝날 수도 있어 역할이 있을 때만 거둠
+  if revoke "SELECT to_regrole('$role') IS NULL AS missing \gset
+\if :missing
+\quit
+\endif"; then
     echo "회수함: $role" >&2
   else
     echo "회수하지 못함: $role. emergency.sh revoke로 다시 회수" >&2
@@ -99,6 +105,9 @@ finish() {
 }
 
 (umask 077 && set -C && printf '%s\n' "$password" >"$out")
+# 발급하는 도중에 중단해도 회수하도록 먼저 걺
+trap finish EXIT
+trap 'exit 130' HUP INT TERM
 # 한 트랜잭션이라 실패하면 역할이 남지 않음
 expires=$(superuser_sql <<SQL
 BEGIN;
@@ -112,9 +121,7 @@ DO \$\$ BEGIN RAISE LOG '비상 접속 발급: $role, 요청 $by, 승인 $approv
 COMMIT;
 SELECT rolvaliduntil FROM pg_roles WHERE rolname = '$role';
 SQL
-) || { rm -f "$out"; echo "발급하지 못함" >&2; exit 1; }
-trap finish EXIT
-trap 'exit 130' HUP INT TERM
+) || { echo "발급하지 못함" >&2; exit 1; }
 
 echo "발급함: $role, DB $database, 만료 $expires. 비밀번호는 $out" >&2
 echo "이 명령이 끝나면 접속도 끊김. 일을 마치면 Ctrl-C" >&2

@@ -297,18 +297,26 @@ connect_as_emergency() {
 }
 emergency_role() { admin runtime -c "SELECT rolname FROM pg_roles WHERE rolname LIKE 'emergency%'"; }
 no_emergency_role() { [ -z "$(emergency_role)" ]; }
-# issue_emergency <분>
-issue_emergency() {
+has_emergency_role() { [ -n "$(emergency_role)" ]; }
+# start_emergency <분> <psql이 끝난 뒤 기다릴 초>
+start_emergency() {
   rm -f "$tmp/emergency"
   # 스크립트가 부를 psql 명령. 함수는 넘길 수 없어 파일로 만듦
   cat >"$tmp/superuser-psql" <<SH
 #!/bin/sh
-exec docker exec -i -u postgres "$(dc ps -q runtime-pg)" psql "\$@"
+docker exec -i -u postgres "$(dc ps -q runtime-pg)" psql "\$@"
+rc=\$?
+sleep $2
+exit \$rc
 SH
   chmod 700 "$tmp/superuser-psql"
   sql/roles/emergency.sh issue --database runtime --minutes "$1" --by alice --approved-by bob --out "$tmp/emergency" \
     -- "$tmp/superuser-psql" >"$tmp/emergency.log" 2>&1 &
   emergency_pid=$!
+}
+# issue_emergency <분>
+issue_emergency() {
+  start_emergency "$1" 0
   wait_until 20 "비상 역할 발급" grep -q '발급함' "$tmp/emergency.log" || { cat "$tmp/emergency.log"; return 1; }
 }
 
@@ -338,13 +346,19 @@ emergency_expires_and_is_recorded() {
   done
   [[ $log != *"$password"* ]] || { echo "로그에 비밀번호가 있음"; return 1; }
 }
-emergency_is_revoked_on_interrupt() {
-  issue_emergency 30 || return 1
+interrupt_revokes() {
   kill -TERM "$emergency_pid"
   wait "$emergency_pid"
   is 130 $? || return 1
   emergency_pid=
   no_emergency_role || { cat "$tmp/emergency.log"; return 1; }
+  [ ! -e "$tmp/emergency" ] || { echo "비밀번호 파일이 남음"; return 1; }
+}
+emergency_is_revoked_on_interrupt() { issue_emergency 30 && interrupt_revokes; }
+emergency_is_revoked_while_issuing() {
+  # 역할은 커밋됐고 발급 명령은 아직 끝나지 않은 때
+  start_emergency 30 3
+  wait_until 20 "비상 역할 생성" has_emergency_role && interrupt_revokes
 }
 
 passwords_stay_out_of_logs() {
@@ -364,5 +378,5 @@ run roles_match_everywhere database_roles_are_unprivileged chart_rejects_role_at
   bot_approval_cannot_delete_or_ddl other_service_cannot_write other_database_is_closed sync_writes_only_its_columns \
   action_journal_is_append_only plaintext_is_refused client_refuses_unverified_server \
   pgbouncer_requires_tls_and_service_role password_change_applies_on_deploy emergency_expires_and_is_recorded \
-  emergency_is_revoked_on_interrupt passwords_stay_out_of_logs
+  emergency_is_revoked_on_interrupt emergency_is_revoked_while_issuing passwords_stay_out_of_logs
 finish
