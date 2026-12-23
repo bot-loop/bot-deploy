@@ -3,6 +3,7 @@
 - 작업: `dp.argocd.impl` (#12)
 - 근거: ADR-0006, `dp-umbrella.md`, `dp-values.md`
 - 확인 범위: 렌더링 검사(`tests/argocd.sh`)까지. Argo CD에는 적용해 보지 못함
+- `tests/argocd.sh`는 `argocd-cm-health.yaml`의 Lua를 `lua5.1`(없으면 `luajit`)로 실행해 상태별 반환값을 확인. Argo CD에 든 Lua 실행기에서는 확인하지 않음
 
 ## 구성
 
@@ -25,6 +26,7 @@
 - 서비스 단계의 마이그레이션 Job은 Helm hook이라 Argo CD가 `PreSync`로 실행. 실패하면 동기화가 멈추고 서비스 매니페스트를 적용하지 않음(`dp-migrate.md`)
 - `bot-platform-services`에는 선택 동기화(selective sync)를 쓰지 않음. hook을 실행하지 않아 새 서비스가 옛 스키마에서 뜸
 - `argocd.argoproj.io/hook` 주석을 서비스 차트에 쓰지 않음. 하나라도 있으면 Helm hook을 모두 무시함
+- sync wave는 상위 Application을 동기화할 때만 순서를 만듦. `main` 병합 뒤의 자동 동기화에는 순서가 없음([업그레이드 순서](#업그레이드-순서))
 - sync wave가 앞 단계의 Healthy를 기다리려면 `argocd-cm-health.yaml`이 필요. 없으면 생성 순서만 정해지고, 실패한 동기화는 `retry`(5번)에 맡김
 - 하위 Application은 자동 동기화. 삭제(`prune`)와 손으로 고친 값 되돌리기(`selfHeal`)는 끔
 - CNPG CRD 일부가 262144바이트를 넘어 `ServerSideApply=true`가 필요
@@ -67,6 +69,58 @@ argocd app sync bot-platform
 - 서비스를 처음 더하는 PR은 `dp-umbrella.md`의 「서비스 차트 추가」를 따름
 - 서비스 저장소 CI의 PR 생성은 아직 없음. 서비스 차트가 나온 뒤 서비스 저장소에서 만듦
 
+## 업그레이드 순서
+
+하위 Application 셋은 각자 `main`을 읽어 자동 동기화. 병합으로는 하위 Application의 매니페스트가 바뀌지 않아 상위 Application의 sync wave가 끼어들지 않음. 두 단계 이상을 바꾸는 PR은 순서 없이 동시에 적용될 수 있음(설정에서 추론, 클러스터에서 재현하지 않음).
+
+순서는 운영자(`operators`) → 데이터(`data`) → 서비스(`services`).
+
+### 바뀌는 단계 확인
+
+PR의 작업 트리와 `main`의 작업 트리에서 각각 실행해 결과를 비교.
+
+```sh
+helm dependency build charts/bot-platform
+for stage in operators data services; do
+  helm template bot-platform charts/bot-platform -n bot-platform --include-crds \
+    -f values-company.yaml -f tests/fixtures/values/company-site.yaml \
+    --set tags.operators=false,tags.data=false,tags.services=false --set "tags.$stage=true" \
+    > "/tmp/$stage.yaml"
+done
+```
+
+- `Secret/bot-platform-s3-sftp-secret`의 값은 렌더링마다 달라 비교에서 뺌
+- 사내 값 저장소만 바꾸는 변경은 그 저장소의 값 파일로 렌더링해 비교
+
+### 기본: PR을 단계별로 나눔
+
+1. 한 PR은 한 단계만 바꿈
+2. 앞 단계 PR을 병합하고, 그 Application이 병합 커밋을 읽어 `Synced`, `Healthy`가 된 것을 확인
+3. 다음 단계 PR을 병합
+
+```sh
+argocd app get bot-platform-operators --refresh -o yaml   # status.sync.revisions의 첫 값이 병합 커밋
+argocd app wait bot-platform-operators --sync --health
+```
+
+### 나눌 수 없을 때: 뒤 단계의 자동 동기화를 끔
+
+한 커밋이 여러 단계를 함께 바꿔야 렌더링이나 검사를 통과하는 경우.
+
+1. 병합 전에 뒤 단계의 자동 동기화를 끔. 상위 Application은 수동이라 다시 켜지지 않음. 이 사이에 상위 Application을 동기화하지 않음
+
+   ```sh
+   argocd app set bot-platform-data --sync-policy none
+   argocd app set bot-platform-services --sync-policy none
+   ```
+
+2. 병합하고 `bot-platform-operators`를 위 명령으로 확인
+3. `argocd app sync bot-platform-data` 뒤 `argocd app wait bot-platform-data --sync --health`
+4. `argocd app sync bot-platform-services` 뒤 같은 확인
+5. `argocd app sync bot-platform`으로 자동 동기화를 되돌림
+
+앞 단계가 실패하면 뒤 단계를 동기화하지 않고 「되돌림」을 따름.
+
 ## 되돌림
 
 `targetRevision`을 이전 커밋으로 바꾸고 상위 Application을 동기화. 세 Application이 모두 그 커밋을 읽음. 값 저장소는 `main` 그대로.
@@ -77,6 +131,7 @@ argocd app sync bot-platform
 ```
 
 - 병합 커밋을 되돌리는 PR이 병합되면 매개변수를 지움: `argocd app unset bot-platform --source-position 1 -p targetRevision`
+- 세 단계의 대상 커밋이 한 번에 바뀜. 단계를 나눠 되돌리는 순서는 정하지 않았고, 이때 sync wave가 앞 단계를 기다리는지 확인하지 못함
 - 새 버전에서 추가된 리소스는 남음. 확인하고 손으로 삭제
 - 데이터 구성요소의 되돌림은 매니페스트만 돌아감. 데이터는 ADR-0004의 복구 절차
 

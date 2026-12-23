@@ -29,7 +29,7 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 
 ## 차트 검사
 
-`helm`, `yq`(mikefarah v4), `python3`, Go가 필요하다. HTTP 차트 저장소 셋은 기계마다 한 번 등록한다. `Chart.lock`이 있으면 등록 없이는 `helm dependency build`가 실패한다.
+`helm`, `yq`(mikefarah v4), `python3`, Go가 필요하다. `tests/argocd.sh`는 `lua5.1`이나 `luajit`도 필요하다. HTTP 차트 저장소 셋은 기계마다 한 번 등록한다. `Chart.lock`이 있으면 등록 없이는 `helm dependency build`가 실패한다.
 
 ```sh
 helm repo add temporal https://go.temporal.io/helm-charts

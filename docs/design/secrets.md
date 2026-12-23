@@ -48,6 +48,9 @@
 ## 비밀값 파일
 
 - 위치는 `out/secrets/<Secret>/<키>`(`--out`으로 바꿈). 파일 0600, 폴더 0700, 끝에 줄바꿈 없음. `out/`은 git 밖
+- `check`는 `--out` 폴더와 그 아래 Secret 폴더의 0700도 검사(상위 폴더의 setgid를 물려받은 2700은 허용). 직접 둔 폴더가 넓으면 `chmod 700`
+- `--out`이 저장소 안이면 만들 파일이 모두 git이 무시하는 경로여야 함. 아니거나 이미 추적 중이면 `files`와 `check` 모두 거부. 심볼릭 링크는 풀어서 판단
+- `files`는 모든 대상 경로와 폴더를 확인한 뒤에 파일을 옮김. 파일 자리에 폴더가 있거나 폴더 자리에 파일이 있으면 어떤 파일도 바꾸지 않음. 옮기는 도중의 입출력 오류까지 되돌리지는 않음
 - Compose(#14)는 이 파일을 `secrets:`의 `file:`로 읽기 전용 주입
 - 파일 출처의 Compose secret은 `uid`, `gid`, `mode`를 바꾸지 못함([Compose 명세](https://docs.docker.com/reference/compose-file/services/#secrets)). 리눅스 서버에서 컨테이너 사용자가 파일 소유자와 다르면 0600 파일을 읽지 못할 수 있음. `up`마다 도는 `secrets-owner` 서비스가 소유자를 구성요소별 사용자로 바꿈([표](tasks/dp-compose.md#비밀값-파일의-소유자를-컨테이너-사용자로))
 - 값을 바꾸면 파일을 다시 만들고 `docker compose ... up -d --force-recreate <서비스>`. 리눅스 서버에서는 소유자가 바뀐 뒤라 `local/secrets.sh`를 root로 실행
