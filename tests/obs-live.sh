@@ -5,14 +5,12 @@
 # shellcheck disable=SC2329
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit
+# shellcheck source=tests/lib/live.sh
+. tests/lib/live.sh
 
 for tool in docker yq python3 go openssl; do
   command -v "$tool" >/dev/null || { echo "${tool} 없음" >&2; exit 2; }
 done
-
-# 예제 실행 기록을 보내는 명령. 버전을 고정함
-emit_module=github.com/bot-loop/bot-record
-emit_version=v0.1.2-0.20261222133832-8c893a09bee4
 
 tmp=$(mktemp -d)
 project=bot-obs-live-$$
@@ -95,26 +93,7 @@ YAML
     compose/obs/otel-collector.yaml >"$tmp/stub-collector.yaml"
   printf 'configs: {otel-collector-config: {file: %s}}\n' "$tmp/stub-collector.yaml" >"$tmp/stub.yaml"
 
-  mkdir "$tmp/emit" || return 1
-  (
-    cd "$tmp/emit" && go mod init emit && go get "$emit_module/cmd/botrecord-emit@$emit_version" &&
-      CGO_ENABLED=0 GOOS=linux go build -o botrecord-emit "$emit_module/cmd/botrecord-emit"
-  ) >"$tmp/go.log" 2>&1 || { cat "$tmp/go.log"; return 1; }
-  # 예제의 시각을 지금으로 옮김. 그대로 두면 보관 기간이 지난 뒤에 지워짐
-  python3 - "$(cd "$tmp/emit" && go list -m -f '{{.Dir}}' "$emit_module")/cmd/botrecord-emit/testdata/run.json" >"$tmp/run.json" <<'PY'
-import datetime
-import json
-import sys
-
-fmt = "%Y-%m-%dT%H:%M:%SZ"
-with open(sys.argv[1], encoding="utf-8") as f:
-    run = json.load(f)
-shift = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) - datetime.datetime.strptime(run["end"], fmt)
-for item in (run, *run["steps"]):
-    for key in ("start", "end"):
-        item[key] = (datetime.datetime.strptime(item[key], fmt) + shift).strftime(fmt)
-json.dump(run, sys.stdout)
-PY
+  build_example_run "$tmp/emit" linux
 }
 
 # wait_for <초> <명령>...
@@ -147,7 +126,7 @@ clickhouse() {
 emit() {
   local trace
   docker run --rm -i --network "container:$(dc ps -q otel-collector)" -v "$tmp/emit/botrecord-emit:/emit:ro" "$busybox" \
-    /emit -endpoint http://127.0.0.1:4318/v1/traces -service obs-live <"$tmp/run.json" >"$tmp/emitted" || return 1
+    /emit -endpoint http://127.0.0.1:4318/v1/traces -service obs-live <"$tmp/emit/run.json" >"$tmp/emitted" || return 1
   trace=$(sed -n 's/.*trace_id=\([0-9a-f]*\).*/\1/p' "$tmp/emitted")
   [ -n "$trace" ] && echo "$trace"
 }

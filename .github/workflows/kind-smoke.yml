@@ -1,0 +1,42 @@
+name: kind-smoke
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  kind-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.1
+      - name: 의존성 받기
+        run: |
+          helm repo add temporal https://go.temporal.io/helm-charts
+          helm repo add langfuse https://langfuse.github.io/langfuse-k8s
+          helm repo add opensearch https://opensearch-project.github.io/helm-charts
+          helm dependency build charts/bot-platform
+      - name: kind와 crane 설치
+        run: |
+          GOBIN=/usr/local/bin go install sigs.k8s.io/kind@v0.33.0
+          GOBIN=/usr/local/bin go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
+      - run: shellcheck -x ci/kind/smoke.sh tests/kind-smoke.sh
+      - run: tests/kind-smoke.sh
+      - run: ci/kind/smoke.sh
+      - name: 이벤트와 파드 로그 올리기
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kind-smoke
+          path: out/kind-smoke.*
