@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "obs-daily 환경 변수",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "LANGFUSE_URL": {"type": "string", "pattern": "^https?://[^/]+$"},
+    "OTEL_COLLECTOR_URL": {"type": "string", "pattern": "^https?://[^/]+$"},
+    "CLICKHOUSE_URL": {"type": "string", "pattern": "^https?://[^/]+$"},
+    "CLICKHOUSE_USER": {"type": "string", "pattern": "."},
+    "S3_URL": {"type": "string", "pattern": "^https?://[^/]+$"},
+    "S3_BUCKET": {"type": "string", "pattern": "."},
+    "RETENTION_DAYS": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+    "DASHBOARDS_FILE": {"type": "string", "pattern": "^/"},
+    "READY_TIMEOUT_SECONDS": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+    "ARRIVE_TIMEOUT_SECONDS": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+    "NODE_USE_ENV_PROXY": {"type": "string", "pattern": "^1$"},
+    "HTTPS_PROXY": {"type": "string", "pattern": "^http://[^/]+:[0-9]+$"},
+    "NO_PROXY": {"type": "string", "pattern": "^[a-z0-9.-]+(,[a-z0-9.-]+)*$"},
+    "LANGFUSE_PUBLIC_KEY": {"type": "string", "x-runtime": true},
+    "LANGFUSE_SECRET_KEY": {"type": "string", "x-runtime": true},
+    "CLICKHOUSE_PASSWORD": {"type": "string", "x-runtime": true},
+    "S3_ACCESS_KEY": {"type": "string", "x-runtime": true},
+    "S3_SECRET_KEY": {"type": "string", "x-runtime": true},
+    "ALERT_WEBHOOK_URL": {"type": "string", "x-runtime": true}
+  }
+}

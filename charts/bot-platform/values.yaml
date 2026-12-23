@@ -215,6 +215,7 @@ egress:
     worker: [api.anthropic.com]
     outbox: [slack.com, api.github.com]
     guard: [api.github.com]
+    obs: [hooks.slack.com]
 
 oidc:
   issuerURL: http://dev-oidc.dev-oidc.svc:5556
@@ -322,10 +323,223 @@ temporal:
     useHelmHooks: false
 
 otel-collector:
-  mode: deployment
+  # 큐가 파드 교체 뒤에도 남게 파드별 볼륨을 붙임. deployment로 바꾸면 볼륨이 없어짐
+  mode: statefulset
   image:
     repository: docker.io/otel/opentelemetry-collector-contrib
     tag: "0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0"
+  statefulset:
+    volumeClaimTemplates:
+      - metadata:
+          name: queue
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 10Gi
+  extraVolumes:
+    - name: langfuse-key
+      secret:
+        secretName: langfuse-app
+        defaultMode: 0440
+        items:
+          - {key: project-public-key, path: project-public-key}
+          - {key: project-secret-key, path: project-secret-key}
+  extraVolumeMounts:
+    - {name: queue, mountPath: /var/lib/otelcol}
+    - {name: langfuse-key, mountPath: /run/secrets/langfuse, readOnly: true}
+  serviceAccount:
+    automountServiceAccountToken: false
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+  podDisruptionBudget:
+    enabled: true
+    maxUnavailable: 1
+    minAvailable: null
+  # 봇은 OTLP HTTP로만 보냄
+  ports:
+    otlp: {enabled: false}
+    jaeger-compact: {enabled: false}
+    jaeger-thrift: {enabled: false}
+    jaeger-grpc: {enabled: false}
+    zipkin: {enabled: false}
+  # 차트 기본 설정을 대신하는 전체 설정. compose/obs/otel-collector.yaml과 같은 내용이고 tests/obs.sh가 대조함
+  alternateConfig:
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+      # 큐를 메모리가 아니라 볼륨에 둠. Langfuse가 멈추거나 Collector가 다시 떠도 남은 trace를 보냄
+      file_storage/queue:
+        directory: /var/lib/otelcol/queue
+        create_directory: true
+        fsync: true
+      basic_auth/langfuse:
+        client_auth:
+          username: ${file:/run/secrets/langfuse/project-public-key}
+          password: ${file:/run/secrets/langfuse/project-secret-key}
+    receivers:
+      otlp:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4318
+      # 디스크 큐에서 나온 것을 같은 프로세스에서 받음
+      otlp/queue:
+        protocols:
+          http:
+            endpoint: 127.0.0.1:4319
+            max_request_body_size: 67108864
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_percentage: 80
+        spike_limit_percentage: 25
+      # 속성만 옮겨 resource를 새로 만듦. 가릴 수 없는 entityRefs와 schemaUrl이 빠짐
+      groupbyattrs: {}
+      # redaction은 속성값만 봄. 다른 자리는 속성으로 옮겨 가린 뒤 되돌리고, Langfuse가 쓰지 않는 traceState와 link는 버림
+      transform/expose:
+        error_mode: propagate
+        trace_statements:
+          # 묶음 하나는 가장 아래 단위마다 실행됨. 합치면 이벤트가 없는 span에서 아무 문장도 실행되지 않음
+          - context: resource
+            statements:
+              # redaction이 자기가 쓴 요약으로 보고 검사하지 않는 이름
+              - delete_matching_keys(resource.attributes, "^redaction[.]")
+              # 속성 이름. 되돌릴 때 가려졌는지만 봄
+              - set(resource.attributes["redact.keys"], Keys(resource.attributes))
+          - context: scope
+            statements:
+              - delete_matching_keys(scope.attributes, "^redaction[.]")
+              - set(scope.attributes["redact.keys"], Keys(scope.attributes))
+              - set(scope.attributes["redact.name"], scope.name)
+              - set(scope.attributes["redact.version"], scope.version)
+          - context: span
+            statements:
+              - set(span.trace_state, "")
+              - set(span.links, nil)
+              - delete_matching_keys(span.attributes, "^redaction[.]")
+              - set(span.attributes["redact.keys"], Keys(span.attributes))
+              - set(span.attributes["redact.name"], span.name)
+              - set(span.attributes["redact.status"], span.status.message)
+          - context: spanevent
+            statements:
+              - delete_matching_keys(spanevent.attributes, "^redaction[.]")
+              - set(spanevent.attributes["redact.keys"], Keys(spanevent.attributes))
+              - set(spanevent.attributes["redact.name"], spanevent.name)
+      redaction:
+        allow_all_keys: true
+        # 정수, 배열, 맵 속성도 문자열로 바꿔 검사
+        redact_all_types: true
+        summary: silent
+        blocked_key_patterns:
+          - (?i)(authorization|password|passwd|secret|credential|api[-_.]?key|access[-_.]?token|refresh[-_.]?token)
+        # 앞부분은 단어 경계나 JSON 문자열 안의 \n, \u000a 같은 이스케이프. RE2라 전방 탐색이 없음
+        blocked_values:
+          # 이메일
+          - (?:\\+(?:[nrtbf]|u[0-9A-Fa-f]{4}))?[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}
+          # 주민등록번호, 외국인등록번호
+          - (?:\b|_|\\+(?:[nrtbf]|u[0-9A-Fa-f]{4}))\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[- ]?[1-8]\d{6}(?:\b|_)
+          # 카드번호
+          - (?:\b|_|\\+(?:[nrtbf]|u[0-9A-Fa-f]{4}))(?:\d{4}[- ]\d{4}[- ]\d{4}[- ]\d{4}|4\d{15}|5[1-5]\d{14}|3[47]\d{13})(?:\b|_)
+          # 휴대전화
+          - (?:\b|_|\\+(?:[nrtbf]|u[0-9A-Fa-f]{4}))(?:\+?82[-. ()]{0,3}0?|0)1[016789][-. )/]{0,2}\d{3,4}[-. ]?\d{4}(?:\b|_)
+          # 유선전화와 인터넷전화. 소수와 겹치지 않게 구분자가 있을 때만
+          - (?:\b|_|\\+(?:[nrtbf]|u[0-9A-Fa-f]{4}))(?:\+?82[-. ()]{0,3}0?|0)(?:2|[3-6][1-5]|50\d|70|80)[-. )/]{1,2}\d{3,4}[-. ]\d{4}(?:\b|_)
+          # API 키와 토큰
+          - (?:\b|_|\\+(?:[nrtbf]|u[0-9A-Fa-f]{4}))(?:sk-[A-Za-z0-9_-]{16,}|gh[opusr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[a-z]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*)
+          - (?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}
+          - -----BEGIN [A-Z ]*PRIVATE KEY-----(?:[^-]|-[^-])*(?:-----END [A-Z ]*PRIVATE KEY-----)?
+      transform/restore:
+        error_mode: propagate
+        trace_statements:
+          - context: resource
+            statements:
+              # 이름 하나라도 가려졌으면 영문자, 점, 밑줄로만 된 이름만 남김. 가리지 않은 목록은 문자열이 아니라 배열
+              - keep_matching_keys(resource.attributes, "^[A-Za-z]{1,19}([._][A-Za-z]{1,19})*$$") where IsString(resource.attributes["redact.keys"])
+              - delete_key(resource.attributes, "redact.keys")
+          - context: scope
+            statements:
+              - keep_matching_keys(scope.attributes, "^[A-Za-z]{1,19}([._][A-Za-z]{1,19})*$$") where IsString(scope.attributes["redact.keys"])
+              - delete_key(scope.attributes, "redact.keys")
+              - set(scope.name, scope.attributes["redact.name"])
+              - delete_key(scope.attributes, "redact.name")
+              - set(scope.version, scope.attributes["redact.version"])
+              - delete_key(scope.attributes, "redact.version")
+          - context: span
+            statements:
+              - keep_matching_keys(span.attributes, "^[A-Za-z]{1,19}([._][A-Za-z]{1,19})*$$") where IsString(span.attributes["redact.keys"])
+              - delete_key(span.attributes, "redact.keys")
+              - set(span.name, span.attributes["redact.name"])
+              - delete_key(span.attributes, "redact.name")
+              - set(span.status.message, span.attributes["redact.status"])
+              - delete_key(span.attributes, "redact.status")
+          - context: spanevent
+            statements:
+              - keep_matching_keys(spanevent.attributes, "^[A-Za-z]{1,19}([._][A-Za-z]{1,19})*$$") where IsString(spanevent.attributes["redact.keys"])
+              - delete_key(spanevent.attributes, "redact.keys")
+              - set(spanevent.name, spanevent.attributes["redact.name"])
+              - delete_key(spanevent.attributes, "redact.name")
+    # Langfuse는 Valkey나 SeaweedFS가 멈추면 500을 내고 otlp_http는 500과 401을 재시도하지 않고 버림
+    # failover는 갈 곳이 없으면 일시 오류를 돌려주므로 디스크 큐가 그대로 두고 다시 보냄. 400과 413은 버림
+    connectors:
+      failover/langfuse:
+        priority_levels:
+          - [traces/langfuse]
+        retry_interval: 5s
+        sending_queue:
+          enabled: false
+        condition:
+          error:
+            contains: [HTTP Status Code 5, HTTP Status Code 401, HTTP Status Code 403]
+    exporters:
+      otlp_http/langfuse:
+        endpoint: http://bot-platform-langfuse-web:3000/api/public/otel
+        auth:
+          authenticator: basic_auth/langfuse
+        headers:
+          x-langfuse-ingestion-version: "4"
+        # 큐와 재시도는 otlp_http/queue가 맡음
+        retry_on_failure:
+          enabled: false
+        sending_queue:
+          enabled: false
+      otlp_http/queue:
+        endpoint: http://127.0.0.1:4319
+        compression: none
+        # Langfuse로 보내는 제한 시간 30초보다 길게
+        timeout: 60s
+        retry_on_failure:
+          max_interval: 30s
+          # 0이면 포기하지 않음
+          max_elapsed_time: 0s
+        sending_queue:
+          storage: file_storage/queue
+          sizer: bytes
+          # 4GiB. 넘치면 수신이 503으로 거절되고 SDK에 오류가 보임
+          queue_size: 4294967296
+    service:
+      extensions: [health_check, file_storage/queue, basic_auth/langfuse]
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, groupbyattrs, transform/expose, redaction, transform/restore]
+          exporters: [otlp_http/queue]
+        traces/queue:
+          receivers: [otlp/queue]
+          exporters: [failover/langfuse]
+        traces/langfuse:
+          receivers: [failover/langfuse]
+          exporters: [otlp_http/langfuse]
 
 langfuse:
   langfuse:
@@ -346,11 +560,44 @@ langfuse:
           name: langfuse-app
           key: nextauth-secret
     web:
+      # 첫 시작의 마이그레이션이 끝날 때까지 15분 기다림. 없으면 liveness가 50초쯤에 죽이고, ClickHouse 마이그레이션이
+      # 도중에 끊기면 dirty로 남아 다시 떠도 시작하지 못함
+      startupProbe:
+        enabled: true
+        periodSeconds: 10
+        failureThreshold: 90
+      pod:
+        additionalEnv:
+          # 로그인은 SSO만. 새 사용자는 읽기만 함
+          - name: AUTH_CUSTOM_ISSUER
+            valueFrom: {configMapKeyRef: {name: bot-platform-langfuse-env, key: AUTH_CUSTOM_ISSUER}}
+          - name: AUTH_CUSTOM_CLIENT_ID
+            valueFrom: {secretKeyRef: {name: langfuse-oidc, key: client-id}}
+          - name: AUTH_CUSTOM_CLIENT_SECRET
+            valueFrom: {secretKeyRef: {name: langfuse-oidc, key: client-secret}}
+          - {name: AUTH_CUSTOM_NAME, value: SSO}
+          - name: AUTH_DISABLE_USERNAME_PASSWORD
+            valueFrom: {configMapKeyRef: {name: bot-platform-langfuse-env, key: AUTH_DISABLE_USERNAME_PASSWORD}}
+          - {name: LANGFUSE_DEFAULT_ORG_ID, value: bot-platform}
+          - {name: LANGFUSE_DEFAULT_ORG_ROLE, value: VIEWER}
+          # 첫 시작 때 Collector가 쓸 프로젝트와 키를 만듦
+          - {name: LANGFUSE_INIT_ORG_ID, value: bot-platform}
+          - {name: LANGFUSE_INIT_ORG_NAME, value: bot-platform}
+          - {name: LANGFUSE_INIT_PROJECT_ID, value: bot-platform}
+          - {name: LANGFUSE_INIT_PROJECT_NAME, value: bot-platform}
+          - name: LANGFUSE_INIT_PROJECT_PUBLIC_KEY
+            valueFrom: {secretKeyRef: {name: langfuse-app, key: project-public-key}}
+          - name: LANGFUSE_INIT_PROJECT_SECRET_KEY
+            valueFrom: {secretKeyRef: {name: langfuse-app, key: project-secret-key}}
       image:
         registry: docker.io
         repository: langfuse/langfuse
         tag: "4.98.0@sha256:20a501766b7b0d06e4f6f00482a6481f27d292889749918f8e504ca0041842ed"
     worker:
+      pod:
+        additionalEnv:
+          # 기본 3번은 ClickHouse가 3초만 멈춰도 trace를 버림. 1초 간격이라 10분
+          - {name: LANGFUSE_INGESTION_CLICKHOUSE_MAX_ATTEMPTS, value: "600"}
       image:
         registry: docker.io
         repository: langfuse/langfuse-worker
@@ -392,13 +639,22 @@ langfuse:
       existingSecret: langfuse-s3
       rootUserSecretKey: accessKey
       rootPasswordSecretKey: secretKey
+    # 수신한 원본과 내보내기 파일. 보관 기간이 지나면 지움
+    eventUpload:
+      bucket: langfuse-events
+    batchExport:
+      bucket: langfuse-events
+      prefix: exports/
     allInOne:
       s3:
         existingConfigSecret: langfuse-s3
-        # 로컬의 Postgres 백업도 이 저장소에 둠
+        # langfuse-events의 ttl이 trace 보관 기간의 원본. ClickHouse 보관 기간도 이 값에서 나옴(templates/obs)
+        # langfuse는 첨부 파일. 같은 파일을 여러 trace가 함께 가리켜 기한을 두지 않음
         createBuckets:
-          - name: langfuse
-          - name: postgres-backup
+          - {name: langfuse}
+          - {name: langfuse-events, ttl: 7d}
+          # 로컬의 Postgres 백업
+          - {name: postgres-backup}
     image:
       repository: docker.io/chrislusf/seaweedfs
       tag: "4.23@sha256:c6d6fb84b081f1f09bb089184ff4b45d2f163a1bfa8b354d04cf400c6e06f242"

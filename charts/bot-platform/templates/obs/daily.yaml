@@ -1,0 +1,92 @@
+{{- if and .Values.tags.data (ne (toString .Values.workloads.enabled) "false") }}
+{{- $script := include (print .Template.BasePath "/obs/_daily.mjs.tpl") . }}
+{{- $dashboards := include (print .Template.BasePath "/obs/_dashboards.json.tpl") . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bot-platform-obs-daily
+data:
+  daily.mjs: |
+    {{- $script | nindent 4 }}
+  dashboards.json: |
+    {{- $dashboards | nindent 4 }}
+---
+# CronJob이 아닌 이유는 docs/design/obs.md. 25시간 안에 통과한 적이 없으면 준비 안 됨으로 바뀜
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bot-platform-obs-daily
+  labels: &labels
+    app.kubernetes.io/name: obs-daily
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: *labels
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: obs-daily
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        bot-platform/egress: obs
+      annotations:
+        checksum/config: {{ print $script $dashboards | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: obs-daily
+          image: {{ with .Values.langfuse.langfuse.worker.image }}{{ .registry }}/{{ .repository }}:{{ .tag }}{{ end }}
+          command: [node, /opt/obs/daily.mjs]
+          env:
+            - {name: LANGFUSE_URL, value: "http://bot-platform-langfuse-web:3000"}
+            - {name: OTEL_COLLECTOR_URL, value: "http://bot-platform-otel-collector:4318"}
+            - {name: CLICKHOUSE_URL, value: "http://bot-platform-langfuse-clickhouse-headless:8123"}
+            - {name: CLICKHOUSE_USER, value: default}
+            - {name: S3_URL, value: "http://bot-platform-s3-all-in-one:8333"}
+            - {name: S3_BUCKET, value: {{ .Values.langfuse.s3.eventUpload.bucket | quote }}}
+            - {name: RETENTION_DAYS, value: {{ include "bot-platform.obs.retentionDays" . | quote }}}
+            - {name: DASHBOARDS_FILE, value: /opt/obs/dashboards.json}
+            - {name: READY_TIMEOUT_SECONDS, value: "900"}
+            - {name: ARRIVE_TIMEOUT_SECONDS, value: "600"}
+            # 웹훅만 https라 프록시를 거침. Node의 fetch는 NODE_USE_ENV_PROXY가 있어야 HTTPS_PROXY를 읽음
+            - {name: NODE_USE_ENV_PROXY, value: "1"}
+            - {name: HTTPS_PROXY, value: "http://egress-obs:3128"}
+            - {name: NO_PROXY, value: "bot-platform-langfuse-web,bot-platform-otel-collector,bot-platform-langfuse-clickhouse-headless,bot-platform-s3-all-in-one"}
+            - name: LANGFUSE_PUBLIC_KEY
+              valueFrom: {secretKeyRef: {name: langfuse-app, key: project-public-key}}
+            - name: LANGFUSE_SECRET_KEY
+              valueFrom: {secretKeyRef: {name: langfuse-app, key: project-secret-key}}
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom: {secretKeyRef: {name: langfuse-clickhouse, key: password}}
+            - name: S3_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: langfuse-s3, key: accessKey}}
+            - name: S3_SECRET_KEY
+              valueFrom: {secretKeyRef: {name: langfuse-s3, key: secretKey}}
+            - name: ALERT_WEBHOOK_URL
+              valueFrom: {secretKeyRef: {name: langfuse-app, key: alert-webhook-url}}
+          readinessProbe:
+            exec: {command: [sh, -c, 'test -n "$(find /tmp/obs-daily.ok -mmin -1500 2>/dev/null)"']}
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 10m, memory: 128Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /opt/obs, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: bot-platform-obs-daily}
+        - name: tmp
+          emptyDir: {}
+{{- end }}

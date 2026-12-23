@@ -4,6 +4,6 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "VALKEY_LOGLEVEL": {"type": "string", "enum": ["debug", "verbose", "notice", "warning", "nothing"]}
+    "VALKEY_LOGLEVEL": {"type": "string", "enum": ["debug", "verbose", "notice", "warning", "nothing"], "x-only": "helm", "x-why": "차트가 넣지만 이미지의 시작 스크립트와 서버가 읽지 않음"}
   }
 }

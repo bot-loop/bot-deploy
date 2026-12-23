@@ -741,13 +741,126 @@
     "otel-collector": {
       "type": "object",
       "required": [
-        "image"
+        "image",
+        "mode",
+        "statefulset",
+        "alternateConfig"
       ],
       "additionalProperties": false,
       "properties": {
         "additionalLabels": true,
         "affinity": true,
-        "alternateConfig": true,
+        "alternateConfig": {
+          "type": "object",
+          "required": [
+            "exporters",
+            "service"
+          ],
+          "properties": {
+            "exporters": {
+              "type": "object",
+              "required": [
+                "otlp_http/langfuse",
+                "otlp_http/queue"
+              ],
+              "properties": {
+                "otlp_http/langfuse": {
+                  "type": "object",
+                  "required": [
+                    "endpoint",
+                    "sending_queue"
+                  ],
+                  "properties": {
+                    "endpoint": {
+                      "$ref": "#/definitions/url"
+                    },
+                    "sending_queue": {
+                      "type": "object",
+                      "required": [
+                        "enabled"
+                      ],
+                      "properties": {
+                        "enabled": {
+                          "const": false
+                        }
+                      }
+                    }
+                  }
+                },
+                "otlp_http/queue": {
+                  "type": "object",
+                  "required": [
+                    "retry_on_failure",
+                    "sending_queue"
+                  ],
+                  "properties": {
+                    "retry_on_failure": {
+                      "type": "object",
+                      "required": [
+                        "max_elapsed_time"
+                      ],
+                      "properties": {
+                        "enabled": {
+                          "const": true
+                        },
+                        "max_elapsed_time": {
+                          "const": "0s"
+                        }
+                      }
+                    },
+                    "sending_queue": {
+                      "type": "object",
+                      "required": [
+                        "storage"
+                      ],
+                      "properties": {
+                        "enabled": {
+                          "const": true
+                        },
+                        "storage": {
+                          "const": "file_storage/queue"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "service": {
+              "type": "object",
+              "required": [
+                "pipelines"
+              ],
+              "properties": {
+                "pipelines": {
+                  "type": "object",
+                  "required": [
+                    "traces"
+                  ],
+                  "properties": {
+                    "traces": {
+                      "type": "object",
+                      "required": [
+                        "processors"
+                      ],
+                      "properties": {
+                        "processors": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": [
+                            {
+                              "const": "memory_limiter"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "annotations": true,
         "apiVersion": true,
         "autoscaling": true,
@@ -779,7 +892,9 @@
         "internalTelemetryViaOTLP": true,
         "lifecycleHooks": true,
         "livenessProbe": true,
-        "mode": true,
+        "mode": {
+          "const": "statefulset"
+        },
         "nameOverride": true,
         "namespaceOverride": true,
         "networkPolicy": true,
@@ -808,7 +923,18 @@
         "serviceMonitor": true,
         "shareProcessNamespace": true,
         "startupProbe": true,
-        "statefulset": true,
+        "statefulset": {
+          "type": "object",
+          "required": [
+            "volumeClaimTemplates"
+          ],
+          "properties": {
+            "volumeClaimTemplates": {
+              "type": "array",
+              "minItems": 1
+            }
+          }
+        },
         "telemetry": true,
         "terminationGracePeriodSeconds": true,
         "tolerations": true,
@@ -1277,7 +1403,8 @@
             "gateway",
             "worker",
             "outbox",
-            "guard"
+            "guard",
+            "obs"
           ],
           "additionalProperties": false,
           "properties": {
@@ -1291,6 +1418,9 @@
               "$ref": "#/definitions/egressHosts"
             },
             "guard": {
+              "$ref": "#/definitions/egressHosts"
+            },
+            "obs": {
               "$ref": "#/definitions/egressHosts"
             }
           }

@@ -133,7 +133,7 @@
 | 복제 경로 | 상대 데이터센터의 백업 저장소에서 WAL 파일을 읽음. 스트리밍 접속 없음 | 데이터센터 사이에 Postgres 포트를 열지 않음. 지연은 `archive_timeout` 60초 안팎 |
 | 저장소 | 데이터센터마다 자기 버킷에 쓰고 상대 버킷(`peerStore`)은 읽기만 함 | 같은 경로에 두 클러스터가 쓰면 아카이브가 섞임 |
 | 대기의 백업 | 대기도 자기 버킷에 WAL과 기본 백업을 남김 | 승격한 직후부터 시점 복구가 됨 |
-| 대기의 구성요소 | `workloads.enabled: false`로 Postgres와 운영자만 | Temporal과 Langfuse는 읽기 전용 DB에서 뜨지 못함 |
+| 대기의 구성요소 | `workloads.enabled: false`로 Postgres와 운영자만 | Temporal과 Langfuse는 읽기 전용 DB에서 뜨지 못함. Langfuse를 확인하는 `obs-daily`도 함께 끔 |
 | heartbeat, 마이그레이션 Job | 대기에서는 0개 | DB가 읽기 전용 |
 
 - 저장소의 위치: 주 데이터센터를 잃어도 읽을 수 있는 곳이어야 함. 데이터센터마다 상대 쪽이나 제3의 위치에 둠

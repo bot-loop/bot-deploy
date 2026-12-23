@@ -23,6 +23,7 @@ egress-<구성요소>(Envoy, 허용 목록) ──▶ 외부 호스트:443      
 | `worker` | 모델 호출, 에이전트 실행 | `api.anthropic.com` |
 | `outbox` | 결과 게시 | `slack.com`, `api.github.com` |
 | `guard` | 변경 토큰을 쥔 bot-guard 실행기 | `api.github.com` |
+| `obs` | 관측 일일 작업의 실패 알림([관측 구성](obs.md)) | `hooks.slack.com` |
 
 - `worker`와 `guard`에 같은 호스트가 있으면 렌더링이 실패함. 워커가 GitHub에 닿으면 읽은 내용을 이슈나 gist로 내보낼 수 있음
 - Slack은 WebSocket 호스트를 연결할 때 정해 줌([Socket Mode 문서](https://docs.slack.dev/apis/events-api/using-socket-mode/)). 목록은 그 문서의 예시와 [연결 문제 도움말](https://slack.com/help/articles/360001603387-Manage-Slack-connection-issues)에 나온 이름. 실제 계정으로는 확인하지 못함
@@ -55,15 +56,15 @@ egress-<구성요소>(Envoy, 허용 목록) ──▶ 외부 호스트:443      
 
 ## 확인한 것
 
-- `tests/egress.sh`: 구성요소 넷 × 호스트 전부에서 자기 목록만 열림. 샌드박스 없이 띄운 `worker` 라벨 파드와 라벨 없는 파드의 직접 접속 실패. 상위 프록시 경유. 외부 호스트 자리는 시험용 서버
-- `tests/egress-components.sh`: 정책을 적용한 채 `values-local.yaml`로 kind에 설치해 운영자, Postgres 3인스턴스 복제, ClickHouse, Langfuse, Temporal, OpenSearch가 모두 준비 상태가 됨
+- `tests/egress.sh`: 구성요소 다섯 × 호스트 전부에서 자기 목록만 열림. 샌드박스 없이 띄운 `worker` 라벨 파드와 라벨 없는 파드의 직접 접속 실패. 상위 프록시 경유. 외부 호스트 자리는 시험용 서버
+- `tests/egress-components.sh`: 정책을 적용한 채 `values-local.yaml`로 kind에 설치해 운영자, Postgres 3인스턴스 복제, ClickHouse, Langfuse, Collector, Temporal, OpenSearch가 모두 준비 상태가 되고, 관측 일일 작업이 Collector로 보낸 trace가 ClickHouse에 저장됨
 
 ## 봇 서비스를 더하는 PR이 할 일
 
 1. 파드 라벨 `bot-platform/egress: <구성요소>`, Compose는 `networks: [app, egress-<구성요소>]`
 2. 환경 변수 `HTTPS_PROXY=http://egress-<구성요소>:3128`. `HTTP_PROXY`는 두지 않음(평문은 거부됨)
 3. `NO_PROXY`에 내부 이름: Helm은 `.svc,.cluster.local`과 점 없는 서비스 이름, Compose는 서비스 이름
-4. Temporal, PgBouncer, OpenSearch처럼 내부에서 부르는 곳을 `_network.tpl`의 `paths`에 더함. 마이그레이션 Job(`migrate` 파드)이 `runtime-pg`와 `ontology-pg`에 닿는 경로는 이미 있음
+4. Temporal, PgBouncer, OpenSearch, Collector처럼 내부에서 부르는 곳을 `_network.tpl`의 `paths`에 더함. 마이그레이션 Job(`migrate` 파드)이 `runtime-pg`와 `ontology-pg`에 닿는 경로는 이미 있음
 5. 새 외부 호스트는 `egress-allow.yaml`에 이유와 함께 더함
 
 사내에만 있는 호스트(사내 모델 게이트웨이 등)는 공개 저장소에 적지 않음. `values-company.private.yaml`의 `egress.allow.<구성요소>`에 전체 목록을 다시 적고, 사내 프록시를 거치지 않으면 `egress.noProxy`에도 적음. Compose에는 이 값을 받는 환경 변수가 아직 없음

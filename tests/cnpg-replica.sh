@@ -175,14 +175,20 @@ def peer_store_is_reachable_and_uses_its_own_credentials():
 
 def standby_runs_postgres_only():
     docs = render("company", STANDBY)
-    pods = sorted(k for k in docs if k.split("/")[0] in ("Deployment", "StatefulSet", "Job", "ClickHouseCluster"))
-    extra = [k for k in pods if any(w in k for w in ("temporal-", "langfuse", "opensearch", "otel", "s3")) and
-             "-pg-" not in k]
-    same(extra, [], "대기 데이터센터에 있으면 안 되는 구성요소")
+    pods = {k for k in docs if k.split("/")[0] in
+            ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "ClickHouseCluster", "KeeperCluster")}
+    # 앱이 없으면 아무 일도 하지 않는 프록시는 켜 둠
+    allowed = {f"Deployment/{key}-pg-heartbeat" for key in KEYS} | {"CronJob/postgres-snapshot-cleanup"} | {
+        f"Deployment/{name}" for name in (
+            "bot-platform-clickhouse-operator-controller-manager", "bot-platform-cloudnative-pg",
+            "bot-platform-plugin-barman-cloud", "edge-proxy", "egress-gateway", "egress-guard", "egress-obs",
+            "egress-outbox", "egress-worker")}
+    same(sorted(pods - allowed), [], "대기 데이터센터에 있으면 안 되는 구성요소")
     for key in KEYS:
         same(f"Cluster/{key}-pg" in docs, True, key)
     promoted = render("company", site("remote", "remote", isolated="main"))
-    same("Deployment/bot-platform-temporal-frontend" in promoted, True, "승격한 뒤의 Temporal")
+    for name in ("temporal-frontend", "obs-daily"):
+        same(f"Deployment/bot-platform-{name}" in promoted, True, f"승격한 뒤의 {name}")
 
 
 def migrations_wait_for_promotion():

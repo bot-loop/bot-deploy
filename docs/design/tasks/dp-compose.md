@@ -16,7 +16,7 @@
 |---|---|
 | `compose/obs.yaml`의 내용(OTel Collector, Langfuse, ClickHouse, Keeper, Valkey, SeaweedFS) | #13 |
 | `compose/proxy.yaml`의 내용(TLS 종료, 웹훅 경로) | #11 |
-| Langfuse와 Temporal UI의 SSO, 프록시 경로 | #13, #32 |
+| Temporal UI의 SSO, Langfuse와 Temporal UI의 프록시 경로 | #32, #11 |
 | `compose/egress.yaml`의 내용(아웃바운드 프록시) | #10 |
 | `compose/migrate.yaml`의 내용(마이그레이션 일회성 서비스) | #23 |
 | pgBackRest, 스트리밍 대기, Postgres TLS, pgAudit 규칙 | #28 |
@@ -38,9 +38,9 @@
 | `compose/postgres/pair.yaml` | `postgres-peer`. 서버 2대 구성에서만 `-f`로 더함 | #28이 만듦 | #28 |
 | `compose/data.yaml` | `temporal-schema`, `temporal`, `temporal-ui`, `opensearch` | 구현 | #32, #33, #34 |
 | `compose/services.yaml` | `secrets-owner`, `pgbouncer` | 구현 | #14. 봇 서비스가 여기에 들어감 |
-| `compose/obs.yaml` | `otel-collector`, `langfuse-web`, `langfuse-worker`, `clickhouse`, `clickhouse-keeper`, `valkey`, `seaweedfs` | main에 있으면 아래 규칙에 맞게 고침, 없으면 빈 파일 | #13 |
+| `compose/obs.yaml` | `otel-collector`, `langfuse-web`, `langfuse-worker`, `clickhouse`, `clickhouse-keeper`, `valkey`, `seaweedfs`, `obs-daily`, 일회성 `otel-probe`, `langfuse-buckets`([관측 구성](../obs.md)) | main에 있으면 아래 규칙에 맞게 고침, 없으면 빈 파일 | #13 |
 | `compose/proxy.yaml` | `proxy`([웹훅 인바운드](../ingress.md)) | 같음 | #11 |
-| `compose/egress.yaml` | `egress-gateway`, `egress-worker`, `egress-outbox`, `egress-guard` | 같음 | #10 |
+| `compose/egress.yaml` | `egress-gateway`, `egress-worker`, `egress-outbox`, `egress-guard`, `egress-obs` | 같음 | #10 |
 | `compose/migrate.yaml` | `migrate-install`, `migrate-<서비스>`. 첫 서비스 PR이 채움(`dp-migrate.md`) | 빈 목록과 볼륨 `migrate-bin` | #23 |
 
 - 빈 파일은 `# 소유: #<번호>` 한 줄과 `services: {}`. `include`에 없는 파일이 있으면 `config`가 실패하므로(시제품 확인) 목록과 파일을 처음부터 다 둠. 뒤 작업은 `compose.yaml`을 고치지 않음
@@ -78,6 +78,7 @@ networks:
   egress-worker: *internal
   egress-outbox: *internal
   egress-guard: *internal
+  egress-obs: *internal
 ```
 
 ### 네트워크
@@ -90,7 +91,7 @@ networks:
 | `backup` | 있음 | `backup-relay`만. 원격 백업 저장소로 나가는 길 |
 | `replication` | 있음 | `postgres-peer`만. 서버 2대 구성(`compose/postgres/pair.yaml`)에만 있음 |
 | `egress` | 있음 | `egress-*` 프록시만 |
-| `egress-<구성요소>` 넷 | 없음(`internal`) | 그 프록시와 그 구성요소의 봇 서비스 |
+| `egress-<구성요소>` 다섯 | 없음(`internal`) | 그 프록시와 그 구성요소의 봇 서비스. `egress-obs`는 `obs-daily` |
 
 - Langfuse는 `data`와 `app`에 함께 붙음
 - `app`에서 바깥 IP로 접속하면 `Network is unreachable`(시제품 확인). 외부 호출은 `compose/egress.yaml`의 프록시로만 나감([아웃바운드와 네트워크 정책](../egress.md))
@@ -226,8 +227,9 @@ PG_INIT=allow compose/deploy.sh env/company.env env/company.private.env     # �
 | `CODEC_HOST` | 빈 값 | `codec.localhost` | #35 |
 | `LANGFUSE_URL` | 빈 값 | `https://langfuse.localhost:8443` | #13 |
 | `OIDC_ISSUER_URL` | 빈 값 | `http://dev-oidc:5556` | #13, #32 |
-| `OIDC_ADMIN_GROUP` | 빈 값 | `bot-platform-admin` | #13, #32 |
-| `OIDC_VIEWER_GROUP` | 빈 값 | `bot-platform-viewer` | #13, #32 |
+| `OIDC_ADMIN_GROUP` | 빈 값 | `bot-platform-admin` | #32 |
+| `OIDC_VIEWER_GROUP` | 빈 값 | `bot-platform-viewer` | #32 |
+| `LANGFUSE_RETENTION_DAYS` | `90` | `7` | #13 |
 | `EGRESS_PROXY_URL` | 빈 값 | `none` | #10 |
 | `EGRESS_NO_PROXY` | 빈 값 | `none` | #10 |
 | `POSTGRES_BACKUP_ENDPOINT_URL` | 빈 값 | `none` | #28 |
@@ -615,8 +617,7 @@ tests/images.sh
 
 ## 확인 못 한 것
 
-- Langfuse와 ClickHouse 서버의 헬스체크: 이미지에 `wget`이 있는 것까지 확인
-- Langfuse, ClickHouse 등 `compose/obs.yaml`의 구성요소까지 함께 띄우는 것과 부하 중 메모리 상한의 적정성: 파일이 비어 있음(#13)
+- 관측 구성요소와 Temporal, OpenSearch까지 한 번에 띄우는 것과 부하 중 메모리 상한의 적정성: `tests/obs-live.sh`는 `compose/obs.yaml`, `langfuse-pg`, `langfuse-pg-backup`만 띄움
 - 이 구현을 arm64에서 띄우는 것: arm64는 시제품으로만 확인
 - 데몬 재시작이 아닌 실제 서버 재부팅
 - Temporal 연결 상한 10의 부하 중 성능: #30의 부하 테스트에서 확인
