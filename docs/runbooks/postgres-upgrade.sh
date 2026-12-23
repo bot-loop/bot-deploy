@@ -83,7 +83,7 @@ backup_finished() {
 }
 
 backup() {
-  local name phase=
+  local name phase=""
   name=$(k create -o name -f - <<YAML
 apiVersion: postgresql.cnpg.io/v1
 kind: Backup
@@ -131,7 +131,7 @@ SQL
 
 # 메이저가 다르면 쓰기를 멈춘 뒤의 기록이라 행 수가 같아야 함. 같으면 쓰는 동안이라 줄지만 않으면 됨
 compare() {
-  [ -s "$1" ] && [ -s "$2" ] || die "비어 있는 기록: $1 또는 $2"
+  if [ ! -s "$1" ] || [ ! -s "$2" ]; then die "비어 있는 기록: $1 또는 $2"; fi
   awk -F'|' '
     function bad(message) { print "불일치: " message; failed = 1 }
     { key = $2 "|" $3 }
@@ -177,7 +177,7 @@ set_image() {
 archived() { [ "$(sql "$1" postgres <<<"SELECT last_archived_wal >= '$2' FROM pg_stat_archiver")" = t ]; }
 
 start() {
-  local cluster=$1 image=$2 file=$3 from old new before target= segment
+  local cluster=$1 image=$2 file=$3 from old new before segment target=""
   [ ! -e "$file" ] || die "이미 있는 파일: $file"
   from=$(get "$cluster" .spec.imageName)
   old=$(major "$from")
