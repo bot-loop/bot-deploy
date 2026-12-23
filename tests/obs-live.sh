@@ -41,7 +41,9 @@ prepare() {
     esac
   done < <(yq '.secrets[].keys[] | .env // ""' secrets.schema.yaml | grep .) >"$tmp/.env"
   chmod 600 "$tmp/.env"
-  local/secrets.sh files --env "$tmp/.env" --out "$tmp/secrets" >/dev/null || return 1
+  # Postgres 서버 인증서는 비밀값과 따로 발급함
+  local/secrets.sh files --env "$tmp/.env" --out "$tmp/secrets" >/dev/null &&
+    compose/tls/certs.sh issue "$tmp/secrets" >/dev/null || return 1
   auth=$(sed -n 's/^LANGFUSE_PROJECT_PUBLIC_KEY=//p' "$tmp/.env"):$(sed -n 's/^LANGFUSE_PROJECT_SECRET_KEY=//p' "$tmp/.env")
   auth=$(printf '%s' "$auth" | openssl base64 -A)
 
