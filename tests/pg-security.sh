@@ -581,10 +581,11 @@ compose_audit_log_reaches_opensearch() {
 }
 
 compose_audit_log_survives_outage() {
-  dc stop opensearch >/dev/null 2>&1 || return 1
+  dc stop opensearch >"$tmp/out" 2>&1 || { cat "$tmp/out"; return 1; }
   dc_sql temporal-pg temporal "CREATE TABLE outage_probe (id int)" || return 1
   sleep 15
-  dc restart --no-deps pg-audit >/dev/null 2>&1 && dc start --wait opensearch >/dev/null 2>&1 || return 1
+  dc restart --no-deps pg-audit >"$tmp/out" 2>&1 &&
+    dc up -d --wait --wait-timeout 300 --no-deps --no-recreate opensearch >>"$tmp/out" 2>&1 || { cat "$tmp/out"; return 1; }
   wait_until 180 "중단 중의 감사 기록 도착" stored outage_probe || return 1
   [ "$(docker inspect -f '{{.RestartCount}}' "$(dc ps -q pg-audit)")" = 0 ] || { echo "수집기가 스스로 다시 시작함"; return 1; }
 }

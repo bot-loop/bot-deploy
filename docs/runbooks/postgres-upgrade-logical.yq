@@ -1,0 +1,56 @@
+# 운영 중인 Cluster 하나를 읽어 새 메이저의 Cluster <이름>-next와 논리 복제를 만듦
+# IMAGE: 새 이미지. DB가 하나인 클러스터만. temporal-pg는 DB가 둘이라 쓸 수 없음
+# plugins를 넣지 않아 새 클러스터는 WAL 보관소에 쓰지 않음
+.metadata.name as $name | .metadata.namespace as $ns | .spec.bootstrap.initdb.database as $db |
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "postgresql.cnpg.io/v1",
+      "kind": "Publication",
+      "metadata": {"name": $name + "-next", "namespace": $ns},
+      "spec": {
+        "cluster": {"name": $name}, "dbname": $db, "name": "next",
+        "target": {"allTables": true}, "publicationReclaimPolicy": "delete"
+      }
+    },
+    {
+      "apiVersion": "postgresql.cnpg.io/v1",
+      "kind": "Cluster",
+      "metadata": {"name": $name + "-next", "namespace": $ns},
+      "spec": {
+        "instances": .spec.instances,
+        "imageName": strenv(IMAGE),
+        "enablePDB": .spec.enablePDB,
+        "affinity": (.spec.affinity | del(.additionalPodAntiAffinity)),
+        "storage": .spec.storage,
+        "walStorage": .spec.walStorage,
+        "resources": .spec.resources,
+        "postgresql": .spec.postgresql,
+        "bootstrap": {"initdb": .spec.bootstrap.initdb * {"import": {
+          "type": "microservice",
+          "schemaOnly": true,
+          "databases": [$db],
+          "source": {"externalCluster": "origin"}
+        }}},
+        "externalClusters": [{
+          "name": "origin",
+          "connectionParameters": {
+            "host": $name + "-rw", "user": .spec.bootstrap.initdb.owner, "dbname": $db, "sslmode": "require"
+          },
+          "password": {"name": $name + "-app", "key": "password"}
+        }]
+      }
+    },
+    {
+      "apiVersion": "postgresql.cnpg.io/v1",
+      "kind": "Subscription",
+      "metadata": {"name": $name + "-next", "namespace": $ns},
+      "spec": {
+        "cluster": {"name": $name + "-next"}, "dbname": $db, "name": "next",
+        "externalClusterName": "origin", "publicationName": "next", "subscriptionReclaimPolicy": "delete"
+      }
+    }
+  ]
+}

@@ -18,6 +18,6 @@ externalClusters:
   - name: {{ $site }}
     plugin:
       name: barman-cloud.cloudnative-pg.io
-      parameters: {barmanObjectName: {{ $store }}, serverName: {{ $.key }}-pg}
+      parameters: {barmanObjectName: {{ $store }}, serverName: {{ include "bot-platform.pg-backup.folder" $ }}}
   {{- end }}
 {{- end -}}

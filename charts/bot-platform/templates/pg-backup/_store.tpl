@@ -18,3 +18,8 @@ instanceSidecarConfiguration:
     - {name: AWS_REQUEST_CHECKSUM_CALCULATION, value: when_required}
     - {name: AWS_RESPONSE_CHECKSUM_VALIDATION, value: when_required}
 {{- end -}}
+
+{{- /* 저장소 안의 폴더. 메이저마다 나눔. pg_upgrade는 타임라인을 1로 되돌려 같은 폴더에 쓰면 옛 WAL을 덮을 수 있음. 인자: root, key */ -}}
+{{- define "bot-platform.pg-backup.folder" -}}
+{{ .key }}-pg-{{ regexFind "^[0-9]+" (toString .root.Values.postgres.image.tag) }}
+{{- end -}}

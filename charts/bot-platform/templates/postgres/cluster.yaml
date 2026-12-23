@@ -48,6 +48,7 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: postgres-backup
+        serverName: {{ include "bot-platform.pg-backup.folder" (dict "root" $ "key" $key) }}
   backup:
     volumeSnapshot:
       className: {{ $pg.backup.volumeSnapshotClass }}
