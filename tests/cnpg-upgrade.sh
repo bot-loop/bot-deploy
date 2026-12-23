@@ -342,7 +342,8 @@ logical_replication_moves_to_new_major() {
   write_to "$pg-next" switched || return 1
   stop_writes || return 1
   verify_commits "$pg-next" online && verify_commits "$pg-next" switched || return 1
-  [ "$(sql "$pg-next" "INSERT INTO items (note) VALUES ('next') RETURNING id")" = 20001 ] ||
+  # 스위치오버를 거친 시퀀스는 미리 받아 둔 값만큼(최대 32) 건너뛸 수 있음
+  is_true "$pg-next" "INSERT INTO items (note) VALUES ('next') RETURNING id > 20000" ||
     { echo "시퀀스가 이어지지 않음"; return 1; }
   echo "측정 논리 복제: 쓰기 중단 $(pause_ms online switched)ms"
 
