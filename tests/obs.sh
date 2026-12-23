@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # OTel Collector와 Langfuse의 구성 검사. 컨테이너, 클러스터, 외부 네트워크를 쓰지 않음
-# 실제로 띄우는 검사는 tests/obs-live.sh. 설명은 docs/design/obs.md
+# 실제로 띄우는 검사는 tests/obs-collector.sh와 tests/obs-live.sh. 설명은 docs/design/obs.md
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit
 
@@ -140,10 +140,11 @@ def memory_limiter_is_first(target):
         check(0 < limiter["limit_percentage"] < 100, "메모리 상한이 없음")
 
 
-def redaction_covers_names(config):
-    """속성으로 옮기기, 가리기, 되돌리기가 이 순서로 있고 뒤에 다른 프로세서가 없음"""
+def redaction_covers_every_place(config):
+    """resource 새로 만들기, 속성으로 옮기기, 가리기, 되돌리기가 이 순서로 있고 뒤에 다른 프로세서가 없음
+    자리마다 실제로 가려지는지는 tests/obs-collector.sh가 봄"""
     for name, pipeline in pipelines(config, outside=True):
-        check(pipeline["processors"][-3:] == ["transform/expose", "redaction", "transform/restore"],
+        check(pipeline["processors"][-4:] == ["groupbyattrs", "transform/expose", "redaction", "transform/restore"],
               f"{name}의 프로세서 순서: {pipeline['processors']}")
     redaction = config["processors"]["redaction"]
     check(redaction["redact_all_types"] is True, "문자열이 아닌 속성을 검사하지 않음")
@@ -156,8 +157,8 @@ def redaction_covers_names(config):
 
 @each_target
 def every_pipeline_redacts(target):
-    redaction_covers_names(helm_collector(target))
-    redaction_covers_names(compose_collector())
+    redaction_covers_every_place(helm_collector(target))
+    redaction_covers_every_place(compose_collector())
 
 
 def persistent_queue(config):
@@ -275,7 +276,7 @@ def endpoint_comes_from_values():
 
 
 PEM = "\n".join(["-----BEGIN PRIVATE KEY-----", "a1" * 32, "a1" * 32, "a1+/" * 5 + "==", "-----END PRIVATE KEY-----"])
-# Collector는 RE2, 여기는 Python. 쓰는 문법이 겹치는 범위라 결과가 같음. 실제 Collector의 결과는 tests/obs-live.sh
+# Collector는 RE2, 여기는 Python. 쓰는 문법이 겹치는 범위라 결과가 같음. 실제 Collector의 결과는 tests/obs-collector.sh와 tests/obs-live.sh
 MASKED = {
     "휴대전화": ["010-1234-5678", "01012345678", "010 1234 5678", "010.1234.5678", "010)1234-5678", "+82 10-1234-5678",
              "+82-10-1234-5678", "821012345678", "번호는01012345678입니다", r'{"t":"a\n010-1234-5678"}', r"a\u000a01012345678",
@@ -300,7 +301,8 @@ MASKED_NAMES = ["password", "db.password", "DB_PASSWORD", "passwd", "secret", "c
                 "api_key", "api-key", "x-api-key", "openai.apiKey", "authorization", "http.request.header.authorization",
                 "Proxy-Authorization", "credential", "aws.credentials", "access_token", "accessToken", "refresh-token"]
 KEPT_NAMES = ["gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "gen_ai.request.max_tokens", "gen_ai.request.model",
-              "langfuse.observation.input", "langfuse.session.id", "service.name", "author", "redact.name", "redact.status"]
+              "langfuse.observation.input", "langfuse.session.id", "service.name", "author", "redact.name", "redact.status",
+              "redact.version", "redact.keys"]
 
 
 def mask(text, without=""):
@@ -497,7 +499,7 @@ def network_policy_allows_obs_paths(target):
     daily = "Deployment/bot-platform-obs-daily"
     env = container_env(target, daily)
     paths = [("StatefulSet/bot-platform-otel-collector", helm_collector(target)["exporters"]["otlp_http/langfuse"]["endpoint"])]
-    paths += [(daily, env[k]) for k in ("OTEL_COLLECTOR_URL", "LANGFUSE_URL", "CLICKHOUSE_URL", "HTTPS_PROXY")]
+    paths += [(daily, env[k]) for k in ("OTEL_COLLECTOR_URL", "LANGFUSE_URL", "CLICKHOUSE_URL", "S3_URL", "HTTPS_PROXY")]
     for source, url in paths:
         labels = pod_labels(target, source)
         peer, port = behind(target, url)
@@ -524,6 +526,8 @@ class Fake:
         self.arrives = True
         # 저장되는 내용을 바꾸는 함수
         self.rewrite = lambda stored: stored
+        # 보낸 것과 가린 것을 받아 버킷에 남는 원본을 만드는 함수
+        self.received = lambda sent, masked: masked
         self.connections = 0
         self.ready = True
         self.webhook_status = 200
@@ -558,6 +562,8 @@ class Fake:
         if path == "/hook-secret-path":
             self.alerts.append(json.loads(body)["text"])
             return self.webhook_status, ""
+        if path.startswith("/langfuse-events"):
+            return self.bucket(url, headers)
         if path == "/v1/traces":
             self.trace = body
             return 200, "{}"
@@ -597,18 +603,35 @@ class Fake:
         trace = urllib.parse.parse_qs(url.query).get("param_trace", [""])[0]
         if not self.arrives or not self.trace or trace not in self.trace:
             return 200, ""
+        return 200, json.dumps({"trace_id": trace, "project_id": "test-project", "row": self.rewrite(self.masked())},
+                               ensure_ascii=False)
+
+    def masked(self):
         stored = self.trace
         if self.mask_names:
             stored = json.dumps(mask_named(json.loads(stored)), ensure_ascii=False)
-        if self.mask:
-            stored = mask(stored, self.mask_without)
-        return 200, json.dumps({"trace_id": trace, "row": self.rewrite(stored)}, ensure_ascii=False)
+        return mask(stored, self.mask_without) if self.mask else stored
+
+    def bucket(self, url, headers):
+        """목록의 첫 쪽에는 다른 trace, 둘째 쪽에 확인용 trace가 있는 버킷"""
+        if not headers.get("authorization", "").startswith("AWS4-HMAC-SHA256 Credential=test-access/"):
+            return 403, "<Code>AccessDenied</Code>"
+        objects = {"other": "[]", "canary": self.received(self.trace, self.masked())}
+        if url.path != "/langfuse-events":
+            return 200, objects[url.path.rsplit("/", 1)[1]]
+        query = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+        if not re.fullmatch(r"otel/test-project/\d{4}/\d\d/\d\d/\d\d/\d\d/", query["prefix"]):
+            return 400, query["prefix"]
+        if "continuation-token" in query:
+            return 200, f"<Contents><Key>{query['prefix']}canary</Key></Contents>"
+        return 200, f"<Contents><Key>{query['prefix']}other</Key></Contents><NextContinuationToken>a+/=</NextContinuationToken>"
 
     def env(self, webhook="/hook-secret-path"):
         return {
             "PATH": os.environ["PATH"], "LANGFUSE_URL": self.url, "LANGFUSE_PUBLIC_KEY": "pk-lf-test",
             "LANGFUSE_SECRET_KEY": "sk-lf-test", "OTEL_COLLECTOR_URL": self.url, "CLICKHOUSE_URL": self.url,
             "CLICKHOUSE_USER": "default", "CLICKHOUSE_PASSWORD": "test", "RETENTION_DAYS": "7",
+            "S3_URL": self.url, "S3_BUCKET": "langfuse-events", "S3_ACCESS_KEY": "test-access", "S3_SECRET_KEY": "test-secret",
             "DASHBOARDS_FILE": f"{CHART}/templates/obs/_dashboards.json.tpl",
             "READY_TIMEOUT_SECONDS": "2", "ARRIVE_TIMEOUT_SECONDS": "2",
             "ALERT_WEBHOOK_URL": self.url + webhook if webhook.startswith("/") else webhook,
@@ -662,6 +685,31 @@ def daily_alerts_on_unmasked_names():
 
 def daily_alerts_when_trace_does_not_arrive():
     fails_with_alert("확인용 trace가 events_full에 저장되지 않음", arrives=False)
+    fails_with_alert("확인용 trace가 langfuse-events에 저장되지 않음", received=lambda sent, masked: "[]")
+
+
+# 속성값이 아니거나 redaction이 건너뛰는 자리와, 확인용 trace에서 그 자리를 읽는 함수
+OTHER_PLACES = {
+    "scopeVersion": lambda r: r["scopeSpans"][0]["scope"]["version"],
+    "traceState": lambda r: r["scopeSpans"][0]["spans"][0]["traceState"],
+    "linkTraceState": lambda r: r["scopeSpans"][0]["spans"][0]["links"][0]["traceState"],
+    "linkAttribute": lambda r: r["scopeSpans"][0]["spans"][0]["links"][0]["attributes"],
+    "attributeName": lambda r: [a["key"] for a in r["scopeSpans"][0]["spans"][0]["events"][0]["attributes"]],
+    "summaryAttribute": lambda r: [a["value"] for a in r["scopeSpans"][0]["spans"][0]["events"][0]["attributes"]
+                                   if a["key"] == "redaction.masked.keys"],
+    "schemaUrl": lambda r: r["schemaUrl"],
+    "entityRef": lambda r: r["resource"]["entityRefs"],
+}
+
+
+def daily_alerts_on_unmasked_places():
+    """ClickHouse에는 없고 버킷의 수신 원본에만 남은 것도 알림이 가는지, 어느 자리인지 적는지"""
+    for place, read in OTHER_PLACES.items():
+        def received(sent, masked, read=read):
+            return masked + json.dumps(read(json.loads(sent)["resourceSpans"][0]), ensure_ascii=False)
+        fake, out = fails_with_alert(f"langfuse-events에 저장됨: {place} (", received=received)
+        sent = re.findall(r"010-000\d-\d{4}", fake.trace)
+        check(not any(s in fake.alerts[0] + out for s in sent), "알림이나 출력에 개인정보가 있음")
 
 
 def daily_alerts_on_unmasked_private_key():
@@ -815,7 +863,7 @@ class FakeEgress:
 def daily_alert_goes_through_egress_proxy():
     # 배포되는 환경 변수를 그대로 쓰고 주소만 가짜로 바꿈
     deployed = container_env("company", "Deployment/bot-platform-obs-daily")
-    internal = {urllib.parse.urlsplit(deployed[k]).hostname for k in ("LANGFUSE_URL", "OTEL_COLLECTOR_URL", "CLICKHOUSE_URL")}
+    internal = {urllib.parse.urlsplit(deployed[k]).hostname for k in ("LANGFUSE_URL", "OTEL_COLLECTOR_URL", "CLICKHOUSE_URL", "S3_URL")}
     check(set(deployed["NO_PROXY"].split(",")) == internal, f"NO_PROXY가 내부 주소와 다름: {deployed['NO_PROXY']}")
     check(deployed["HTTPS_PROXY"] == "http://egress-obs:3128", deployed["HTTPS_PROXY"])
     # 프록시를 거치지 않으면 실제 서버에 닿는 대신 이름 풀이에서 실패하게 .invalid를 씀
@@ -843,6 +891,7 @@ TESTS = [
     redaction_masks_sensitive_names, redaction_patterns_keep_ordinary_values, langfuse_images_are_patched, template_rejects_old_langfuse,
     compose_env_matches_helm, worker_waits_for_clickhouse, migration_is_not_killed_by_liveness, login_is_sso_only, retention_is_same_everywhere, template_rejects_bad_retention,
     daily_passes_and_is_idempotent, daily_alerts_on_unmasked_data, daily_alerts_on_unmasked_names, daily_alerts_on_unmasked_private_key,
+    daily_alerts_on_unmasked_places,
     daily_is_ready_only_after_passing, daily_alerts_when_trace_does_not_arrive,
     daily_alerts_when_content_is_dropped, daily_alerts_on_stored_llm_key, daily_alerts_when_retention_is_not_applied,
     daily_alerts_when_langfuse_is_down, daily_reports_failed_alert_without_url, daily_fails_without_webhook,

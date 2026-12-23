@@ -2,7 +2,7 @@
 // 사용법: node daily.mjs        바로 한 번, 뒤로는 하루 한 번. 실패하면 한 시간 뒤 다시
 //         node daily.mjs once   한 번. 실패하면 종료 코드 1
 // Helm과 Compose가 이 파일 하나를 함께 씀(docs/design/obs.md)
-import { randomBytes, randomInt } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -27,6 +27,10 @@ const config = {
   clickhouse: env("CLICKHOUSE_URL"),
   clickhouseUser: env("CLICKHOUSE_USER"),
   clickhousePassword: env("CLICKHOUSE_PASSWORD"),
+  s3: env("S3_URL"),
+  s3Bucket: env("S3_BUCKET"),
+  s3AccessKey: env("S3_ACCESS_KEY"),
+  s3SecretKey: env("S3_SECRET_KEY"),
   retentionDays: Number(env("RETENTION_DAYS")),
   dashboards: env("DASHBOARDS_FILE"),
   webhook: env("ALERT_WEBHOOK_URL"),
@@ -67,6 +71,26 @@ async function clickhouse(sql, params = {}) {
     body: sql,
   });
   return text.split("\n").filter(Boolean);
+}
+
+// AWS 서명 버전 4의 GET. path는 /버킷/객체, query의 값은 문자열
+async function s3(path, query = {}) {
+  const url = new URL(path, config.s3);
+  url.search = Object.keys(query).sort().map((k) => `${k}=${encodeURIComponent(query[k])}`).join("&");
+  const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+  const hmac = (key, text) => createHmac("sha256", key).update(text).digest();
+  const time = new Date().toISOString().replace(/[-:]|\.\d+/g, "");
+  const scope = [time.slice(0, 8), "us-east-1", "s3", "aws4_request"];
+  const signed = { host: url.host, "x-amz-content-sha256": sha256(""), "x-amz-date": time };
+  const names = Object.keys(signed).join(";");
+  const canonical = ["GET", url.pathname, url.search.slice(1),
+    ...Object.entries(signed).map(([name, value]) => `${name}:${value}`), "", names, sha256("")].join("\n");
+  const key = scope.reduce(hmac, `AWS4${config.s3SecretKey}`);
+  const signature = hmac(key, ["AWS4-HMAC-SHA256", time, scope.join("/"), sha256(canonical)].join("\n")).toString("hex");
+  const { host, ...headers } = signed;
+  headers.authorization =
+    `AWS4-HMAC-SHA256 Credential=${config.s3AccessKey}/${scope.join("/")}, SignedHeaders=${names}, Signature=${signature}`;
+  return request(url, { headers });
 }
 
 async function until(seconds, what, probe) {
@@ -157,6 +181,11 @@ async function llmConnections() {
   if (meta.totalItems !== 0) throw new Error(`Langfuse에 저장된 LLM 연결이 ${meta.totalItems}개 있음. 공급사 키를 지움`);
 }
 
+// 속성값이 아니거나 redaction이 건너뛰는 자리. 값이 자리마다 달라 알림에서 어디가 샜는지 보임
+const OTHER_PLACES = [
+  "scopeVersion", "traceState", "linkTraceState", "linkAttribute", "attributeName", "summaryAttribute", "schemaUrl", "entityRef",
+];
+
 function fakePersonalData() {
   const digits = (n) => Array.from({ length: n }, () => randomInt(10)).join("");
   const tail = digits(4);
@@ -170,6 +199,7 @@ function fakePersonalData() {
     email: `canary-${randomBytes(4).toString("hex")}@example.com`,
     card: `4000-0000-0000-${card}`,
     cardDigits: `400000000000${card}`,
+    ...Object.fromEntries(OTHER_PLACES.map((place, i) => [place, `010-000${i + 1}-${digits(4)}`])),
     // 개인 키 본문의 마지막 줄. JSON으로 저장되면 줄바꿈이 \n으로 바뀌므로 한 줄만 찾고, /가 \/로 바뀌지 않게 16진수로 둠
     privateKey: randomBytes(32).toString("hex"),
   };
@@ -192,12 +222,18 @@ function canaryTrace(traceId, marker, fake, named) {
   const now = BigInt(Date.now()) * 1_000_000n;
   return {
     resourceSpans: [{
-      resource: { attributes: attributes({ "service.name": "obs-daily", "canary.owner": fake.phone }) },
+      schemaUrl: `https://example.com/${fake.schemaUrl}`,
+      resource: {
+        attributes: attributes({ "service.name": "obs-daily", "canary.owner": fake.phone }),
+        entityRefs: [{ type: "service", idKeys: [fake.entityRef] }],
+      },
       scopeSpans: [{
-        scope: { name: `obs-daily ${fake.email}` },
+        schemaUrl: `https://example.com/${fake.schemaUrl}`,
+        scope: { name: `obs-daily ${fake.email}`, version: `1.0 ${fake.scopeVersion}` },
         spans: [{
           traceId,
           spanId: randomBytes(8).toString("hex"),
+          traceState: `canary=${fake.traceState}`,
           name: `obs-daily ${fake.phone}`,
           kind: 1,
           startTimeUnixNano: String(now - 1_000_000n),
@@ -213,11 +249,51 @@ function canaryTrace(traceId, marker, fake, named) {
             ...Object.fromEntries(Object.entries(named).map(([name, value]) => [`canary.${name}`, value])),
           }),
           status: { code: 2, message: `실패 ${fake.phone}` },
-          events: [{ timeUnixNano: String(now), name: `문의 ${fake.phone}`, attributes: attributes({ email: fake.email }) }],
+          events: [{
+            timeUnixNano: String(now),
+            name: `문의 ${fake.phone}`,
+            attributes: attributes({
+              email: fake.email,
+              [`contact ${fake.attributeName}`]: "이름에 번호가 든 속성",
+              // redaction이 자기가 쓴 요약으로 보고 건너뛰는 이름
+              "redaction.masked.keys": fake.summaryAttribute,
+            }),
+          }],
+          links: [{
+            traceId: randomBytes(16).toString("hex"),
+            spanId: randomBytes(8).toString("hex"),
+            traceState: `canary=${fake.linkTraceState}`,
+            attributes: attributes({ contact: fake.linkAttribute }),
+          }],
         }],
       }],
     }],
   };
+}
+
+// Langfuse가 받은 그대로 올려 둔 원본. ClickHouse에 옮기지 않는 자리까지 들어 있음
+// 이름이 otel/<프로젝트>/<UTC로 분까지>/<임의 값>.json이라 보낸 때부터 지금까지를 훑어 표시로 찾음
+async function received(projectId, marker, since) {
+  const seen = new Set();
+  return until(config.arriveSeconds, `확인용 trace가 ${config.s3Bucket}에 저장되지 않음`, async () => {
+    for (let minute = Math.floor(since / 60_000); minute <= Date.now() / 60_000; minute++) {
+      const at = new Date(minute * 60_000).toISOString().slice(0, 16).replace(/[-T:]/g, "/");
+      const query = { "list-type": "2", prefix: `otel/${projectId}/${at}/` };
+      for (;;) {
+        const page = await s3(`/${config.s3Bucket}`, query);
+        for (const [, key] of page.matchAll(/<Key>([^<]+)<\/Key>/g)) {
+          if (seen.has(key)) continue;
+          const text = await s3(`/${config.s3Bucket}/${key}`);
+          if (text.includes(marker)) return text;
+          seen.add(key);
+        }
+        const next = page.match(/<NextContinuationToken>([^<]+)</);
+        if (!next) break;
+        query["continuation-token"] = next[1];
+      }
+    }
+    return false;
+  });
 }
 
 async function masking() {
@@ -225,26 +301,31 @@ async function masking() {
   const marker = `canary-${randomBytes(6).toString("hex")}`;
   const fake = fakePersonalData();
   const named = fakeNamedSecrets();
+  const sent = Date.now();
   await request(`${config.collector}/v1/traces`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(canaryTrace(traceId, marker, fake, named)),
   });
+  const check = (place, text) => {
+    const leaked = Object.entries({ ...fake, ...named }).filter(([, value]) => text.includes(value)).map(([kind]) => kind);
+    if (leaked.length) throw new Error(`가려지지 않은 개인정보가 ${place}에 저장됨: ${leaked.join(", ")} (trace ${traceId})`);
+  };
   const stored = {};
   for (const table of ["events_full", "events_core"]) {
-    stored[table] = (await until(config.arriveSeconds, `확인용 trace가 ${table}에 저장되지 않음`, async () => {
+    stored[table] = await until(config.arriveSeconds, `확인용 trace가 ${table}에 저장되지 않음`, async () => {
       const rows = await clickhouse(
         `SELECT * FROM ${table} WHERE trace_id = {trace:String} FORMAT JSONEachRow`, { trace: traceId });
       return rows.length > 0 && rows;
-    })).join("\n");
-    const leaked = Object.entries({ ...fake, ...named })
-      .filter(([, value]) => stored[table].includes(value)).map(([kind]) => kind);
-    if (leaked.length) throw new Error(`가려지지 않은 개인정보가 ${table}에 저장됨: ${leaked.join(", ")} (trace ${traceId})`);
+    });
+    check(table, stored[table].join("\n"));
   }
   // 내용이 통째로 빠진 것을 가려진 것으로 읽지 않음
-  if (!stored.events_full.includes(marker) || !stored.events_full.includes(MASK)) {
+  const full = stored.events_full.join("\n");
+  if (!full.includes(marker) || !full.includes(MASK)) {
     throw new Error(`확인용 trace의 내용이 저장되지 않음 (trace ${traceId})`);
   }
+  check(config.s3Bucket, await received(JSON.parse(stored.events_full[0]).project_id, marker, sent));
   await api("DELETE", `/api/public/traces/${traceId}`);
 }
 

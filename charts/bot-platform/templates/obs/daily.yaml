@@ -49,6 +49,8 @@ spec:
             - {name: OTEL_COLLECTOR_URL, value: "http://bot-platform-otel-collector:4318"}
             - {name: CLICKHOUSE_URL, value: "http://bot-platform-langfuse-clickhouse-headless:8123"}
             - {name: CLICKHOUSE_USER, value: default}
+            - {name: S3_URL, value: "http://bot-platform-s3-all-in-one:8333"}
+            - {name: S3_BUCKET, value: {{ .Values.langfuse.s3.eventUpload.bucket | quote }}}
             - {name: RETENTION_DAYS, value: {{ include "bot-platform.obs.retentionDays" . | quote }}}
             - {name: DASHBOARDS_FILE, value: /opt/obs/dashboards.json}
             - {name: READY_TIMEOUT_SECONDS, value: "900"}
@@ -56,13 +58,17 @@ spec:
             # 웹훅만 https라 프록시를 거침. Node의 fetch는 NODE_USE_ENV_PROXY가 있어야 HTTPS_PROXY를 읽음
             - {name: NODE_USE_ENV_PROXY, value: "1"}
             - {name: HTTPS_PROXY, value: "http://egress-obs:3128"}
-            - {name: NO_PROXY, value: "bot-platform-langfuse-web,bot-platform-otel-collector,bot-platform-langfuse-clickhouse-headless"}
+            - {name: NO_PROXY, value: "bot-platform-langfuse-web,bot-platform-otel-collector,bot-platform-langfuse-clickhouse-headless,bot-platform-s3-all-in-one"}
             - name: LANGFUSE_PUBLIC_KEY
               valueFrom: {secretKeyRef: {name: langfuse-app, key: project-public-key}}
             - name: LANGFUSE_SECRET_KEY
               valueFrom: {secretKeyRef: {name: langfuse-app, key: project-secret-key}}
             - name: CLICKHOUSE_PASSWORD
               valueFrom: {secretKeyRef: {name: langfuse-clickhouse, key: password}}
+            - name: S3_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: langfuse-s3, key: accessKey}}
+            - name: S3_SECRET_KEY
+              valueFrom: {secretKeyRef: {name: langfuse-s3, key: secretKey}}
             - name: ALERT_WEBHOOK_URL
               valueFrom: {secretKeyRef: {name: langfuse-app, key: alert-webhook-url}}
           readinessProbe:

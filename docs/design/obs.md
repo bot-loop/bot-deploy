@@ -52,13 +52,27 @@
 | API 키와 토큰 | `sk-`, `ghp_`, `github_pat_`, `glpat-`, `xoxb-`, `AKIA`, `AIza`, JWT, `Bearer`, PEM 개인 키 |
 | 이름이 `password`, `secret`, `api_key`, `authorization` 등인 속성 | 값 전체 |
 
-- 리소스, scope, span, 이벤트의 속성과 span 이름, 상태 메시지, 이벤트 이름을 봄. `redaction` 프로세서는 속성만 보므로 이름은 속성으로 옮겨 가린 뒤 되돌림
-- 가린 자리는 `****`. trace ID, 토큰 수, 시각은 그대로
+Langfuse는 받은 trace를 통째로 버킷 `langfuse-events`에도 올리므로, 화면에 나오지 않는 자리도 가리거나 버린다. `redaction` 프로세서는 속성값만 보아 나머지는 `transform`과 `groupbyattrs`가 맡는다.
+
+| 자리 | 처리 |
+|---|---|
+| 리소스, scope, span, 이벤트의 속성값. 배열과 맵 속까지 | 걸린 부분만 `****` |
+| scope 이름과 버전, span 이름, 상태 메시지, 이벤트 이름 | 속성으로 옮겨 가린 뒤 되돌림 |
+| 속성 이름 | 하나라도 걸리면 그 리소스, scope, span, 이벤트에서 영문자, 점, 밑줄로만 된 이름만 남기고 버림 |
+| 이름이 `redaction.`으로 시작하는 속성 | 버림. `redaction`이 자기가 쓴 요약으로 보고 검사하지 않음 |
+| `traceState`, span의 link | 버림. Langfuse가 쓰지 않음 |
+| `schemaUrl`, 리소스의 `entityRefs` | 버림. `groupbyattrs`가 속성만 옮겨 리소스를 새로 만듦 |
+
+- trace ID, 토큰 수, 시각은 그대로
+- `groupbyattrs`는 한 요청에서 이름과 버전이 같은 scope를 하나로 합침. 두 scope의 속성이 다르면 먼저 온 것만 남음
+- Collector의 이미지를 올리면 `tests/obs-collector.sh`가 자리마다 다시 확인. OTLP에 새 자리가 생기면 이 검사에도 더해야 함
 
 놓치거나 지나치게 가리는 경우
 
 - 영문자에 붙은 번호(`tel01012345678`), 구분자 없는 유선전화는 놓침
 - 사람 이름, 주소, 계좌번호는 형식으로 가려낼 수 없어 보지 않음
+- 맵 속에서는 값의 형식만 봄. `{"password": "..."}`처럼 이름으로 가려야 하는 값은 놓침
+- 바이트 배열 속성은 base64로 바뀐 글자만 봄
 - `0.01012345678`처럼 휴대전화와 같은 소수는 가림
 - 13자리 밀리초 시각은 2027-01-26부터 일부가 주민등록번호 형식과 겹쳐 가려질 수 있음. 시각은 OTLP의 시각 필드에 적음
 - JSON 문자열 안의 숫자 값을 가리면 JSON이 깨져 화면에 문자열로 보임
@@ -72,13 +86,14 @@
 | 보관 기간 | ClickHouse 테이블 다섯 개의 TTL을 보관 일수로 맞춤 | 바꾼 뒤에도 다름 |
 | 대시보드 | 정의 파일대로 위젯과 대시보드를 만들거나 고침 | API 오류 |
 | LLM 연결 | Langfuse에 저장된 공급사 연결을 셈 | 1개 이상 |
-| 개인정보 가림 | 가짜 전화번호, 주민등록번호, 이메일, 카드번호, PEM 개인 키와 이름이 `password`, `secret`, `api_key`, `authorization`인 속성이 든 trace를 SDK 없이 Collector로 보내고 ClickHouse에서 읽음 | 원래 값이 남아 있음, 도착하지 않음, 내용이 비어 있음 |
+| 개인정보 가림 | 가짜 전화번호, 주민등록번호, 이메일, 카드번호, PEM 개인 키와 이름이 `password`, `secret`, `api_key`, `authorization`인 속성이 든 trace를 SDK 없이 Collector로 보내고 ClickHouse와 버킷 `langfuse-events`의 수신 원본에서 읽음. scope 버전, `traceState`, link, 속성 이름, `schemaUrl`, `entityRefs`에도 번호를 둠 | 원래 값이 남아 있음, 도착하지 않음, 내용이 비어 있음 |
 
 - CronJob 대신 계속 떠 있는 파드 하나. 설치 직후에 바로 돌고, 통과해야 준비 상태가 되고, Compose와 스크립트와 주기가 같음
 - 25시간 안에 통과한 적이 없으면 준비 상태에서 빠짐
 - 실패하면 `OBS_ALERT_WEBHOOK_URL`로 `{"text": "..."}`를 POST. 알림에는 개인정보나 키의 종류, 속성 이름, trace ID만 적음. 값이 `none`이면 로그에만 남음
 - 알림은 프록시 `egress-obs`로만 나감. 웹훅 주소는 `https://`이고 호스트가 `egress-allow.yaml`의 `obs`에 있어야 함. 기본은 `hooks.slack.com`. 다른 호스트면 프록시가 거부하고 로그에 `알림 전송 실패`가 남음. 쿠버네티스는 `values-company.private.yaml`의 `egress.allow.obs`로 바꿈. Compose는 바꾸는 환경 변수가 없음
-- 확인용 trace는 환경 이름이 `canary`이고 확인 뒤 지움. 대시보드의 집계에서 빠짐
+- 수신 원본을 읽으려고 `langfuse-s3`의 키를 씀. Langfuse와 같은 키라 쓰기도 되지만 스크립트는 읽기만 함
+- 확인용 trace는 환경 이름이 `canary`이고 확인 뒤 지움. 버킷의 수신 원본은 가린 채로 보관 기간까지 남음. 대시보드의 집계에서 빠짐
 - 손으로 한 번 돌리기: `kubectl exec deploy/bot-platform-obs-daily -- node /opt/obs/daily.mjs once`, Compose는 `docker compose ... run --rm obs-daily once`. 실패하면 종료 코드 1
 - 대시보드를 화면에서 고치면 다음 실행 때 파일의 내용으로 돌아감. 바꿀 때는 정의 파일을 고침. 이름이 다른 대시보드는 건드리지 않음
 
@@ -108,10 +123,11 @@
 
 ```sh
 tests/obs.sh        # 렌더링과 설정, 가짜 서버로 일일 작업. 컨테이너를 띄우지 않음
+tests/obs-collector.sh   # Collector 컨테이너 하나로 자리마다 가려지는지. Docker가 필요
 tests/obs-live.sh   # Compose로 실제 기동. 메모리 6GiB쯤 필요. CI의 obs 작업이 돌림
 ```
 
-`tests/obs-live.sh`는 bot-record의 예제 실행을 보내 대시보드 질의에 나오는지 보고, Langfuse, Collector, Postgres, Valkey, ClickHouse, SeaweedFS를 하나씩 멈춘 동안 받은 trace가 도착하는지, 가림을 뺀 Collector에서 일일 작업이 알림을 보내는지, Langfuse의 응답 코드마다 다시 보내거나 버리는지 본다. 알림은 `hooks.slack.com` 이름의 시험용 서버가 `egress-obs`를 거쳐 받는다.
+`tests/obs-live.sh`는 bot-record의 예제 실행을 보내 대시보드 질의에 나오는지 보고, Langfuse, Collector, Postgres, Valkey, ClickHouse, SeaweedFS를 하나씩 멈춘 동안 받은 trace가 도착하는지, 가림을 뺀 Collector와 link만 버리지 않는 Collector에서 일일 작업이 알림을 보내는지, Langfuse의 응답 코드마다 다시 보내거나 버리는지 본다. 알림은 `hooks.slack.com` 이름의 시험용 서버가 `egress-obs`를 거쳐 받는다.
 
 쿠버네티스는 `tests/obs.sh`가 렌더링한 NetworkPolicy로 Collector와 일일 작업의 경로가 열려 있는지 계산하고, `tests/egress-components.sh`가 kind에 설치해 일일 작업이 통과하는지 본다.
 

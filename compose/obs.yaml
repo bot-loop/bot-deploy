@@ -87,7 +87,7 @@ services:
   # Langfuse를 기다리지 않음. 멈춰 있는 동안 받은 trace는 큐 볼륨에 쌓임
   otel-collector:
     <<: *common
-    labels: {bot-platform.config: "a74427beab64"}
+    labels: {bot-platform.config: "39749c3984f7"}
     image: docker.io/otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
     command: [--config=/conf/relay.yaml]
     user: "1001:1001"
@@ -334,13 +334,15 @@ services:
   # 보관 기간·대시보드 적용과 개인정보 가림 확인. Helm과 같은 스크립트를 하루 한 번 돌림
   obs-daily:
     <<: *common
-    labels: {bot-platform.config: "131b00edb1fb"}
+    labels: {bot-platform.config: "f1df91c7b63a"}
     image: docker.io/langfuse/langfuse-worker:4.98.0@sha256:b1bfe08d18ca8e5347e21750228a0440e9178e5436ff25f0b0ac98ce548daf86
     environment:
       LANGFUSE_URL: http://bot-platform-langfuse-web:3000
       OTEL_COLLECTOR_URL: http://bot-platform-otel-collector:4318
       CLICKHOUSE_URL: http://bot-platform-langfuse-clickhouse-headless:8123
       CLICKHOUSE_USER: default
+      S3_URL: http://bot-platform-s3-all-in-one:8333
+      S3_BUCKET: langfuse-events
       RETENTION_DAYS: "${LANGFUSE_RETENTION_DAYS:?}"
       DASHBOARDS_FILE: /opt/obs/dashboards.json
       READY_TIMEOUT_SECONDS: "900"
@@ -348,10 +350,12 @@ services:
       # 웹훅만 https라 프록시를 거침. Node의 fetch는 NODE_USE_ENV_PROXY가 있어야 HTTPS_PROXY를 읽음
       NODE_USE_ENV_PROXY: "1"
       HTTPS_PROXY: http://egress-obs:3128
-      NO_PROXY: bot-platform-langfuse-web,bot-platform-otel-collector,bot-platform-langfuse-clickhouse-headless
+      NO_PROXY: bot-platform-langfuse-web,bot-platform-otel-collector,bot-platform-langfuse-clickhouse-headless,bot-platform-s3-all-in-one
       LANGFUSE_PUBLIC_KEY: ""
       LANGFUSE_SECRET_KEY: ""
       CLICKHOUSE_PASSWORD: ""
+      S3_ACCESS_KEY: ""
+      S3_SECRET_KEY: ""
       ALERT_WEBHOOK_URL: ""
     # 뒤에 붙는 인자(once)는 스크립트로 넘어감
     entrypoint:
@@ -363,8 +367,10 @@ services:
         LANGFUSE_PUBLIC_KEY="$$(cat /run/secrets/langfuse-app-project-public-key)"
         LANGFUSE_SECRET_KEY="$$(cat /run/secrets/langfuse-app-project-secret-key)"
         CLICKHOUSE_PASSWORD="$$(cat /run/secrets/langfuse-clickhouse-password)"
+        S3_ACCESS_KEY="$$(cat /run/secrets/langfuse-s3-access-key)"
+        S3_SECRET_KEY="$$(cat /run/secrets/langfuse-s3-secret-key)"
         ALERT_WEBHOOK_URL="$$(cat /run/secrets/langfuse-app-alert-webhook-url)"
-        export LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY CLICKHOUSE_PASSWORD ALERT_WEBHOOK_URL
+        export LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY CLICKHOUSE_PASSWORD S3_ACCESS_KEY S3_SECRET_KEY ALERT_WEBHOOK_URL
         exec node /opt/obs/daily.mjs "$$@"
       - obs-daily
     command: []
@@ -378,6 +384,8 @@ services:
       - langfuse-app-project-secret-key
       - langfuse-app-alert-webhook-url
       - langfuse-clickhouse-password
+      - langfuse-s3-access-key
+      - langfuse-s3-secret-key
     depends_on:
       secrets-owner: {condition: service_completed_successfully}
       egress-obs: {condition: service_healthy}

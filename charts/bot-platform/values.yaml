@@ -330,11 +330,26 @@ otel-collector:
         check_interval: 1s
         limit_percentage: 80
         spike_limit_percentage: 25
-      # redaction은 속성만 봄. 이름과 상태 메시지는 속성으로 옮겨 가린 뒤 되돌림
+      # 속성만 옮겨 resource를 새로 만듦. 가릴 수 없는 entityRefs와 schemaUrl이 빠짐
+      groupbyattrs: {}
+      # redaction은 속성값만 봄. 다른 자리는 속성으로 옮겨 가린 뒤 되돌리고, Langfuse가 쓰지 않는 traceState와 link는 버림
       transform/expose:
         error_mode: propagate
         trace_statements:
+          - set(span.trace_state, "")
+          - set(span.links, nil)
+          # redaction이 자기가 쓴 요약으로 보고 검사하지 않는 이름
+          - delete_matching_keys(resource.attributes, "^redaction[.]")
+          - delete_matching_keys(scope.attributes, "^redaction[.]")
+          - delete_matching_keys(span.attributes, "^redaction[.]")
+          - delete_matching_keys(spanevent.attributes, "^redaction[.]")
+          # 속성 이름. 되돌릴 때 가려졌는지만 봄
+          - set(resource.attributes["redact.keys"], Keys(resource.attributes))
+          - set(scope.attributes["redact.keys"], Keys(scope.attributes))
+          - set(span.attributes["redact.keys"], Keys(span.attributes))
+          - set(spanevent.attributes["redact.keys"], Keys(spanevent.attributes))
           - set(scope.attributes["redact.name"], scope.name)
+          - set(scope.attributes["redact.version"], scope.version)
           - set(span.attributes["redact.name"], span.name)
           - set(span.attributes["redact.status"], span.status.message)
           - set(spanevent.attributes["redact.name"], spanevent.name)
@@ -364,8 +379,19 @@ otel-collector:
       transform/restore:
         error_mode: propagate
         trace_statements:
+          # 이름 하나라도 가려졌으면 영문자, 점, 밑줄로만 된 이름만 남김. 가리지 않은 목록은 문자열이 아니라 배열
+          - keep_matching_keys(resource.attributes, "^[A-Za-z]{1,19}([._][A-Za-z]{1,19})*$$") where IsString(resource.attributes["redact.keys"])
+          - keep_matching_keys(scope.attributes, "^[A-Za-z]{1,19}([._][A-Za-z]{1,19})*$$") where IsString(scope.attributes["redact.keys"])
+          - keep_matching_keys(span.attributes, "^[A-Za-z]{1,19}([._][A-Za-z]{1,19})*$$") where IsString(span.attributes["redact.keys"])
+          - keep_matching_keys(spanevent.attributes, "^[A-Za-z]{1,19}([._][A-Za-z]{1,19})*$$") where IsString(spanevent.attributes["redact.keys"])
+          - delete_key(resource.attributes, "redact.keys")
+          - delete_key(scope.attributes, "redact.keys")
+          - delete_key(span.attributes, "redact.keys")
+          - delete_key(spanevent.attributes, "redact.keys")
           - set(scope.name, scope.attributes["redact.name"])
           - delete_key(scope.attributes, "redact.name")
+          - set(scope.version, scope.attributes["redact.version"])
+          - delete_key(scope.attributes, "redact.version")
           - set(span.name, span.attributes["redact.name"])
           - delete_key(span.attributes, "redact.name")
           - set(span.status.message, span.attributes["redact.status"])
@@ -415,7 +441,7 @@ otel-collector:
       pipelines:
         traces:
           receivers: [otlp]
-          processors: [memory_limiter, transform/expose, redaction, transform/restore]
+          processors: [memory_limiter, groupbyattrs, transform/expose, redaction, transform/restore]
           exporters: [otlp_http/queue]
         traces/queue:
           receivers: [otlp/queue]

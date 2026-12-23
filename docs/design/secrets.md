@@ -38,7 +38,7 @@
 | `OBS_ALERT_WEBHOOK_URL` | `langfuse-app` / `alert-webhook-url` | [일일 작업](obs.md#일일-작업)의 실패 알림을 받을 `https://` 웹훅 주소. 보내지 않으려면 `none` |
 | `LANGFUSE_REDIS_PASSWORD` | `langfuse-redis-auth` / `default` | |
 | `LANGFUSE_CLICKHOUSE_PASSWORD` | `langfuse-clickhouse` / `password` | |
-| `LANGFUSE_S3_ACCESS_KEY` | `langfuse-s3` / `accessKey` | |
+| `LANGFUSE_S3_ACCESS_KEY` | `langfuse-s3` / `accessKey` | Langfuse와 일일 작업이 씀 |
 | `LANGFUSE_S3_SECRET_KEY` | `langfuse-s3` / `secretKey` | |
 | `OPENSEARCH_ADMIN_PASSWORD` | `opensearch-admin` / `password` | OpenSearch의 비밀번호 강도 검사를 통과해야 함 |
 | `LANGFUSE_OIDC_CLIENT_ID`, `LANGFUSE_OIDC_CLIENT_SECRET` | `langfuse-oidc` / `client-id`, `client-secret` | IdP에 등록한 Langfuse 클라이언트 |

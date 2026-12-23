@@ -41,6 +41,7 @@ paths:
   - {from: obs-daily, to: otel-collector, ports: [4318]}
   - {from: obs-daily, to: langfuse, ports: [3000]}
   - {from: obs-daily, to: clickhouse, ports: [8123]}
+  - {from: obs-daily, to: s3, ports: [8333]}
   - {from: s3-bucket-job, to: s3, ports: [8080, 8333, 8888, 9333, 18080, 18888, 19333]}
   - {from: clickhouse, to: clickhouse-keeper, ports: [2181]}
   - {from: clickhouse, to: clickhouse, ports: [9000, 9001, 9009]}
