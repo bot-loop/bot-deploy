@@ -67,31 +67,3 @@ service:
       receivers: [failover]
       exporters: [opensearch]
 {{- end -}}
-
-{{- /* 색인은 달마다 하나. 월말 기록도 13개월(최대 397일)을 채우도록 색인을 만든 날부터 31일을 더 둠 */ -}}
-{{- define "bot-platform.pg-security.retention" -}}
-policy:
-  description: pgAudit 기록 13개월 보관
-  default_state: keep
-  states:
-    - name: keep
-      actions: []
-      transitions:
-        - {state_name: delete, conditions: {min_index_age: 428d}}
-    - name: delete
-      actions: [{delete: {}}]
-      transitions: []
-  ism_template:
-    - {index_patterns: [pg-audit-*], priority: 100}
-{{- end -}}
-
-{{- /* 감사 구문이 날짜처럼 생겨도 문자열로 저장. 형이 어긋난 문서는 색인이 거부하고 뒤 기록까지 막힘 */ -}}
-{{- define "bot-platform.pg-security.index" -}}
-index_patterns: [pg-audit-*]
-template:
-  settings: {number_of_shards: 1, auto_expand_replicas: 0-1}
-  mappings:
-    date_detection: false
-    properties:
-      ts: {type: date}
-{{- end -}}

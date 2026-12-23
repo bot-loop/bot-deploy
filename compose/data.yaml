@@ -1,4 +1,4 @@
-# Temporal과 OpenSearch
+# Temporal과 OpenSearch, Postgres 감사 로그 수집
 x-logging: &logging
   driver: json-file
   options: {max-size: 10m, max-file: "5"}
@@ -159,7 +159,64 @@ services:
       start_period: 2m
     deploy: {resources: {limits: {cpus: "${OPENSEARCH_CPUS:?}", memory: "${OPENSEARCH_MEMORY:?}", pids: 1024}}}
 
+  # 보관 정책과 색인 설정을 첫 기록보다 먼저 등록
+  pg-audit-index:
+    <<: *common
+    labels: {bot-platform.config: "e5b35a2ab42b"}
+    image: docker.io/opensearchproject/opensearch:3.10.1@sha256:e4376b22e50c281676aba06a35eefcb28c6481d956ac751c71f2a4551eb4a108
+    restart: "no"
+    entrypoint: [bash, -o, pipefail, /etc/pg-audit/index.sh]
+    read_only: true
+    configs:
+      - {source: pg-audit-index-script, target: /etc/pg-audit/index.sh}
+      - {source: pg-audit-retention, target: /etc/pg-audit/retention.json}
+      - {source: pg-audit-index-template, target: /etc/pg-audit/index.json}
+    secrets: [{source: opensearch-admin-password, target: /run/secrets/opensearch/password}]
+    depends_on:
+      opensearch: {condition: service_healthy}
+      secrets-owner: {condition: service_completed_successfully}
+    networks: [app]
+    deploy: {resources: {limits: {cpus: "0.25", memory: 64M, pids: 32}}}
+
+  # Postgres의 pgAudit 기록만 골라 OpenSearch로 보냄(docs/design/postgres.md 「감사 로그」)
+  pg-audit:
+    <<: *common
+    labels: {bot-platform.config: "431c646064bd"}
+    image: docker.io/otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    # 이 기능이 꺼져 있으면 메모리에만 있는 기록도 읽은 것으로 저장됨
+    command: [--config=/etc/pg-audit/collector.yaml, --feature-gates=stanza.synchronousLogEmitter]
+    # 컨테이너 로그는 root만 읽을 수 있고 비밀값 파일은 다른 사용자의 것
+    user: "0:0"
+    cap_add: [DAC_READ_SEARCH]
+    read_only: true
+    configs: [{source: pg-audit-collector, target: /etc/pg-audit/collector.yaml}]
+    secrets: [{source: opensearch-admin-password, target: /run/secrets/opensearch/password}]
+    volumes:
+      - otel-probe:/probe:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - ${PG_AUDIT_DATA:?}:/var/lib/otelcol
+    depends_on:
+      pg-audit-index: {condition: service_completed_successfully}
+      otel-probe: {condition: service_completed_successfully}
+      secrets-owner: {condition: service_completed_successfully}
+    networks: [app]
+    healthcheck:
+      test: [CMD, /probe/ld.so, --library-path, /probe, /probe/busybox, wget, -q, -O, /dev/null, "http://127.0.0.1:13133/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    deploy: {resources: {limits: {cpus: "0.5", memory: 256M, pids: 64}}}
+
 configs:
+  pg-audit-collector:
+    file: postgres/audit.yaml
+  pg-audit-index-script:
+    file: ../charts/bot-platform/templates/pg-security/_audit-index.sh.tpl
+  pg-audit-retention:
+    file: ../charts/bot-platform/templates/pg-security/_audit-retention.json.tpl
+  pg-audit-index-template:
+    file: ../charts/bot-platform/templates/pg-security/_audit-index.json.tpl
   # Helm이 렌더링한 config_template.yaml과 같은 구조. 로그 수준, publicClient, 연결 상한만 다름
   temporal-config:
     content: |
@@ -322,3 +379,4 @@ secrets:
 
 volumes:
   opensearch-data:
+  pg-audit-data:

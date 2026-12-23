@@ -39,7 +39,6 @@ services:
     image: opentelemetry-collector-contrib
     helm: [DaemonSet/pg-audit/collector]
     compose: [pg-audit]
-    pending: {compose: 21}
   - name: langfuse-web
     image: langfuse
     helm: [Deployment/bot-platform-langfuse-web/langfuse-web]
@@ -86,6 +85,7 @@ single:
   - {helm: Job/bot-platform-temporal-schema-*/done, image: admin-tools, why: 스키마 초기화 컨테이너 뒤에 끝나는 빈 컨테이너}
   - {helm: StatefulSet/opensearch-cluster-master/fsgroup-volume, image: busybox, why: 볼륨 소유자를 바꾸는 초기화 컨테이너}
   - {helm: StatefulSet/opensearch-cluster-master/configfile, image: opensearch, why: 설정 파일을 만드는 초기화 컨테이너}
+  - {compose: pg-audit-index, image: opensearch, why: 보관 정책을 등록하는 일회성 컨테이너. 쿠버네티스는 초기화 컨테이너}
   - {helm: DaemonSet/pg-audit/index, image: opensearch, why: 보관 정책을 등록하는 초기화 컨테이너}
   - {helm: Deployment/bot-platform-redis/bot-platform-redis-init, image: valkey, why: 설정 파일을 만드는 초기화 컨테이너}
   - {helm: Job/bot-platform-bucket-hook/post-install-job, image: seaweedfs, why: 버킷을 만드는 설치 훅}

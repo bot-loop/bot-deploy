@@ -229,6 +229,21 @@ def audit_log_is_kept_until_delivered():
         check("hostPath" in next(v for v in pod["volumes"] if v["name"] == volume), f"{target}: 읽은 위치가 파드와 함께 사라짐")
 
 
+def compose_delivers_the_same_way():
+    # 읽는 방법만 다르고 보내는 방법은 Helm과 같음
+    with open("compose/postgres/audit.yaml", encoding="utf-8") as f:
+        config = parse(f.read())
+    want = parse(DOCS["local"]["ConfigMap", "pg-audit"]["data"]["collector.yaml"])
+    reader, helm = (c.pop("receivers")["file_log"] for c in (config, want))
+    same(config, want, "compose")
+    keys = ("start_at", "storage", "retry_on_failure")
+    same([reader.get(k) for k in keys], [helm[k] for k in keys], "compose 읽기")
+    service = parse(output(["yq", "-o=json", "explode(.) | .services.pg-audit", "compose/data.yaml"]))
+    check("--feature-gates=stanza.synchronousLogEmitter" in service["command"], "compose: 동기 전송이 꺼짐")
+    check(f"${{PG_AUDIT_DATA:?}}:{config['extensions']['file_storage']['directory']}" in service["volumes"],
+          "compose: 읽은 위치가 컨테이너와 함께 사라짐")
+
+
 def audit_log_is_kept_13_months():
     for target, docs in DOCS.items():
         data = docs["ConfigMap", "pg-audit"]["data"]
@@ -285,7 +300,7 @@ TESTS = [
     server_certificate_comes_from_cert_manager, replication_trusts_only_its_own_ca,
     certificates_are_issued_before_clusters, plaintext_is_rejected,
     ddl_and_role_are_audited, action_audit_role_cannot_log_in, temporal_verifies_database_certificate,
-    audit_log_is_kept_until_delivered, audit_log_is_kept_13_months, checks_report_bad_specs,
+    audit_log_is_kept_until_delivered, compose_delivers_the_same_way, audit_log_is_kept_13_months, checks_report_bad_specs,
 ]
 failed = 0
 for test in TESTS:
@@ -461,8 +476,10 @@ action_records_are_audited() {
 
 # os <경로>: OpenSearch에 묻기
 os() {
-  k exec opensearch-cluster-master-0 -c opensearch -- sh -c \
-    'curl -sSk --fail-with-body --max-time 20 -u "admin:$OPENSEARCH_INITIAL_ADMIN_PASSWORD" "https://localhost:9200/$1"' sh "$1"
+  local exec=(k exec opensearch-cluster-master-0 -c opensearch --)
+  [ -n "$kind_name" ] || exec=(dc exec -T opensearch)
+  "${exec[@]}" sh -c 'password=${OPENSEARCH_INITIAL_ADMIN_PASSWORD:-$(cat /run/secrets/opensearch-admin-password)}
+    curl -sSk --fail-with-body --max-time 20 -u "admin:$password" "https://localhost:9200/$1"' sh "$1"
 }
 # stored <구문에 든 낱말>: 감사 색인에 그 구문이 있는지
 stored() {
@@ -510,7 +527,8 @@ compose_starts() {
   project=pgsec$$
   mkdir -p "$work" || return 1
   yq -r '.secrets[].keys[] | .env // ""' secrets.schema.yaml | grep . | while read -r name; do
-    printf '%s=%s\n' "$name" "$(openssl rand -hex 16)"
+    # OpenSearch는 대소문자, 숫자, 기호가 섞인 비밀번호만 받음
+    printf '%s=Aa1-%s\n' "$name" "$(openssl rand -hex 16)"
   done >"$work/dotenv"
   chmod 600 "$work/dotenv"
   printf 'BOT_SECRETS_DIR=%s\n' "$work/secrets" >"$work/env"
@@ -518,7 +536,7 @@ compose_starts() {
     compose/tls/certs.sh issue "$work/secrets" >/dev/null || return 1
   # secrets-owner가 소유자를 바꾸면 호스트에서 읽지 못함
   cp -R "$work/secrets" "$tmp/secrets" || return 1
-  dc up -d --wait --wait-timeout 300 --quiet-pull --pull "$pull" temporal langfuse-pg >"$tmp/up" 2>&1 ||
+  dc up -d --wait --wait-timeout 300 --quiet-pull --pull "$pull" temporal langfuse-pg pg-audit >"$tmp/up" 2>&1 ||
     { cat "$tmp/up"; dc logs --tail 40; return 1; }
 }
 
@@ -539,6 +557,38 @@ dc_client() {
     psql -XAtq -d "host=$1-pg-rw dbname=$1 user=$1 sslmode=$2" -c 'SELECT 1'
 }
 
+# 여러 줄과 16KiB를 넘는 구문도 한 건으로 들어가야 함
+compose_audit_log_reaches_opensearch() {
+  local body
+  body=$(head -c 40000 /dev/zero | tr '\0' x)
+  dc_sql temporal-pg temporal "CREATE TABLE compose_probe (
+    id int DEFAULT 1, note text DEFAULT 'a \"b\"')" &&
+    printf "CREATE FUNCTION long_probe() RETURNS int LANGUAGE sql AS 'SELECT 1 /* %s */\n -- long_end';" "$body" |
+    dc exec -T -u postgres temporal-pg psql -Xq -v ON_ERROR_STOP=1 -d temporal &&
+    dc_sql langfuse-pg langfuse "CREATE ROLE login_probe LOGIN PASSWORD 'leak-compose'" || return 1
+  # 처음에는 이 서버의 컨테이너 로그를 모두 읽음
+  wait_until 300 "여러 줄 구문의 기록" stored compose_probe || return 1
+  wait_until 60 "긴 구문의 기록" stored long_end || return 1
+  wait_until 60 "역할 변경 기록" stored login_probe || return 1
+  wait_until 180 "색인의 보관 정책" retained || { cat "$tmp/explain"; return 1; }
+  os 'pg-audit-*/_search?size=1000' >"$tmp/found" || return 1
+  if grep -o 'leak-[a-z]*' "$tmp/found"; then echo "OpenSearch에 비밀번호가 있음"; return 1; fi
+  yq -p=json -o=json -I0 '.hits.hits[]._source' "$tmp/found" >"$tmp/records"
+  [ "$(yq -p=json -oy 'select(.unparsed != null)' "$tmp/records")" = "" ] || { echo "나누지 못한 기록이 있음"; head -c 2000 "$tmp/records"; return 1; }
+  yq -p=json -o=json -I0 'select(.record.audit.object_name == "public.compose_probe")' "$tmp/records" >"$tmp/record"
+  [ "$(yq -p=json -oy '[.logging_pod, .record.database_name, .record.audit.audit_type, .record.audit.command] | join(" ")' "$tmp/record")" = \
+    "temporal-pg temporal SESSION CREATE TABLE" ] || { echo "기록의 필드가 다름"; cat "$tmp/record"; return 1; }
+}
+
+compose_audit_log_survives_outage() {
+  dc stop opensearch >/dev/null 2>&1 || return 1
+  dc_sql temporal-pg temporal "CREATE TABLE outage_probe (id int)" || return 1
+  sleep 15
+  dc restart --no-deps pg-audit >/dev/null 2>&1 && dc start --wait opensearch >/dev/null 2>&1 || return 1
+  wait_until 180 "중단 중의 감사 기록 도착" stored outage_probe || return 1
+  [ "$(docker inspect -f '{{.RestartCount}}' "$(dc ps -q pg-audit)")" = 0 ] || { echo "수집기가 스스로 다시 시작함"; return 1; }
+}
+
 diagnose() {
   echo "--- 진단"
   k get cluster,certificate,databaserole,pods -o wide
@@ -556,7 +606,7 @@ step() {
     echo "ok $1"
   else
     echo "FAIL $1"
-    [ -z "$kind_name" ] || diagnose
+    if [ -n "$kind_name" ]; then diagnose; elif [ -n "$project" ]; then dc ps -a; dc logs --tail 40 pg-audit pg-audit-index; fi
     exit 1
   fi
 }
@@ -569,7 +619,8 @@ fi
 for t in create_cluster install plaintext_connection_is_refused replication_uses_cert_manager_certificate \
   replication_refuses_other_ca ddl_is_audited passwords_are_not_logged action_records_are_audited \
   audit_log_reaches_opensearch audit_log_survives_outage \
-  compose_starts compose_temporal_uses_tls compose_plaintext_is_refused; do
+  compose_starts compose_temporal_uses_tls compose_plaintext_is_refused \
+  compose_audit_log_reaches_opensearch compose_audit_log_survives_outage; do
   step "$t"
 done
 echo "${run}개 실행, 0개 실패"

@@ -17,6 +17,8 @@ x-postgres: &postgres
 x-server: &server
   <<: *postgres
   entrypoint: [/usr/local/bin/bot-postgres]
+  # pg-audit이 이 라벨로 Postgres의 로그를 가려 읽음
+  logging: {driver: json-file, options: {max-size: 10m, max-file: "5", labels: com.docker.compose.service}}
   stop_signal: SIGINT
   stop_grace_period: 2m
   shm_size: 256m

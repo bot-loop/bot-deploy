@@ -1,10 +1,14 @@
 {{- if .Values.tags.data }}
 {{- $labels := dict "app.kubernetes.io/name" "pg-audit" "app.kubernetes.io/instance" .Release.Name }}
+{{- $files := print .Template.BasePath "/pg-security/_audit-" }}
+{{- /* compose/data.yaml도 아래 세 파일을 그대로 읽으므로 템플릿 구문을 넣지 않음.
+  retention: 색인은 달마다 하나. 월말 기록도 13개월(최대 397일)을 채우도록 색인을 만든 날부터 31일을 더 둠
+  index: 감사 구문이 날짜처럼 생겨도 문자열로 저장. 형이 어긋난 문서는 색인이 거부하고 뒤 기록까지 막힘 */}}
 {{- $data := dict
   "collector.yaml" (include "bot-platform.pg-security.collector" .)
-  "retention.json" (include "bot-platform.pg-security.retention" . | fromYaml | toJson)
-  "index.json" (include "bot-platform.pg-security.index" . | fromYaml | toJson)
-  "index.sh" (include (print .Template.BasePath "/pg-security/_audit-index.sh.tpl") .) }}
+  "retention.json" (include (print $files "retention.json.tpl") .)
+  "index.json" (include (print $files "index.json.tpl") .)
+  "index.sh" (include (print $files "index.sh.tpl") .) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
