@@ -336,6 +336,9 @@ emergency_expires_and_is_recorded() {
   emergency "$role" "UPDATE approval_proposals SET run_err = 'fixed by hand'" && emergency "$role" 'CREATE TABLE left_behind ()' &&
     refuses 'permission denied to set parameter' emergency "$role" "SET log_statement = 'none'" &&
     refuses 'permission denied' emergency "$role" "ALTER ROLE $role VALID UNTIL 'infinity'" &&
+    # 소유자의 비밀번호를 바꾸면 회수한 뒤에도 소유자로 접속할 수 있음
+    refuses 'permission denied to set role "runtime"' emergency "$role" 'SET ROLE runtime' &&
+    refuses 'permission denied to alter role' emergency "$role" "ALTER ROLE runtime PASSWORD 'left-behind'" &&
     refuses 'no encryption' emergency "$role" 'SELECT 1' disable || return 1
   emergency "$role" 'SELECT pg_sleep(120)' >"$tmp/session" 2>&1 &
   session=$!

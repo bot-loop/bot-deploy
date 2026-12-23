@@ -116,7 +116,8 @@ CREATE ROLE $role LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATIO
 ALTER ROLE $role SET log_statement = 'all';
 ALTER ROLE $role SET log_min_error_statement = 'error';
 SELECT format('ALTER ROLE $role VALID UNTIL %L', now() + interval '$minutes minutes') \gexec
-SELECT format('GRANT %I TO $role', pg_get_userbyid(datdba)) FROM pg_database WHERE datname = current_database() \gexec
+-- SET을 빼지 않으면 SET ROLE로 소유자가 되어 소유자의 비밀번호를 바꿀 수 있고, 회수한 뒤에도 그 비밀번호로 접속함
+SELECT format('GRANT %I TO $role WITH SET FALSE', pg_get_userbyid(datdba)) FROM pg_database WHERE datname = current_database() \gexec
 DO \$\$ BEGIN RAISE LOG '비상 접속 발급: $role, 요청 $by, 승인 $approver, $minutes분'; END \$\$;
 COMMIT;
 SELECT rolvaliduntil FROM pg_roles WHERE rolname = '$role';
