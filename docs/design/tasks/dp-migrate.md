@@ -141,7 +141,7 @@ ALTER TABLE proposals DROP COLUMN reason;
 | `MIGRATE_PASSWORD_FILE` | 비밀번호 파일의 경로 |
 | `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGSSLMODE` | libpq와 같은 뜻 |
 
-- `PGSSLMODE`는 두 대상 모두 `prefer`. Compose의 Postgres에 아직 TLS가 없음(#28). #24가 `verify-full`과 `PGSSLROOTCERT`로 바꿈
+- `PGSSLMODE`는 두 대상 모두 `prefer`. Compose의 Postgres는 TLS를 받지만 앱 접속에 강제하지 않음(#28). #24가 `verify-full`과 `PGSSLROOTCERT`로 바꿈
 - 위 여덟 개 중 하나라도 비면 접속하기 전에 2로 끝남. `PGPASSWORD`와 `PGOPTIONS`는 쓰지 않음
 
 ### `up`의 순서
@@ -370,7 +370,8 @@ volumes:
 `compose/deploy.sh <env 파일>...`
 
 ```sh
-compose() { docker compose "${env_args[@]}" -f "$root/compose.yaml" "$@"; }
+files=(-f "$root/compose.yaml")     # PG_PEER_ADDRESS가 있으면 postgres/pair.yaml도 더함
+compose() { docker compose "${env_args[@]}" "${files[@]}" "$@"; }
 services=$(compose config --services)
 for service in $services; do
   case $service in migrate-install) ;; migrate-*) compose run --rm -T "$service" ;; esac
@@ -380,6 +381,7 @@ compose up -d --wait
 
 - `set -euo pipefail`. `config`가 실패하거나 마이그레이션 하나라도 실패하면 그 코드로 끝나고 `up`까지 가지 않음
 - 첫 설치도 같은 명령. `run`이 `depends_on`의 Postgres를 먼저 띄움. 첫 설치의 `PG_INIT=allow`는 셸에서 그대로 줌
+- 서버 2대 구성(#28)은 `compose config --environment`의 `PG_PEER_ADDRESS`로 알아봄. `pair.yaml` 없이 배포하면 Postgres가 상대 서버를 모르는 설정으로 다시 떠 복제가 끊기므로 인자로 고르게 하지 않음. 주 서버에서만 실행. 대기 서버의 Postgres는 읽기 전용이라 마이그레이션이 실패하고, 마이그레이션할 서비스가 없으면 앱까지 띄움
 - `run`은 설정이 바뀐 의존 서비스도 다시 만듦. Postgres 설정과 마이그레이션을 같은 배포에 넣으면 마이그레이션이 실패해도 Postgres는 재시작된 뒤임
 - `up`에서 `migrate-*`가 한 번 더 돌지만 적용할 것이 없어 바로 끝남
 
@@ -473,6 +475,7 @@ MIGRATE_RELEASE=next migrate up -dir migrations
 | 빈 폴더 거부 | 해당 검사 삭제 | `TestLoad_RejectsEmptyDir` |
 | 실패하면 배포 중단(Helm) | hook 주석 삭제, `backoffLimit` 변경 | `job_is_blocking_hook`, `kind_failed_job_keeps_old_service` |
 | 실패하면 배포 중단(Compose) | `deploy.sh`에서 마이그레이션 반복문 삭제 | `compose_failed_migration_keeps_old_service` |
+| 서버 2대 구성의 복제 유지 | `deploy.sh`에서 `pair.yaml`을 더하는 부분 삭제 | `deploy_keeps_pair_on_two_servers` |
 | Job과 서비스의 이미지가 같음 | 템플릿에서 이미지를 다른 값으로 읽음 | `job_uses_service_image` |
 
 - 구현에서 표의 조건을 하나씩 뺐을 때 해당 테스트가 실패하는 것을 확인
@@ -502,7 +505,7 @@ MIGRATE_RELEASE=next migrate up -dir migrations
 | `job_containers_are_restricted` | 두 컨테이너의 `securityContext`와 메모리 상한 |
 | `deploy_requires_env_file` | 인자가 없으면 종료 코드 2 |
 | `same_env_keys_in_helm_and_compose` | 두 정의의 환경 변수 키가 위 여덟 개와 같음 |
-| `compose_fixture_passes_rules` | 예시 서비스를 넣은 구성이 `tests/compose.sh`의 규칙을 통과 |
+| `compose_fixture_passes_rules` | 예시 서비스를 넣은 구성이 사내 env의 예시 값으로 `tests/compose.sh check`를 통과 |
 | `compose_new_service_runs_after_success` | 잠금을 풀고 다시 배포하면 새 서비스가 새 스키마에서 돎. 볼륨의 도구를 지워 두어 배포마다 도구를 다시 설치하는 것도 확인 |
 | `old_service_runs_on_new_schema` | 이전 이미지로 되돌려 배포하면 새 스키마에서 이전 예시 서비스의 쓰기가 계속 성공 |
 
@@ -515,8 +518,9 @@ MIGRATE_RELEASE=next migrate up -dir migrations
 - 단위 테스트는 `go test -race ./tools/migrate/...`로 돌고 DB가 필요 없음. DB 테스트는 `integration` 빌드 태그를 붙이고 `tests/migrate.sh`가 Postgres 컨테이너를 띄워 실행. 접속 정보가 없으면 건너뛰지 않고 실패
 - `tests/migrate.sh`의 순서: 렌더링 검사 → DB 테스트 → Compose 시나리오. `docker`, `helm`, `yq`, `python3`, `go`, `openssl`이 없으면 2로 끝남
 - Postgres는 `versions.yaml`의 `postgresql` 이미지. superuser가 아닌 `CREATEDB` 역할로 접속하고 테스트마다 DB를 새로 만듦. 포트는 `127.0.0.1`에 자동 배정
-- Compose 시나리오는 `compose/`의 사본에서 돎. 사본의 `include`를 `postgres.yaml`과 `migrate.yaml`로 줄이고, `runtime-pg` 말고 다른 Postgres를 지우고, `migrate.yaml`을 예시 서비스로 바꿔 사본의 `deploy.sh`를 실행. `deploy.sh`에 테스트용 인자를 두지 않음
+- Compose 시나리오는 `compose/`의 사본에서 돎. 사본의 `include`를 `postgres.yaml`과 `migrate.yaml`로 줄이고, `runtime-pg`와 그 의존 서비스(`pgbackrest-files`, `backup-relay`)만 남기고, `migrate.yaml`을 예시 서비스로 바꿔 사본의 `deploy.sh`를 실행. `deploy.sh`에 테스트용 인자를 두지 않음
 - 프로젝트 이름은 셸의 `COMPOSE_PROJECT_NAME`으로 따로 줌. 끝나면 이 프로젝트의 컨테이너와 볼륨, 만든 이미지만 지움
+- 비밀값과 인증서는 배포와 같은 `local/secrets.sh files`와 `compose/tls/certs.sh issue`로 만듦. kind의 Postgres는 WAL 아카이브를 끔(pgBackRest 없음)
 - 비밀값과 예시 파일은 `out/` 아래 임시 폴더에 둠. 맥의 컨테이너 VM은 `/var/folders`를 공유하지 않을 수 있음
 - `tests/migrate-kind.sh`: kind 클러스터를 만들고 Postgres `Deployment` 하나와, 우산 차트 사본에서 마이그레이션 템플릿과 네트워크 정책만 남기고 예시 서비스 하위 차트를 넣은 차트를 설치. 이 테스트는 CI에서 돌리고 로컬은 자원이 될 때만
 - `ok <이름>`이나 `FAIL <이름>`을 출력하고 끝까지 실행한 뒤 실패가 있으면 1로 끝남. 건너뛰기 분기를 두지 않음

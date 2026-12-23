@@ -22,6 +22,7 @@ export COMPOSE_PROJECT_NAME=migrate-test-$$
 site=$tmp/site
 db_container=migrate-test-db-$$
 network=charts/bot-platform/templates/network
+ingress=charts/bot-platform/templates/ingress
 
 dc() { docker compose --env-file "$site/env/local.env" --env-file "$site/test.env" -f "$site/compose/compose.yaml" "$@"; }
 
@@ -157,7 +158,8 @@ unknown_database_rejected() {
 make_site() {
   mkdir -p "$1/tests" && cp -R compose env versions.yaml "$1" && cp tests/compose.sh "$1/tests" &&
     cp "$fixtures/migrate.yaml" "$1/compose/migrate.yaml" &&
-    mkdir -p "$1/$network" && cp "$network/_egress-proxy.sh.tpl" "$1/$network"
+    mkdir -p "$1/$network" "$1/$ingress" && cp "$network/_egress-proxy.sh.tpl" "$1/$network" &&
+    cp "$ingress/_edge-proxy.sh.tpl" "$1/$ingress"
 }
 
 compose_fixture_passes_rules() {
@@ -167,7 +169,7 @@ compose_fixture_passes_rules() {
     {"name": "migrate", "repository": "test.invalid/migrate", "tag": strenv(tag), "digest": strenv(digest)},
     {"name": "example", "repository": "test.invalid/example", "tag": strenv(tag), "digest": strenv(digest)}]' \
     "$rules/versions.yaml" || return 1
-  "$rules/tests/compose.sh" check "$rules/env/local.env"
+  "$rules/tests/compose.sh" check "$rules/env/company.env" tests/fixtures/compose/company-site.env
 }
 
 same_env_keys_in_helm_and_compose() {
@@ -235,11 +237,10 @@ fails_to_deploy() {
 
 compose_first_install() {
   build_images "$tmp/build" "$tag" && make_site "$site" || return 1
-  mkdir -p "$tmp/secrets/runtime-pg-app"
-  (umask 077 && openssl rand -hex 16 | tr -d '\n' >"$tmp/secrets/runtime-pg-app/password")
+  make_secrets "$tmp" || return 1
   echo "BOT_SECRETS_DIR=$tmp/secrets" >"$site/test.env"
   yq -i '.include = ["postgres.yaml", "migrate.yaml"]' "$site/compose/compose.yaml" &&
-    yq -i '.services |= pick(["runtime-pg"])' "$site/compose/postgres.yaml" || return 1
+    yq -i '.services |= pick(["pgbackrest-files", "backup-relay", "runtime-pg"])' "$site/compose/postgres.yaml" || return 1
   use_version v1
   deploy && runs_version v1 && writes "note = 'v1'"
 }
@@ -276,11 +277,34 @@ deploy_requires_env_file() {
   is 2 "$rc" && grep -qF '사용법' "$tmp/err"
 }
 
+# up_files <env 파일>...: deploy.sh가 up에 준 Compose 파일. config만 실제로 돌리고 up은 인자만 적음
+up_files() {
+  local stub=$tmp/stub
+  mkdir -p "$stub"
+  cat >"$stub/docker" <<SH
+#!/bin/sh
+case " \$* " in
+  *" config "*) exec "$(command -v docker)" "\$@" ;;
+  *) echo "\$*" >>"$stub/calls" ;;
+esac
+SH
+  chmod +x "$stub/docker"
+  : >"$stub/calls"
+  PATH="$stub:$PATH" compose/deploy.sh "$@" || return 1
+  grep ' up -d --wait$' "$stub/calls" | grep -oE 'compose/[a-z/]+\.yaml'
+}
+deploy_keeps_pair_on_two_servers() {
+  local company=(env/company.env tests/fixtures/compose/company-site.env)
+  is compose/compose.yaml "$(up_files "${company[@]}")" &&
+    is $'compose/compose.yaml\ncompose/postgres/pair.yaml' \
+      "$(up_files "${company[@]}" tests/fixtures/compose/company-pair.env)"
+}
+
 make_chart "$tmp/chart" && render_fixture || exit 2
 run renders_no_job_without_services databases_match_clusters network_opens_only_migration_databases \
   job_only_in_services_stage job_is_blocking_hook job_uses_service_image job_containers_are_restricted \
   unpinned_tool_rejected unknown_service_rejected unknown_database_rejected compose_fixture_passes_rules \
-  same_env_keys_in_helm_and_compose deploy_requires_env_file go_db_tests \
+  same_env_keys_in_helm_and_compose deploy_requires_env_file deploy_keeps_pair_on_two_servers go_db_tests \
   compose_first_install compose_lock_contention_keeps_old_service compose_new_service_runs_after_success \
   old_service_runs_on_new_schema compose_failed_migration_keeps_old_service
 finish

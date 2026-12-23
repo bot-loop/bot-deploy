@@ -1,2 +1,38 @@
-# 소유: #11
-services: {}
+# 소유: #11. 바깥에 포트를 여는 하나뿐인 서비스. 설명은 docs/design/ingress.md
+services:
+  proxy:
+    labels: {bot-platform.config: "54c2a7634499"}
+    image: docker.io/envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
+    user: "101:101"
+    entrypoint: [sh, /etc/edge-proxy/edge-proxy.sh]
+    environment:
+      WEBHOOK_HOST: "${WEBHOOK_HOST:?}"
+      # charts/bot-platform/values.yaml의 ingress.allow.github과 같은 목록(tests/ingress.sh가 대조)
+      WEBHOOK_GITHUB_ALLOW: 9.234.98.160/28,9.234.98.176/28,9.234.106.48/28,140.82.112.0/20,143.55.64.0/20,185.199.108.0/22,192.30.252.0/22,2606:50c0::/32,2a0a:a440::/29
+      WEBHOOK_JIRA_ALLOW: "${WEBHOOK_JIRA_ALLOW:?}"
+      WEBHOOK_TRUSTED_PROXIES: "${WEBHOOK_TRUSTED_PROXIES:?}"
+      PROXY_TLS: "on"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+    ports: ["${PROXY_BIND_ADDRESS:?}:${PROXY_HTTPS_PORT:?}:8443"]
+    configs: [{source: edge-proxy, target: /etc/edge-proxy/edge-proxy.sh}]
+    secrets: [edge-tls-crt, edge-tls-key]
+    depends_on: {secrets-owner: {condition: service_completed_successfully}}
+    networks: [edge, app]
+    healthcheck:
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/8443"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    deploy: {resources: {limits: {cpus: "0.5", memory: 256M, pids: 64}}}
+
+configs:
+  edge-proxy: {file: ../charts/bot-platform/templates/ingress/_edge-proxy.sh.tpl}
+
+secrets:
+  edge-tls-crt: {file: "${BOT_SECRETS_DIR:?}/edge-tls/tls.crt"}
+  edge-tls-key: {file: "${BOT_SECRETS_DIR:?}/edge-tls/tls.key"}

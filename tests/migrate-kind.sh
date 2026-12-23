@@ -43,6 +43,7 @@ load() {
 }
 
 kind_cluster_ready() {
+  local name
   kind create cluster --name "$cluster" --image "$node_image" --wait 180s &&
     build_images "$tmp/build" "$tag" && make_chart "$tmp/chart" || return 1
   yq '{"images": [.images[] | select(.name == "postgresql")]}' versions.yaml >"$tmp/images.yaml"
@@ -51,8 +52,12 @@ kind_cluster_ready() {
     return 1
 
   kubectl create namespace "$ns" &&
-    k create secret generic runtime-pg-app --from-literal=password="$(openssl rand -hex 16)" &&
-    k create configmap postgres-entrypoint --from-file=entrypoint.sh=compose/postgres/entrypoint.sh || return 1
+    make_secrets "$tmp" || return 1
+  for name in runtime-pg-app runtime-pg-server-tls postgres-replication postgres-backup-cipher; do
+    k create secret generic "$name" --from-file="$tmp/secrets/$name" || return 1
+  done
+  k create configmap postgres-entrypoint --from-file=entrypoint.sh=compose/postgres/entrypoint.sh \
+    --from-file=lib.sh=compose/postgres/lib.sh || return 1
   image=$(yq '.images[0] | .repository + ":" + .tag + "@" + .digest' "$tmp/images.yaml") \
     yq '(select(.kind == "Deployment") | .spec.template.spec.containers[0].image) = strenv(image)' \
     "$fixtures/postgres.yaml" | k apply -f - || return 1

@@ -27,6 +27,9 @@
 | `ONTOLOGY_DB_PASSWORD` | `ontology-pg-app` / `password` | 위와 같음 |
 | `TEMPORAL_DB_PASSWORD` | `temporal-pg-app` / `password` | 위와 같음 |
 | `LANGFUSE_DB_PASSWORD` | `langfuse-pg-app` / `password` | 위와 같음 |
+| `POSTGRES_REPLICATION_PASSWORD` | `postgres-replication` / `password` | Compose 서버 2대의 대기 복제. 쿠버네티스에서는 쓰지 않음. 두 서버가 같은 값 |
+| `POSTGRES_BACKUP_PASSPHRASE` | `postgres-backup-cipher` / `passphrase` | pgBackRest 저장소 암호. 위와 같음. 잃으면 백업을 읽을 수 없으므로 서버 밖에도 둠 |
+| `POSTGRES_BACKUP_S3_ACCESS_KEY`, `POSTGRES_BACKUP_S3_SECRET_KEY` | `postgres-backup-s3` / `access-key`, `secret-key` | 원격 백업 저장소. 쿠버네티스에서는 #20이 읽을 예정. 로컬은 원격 저장소를 쓰지 않지만 빈 값은 거부되므로 아무 값이나 적음 |
 | `LANGFUSE_SALT` | `langfuse-app` / `salt` | |
 | `LANGFUSE_ENCRYPTION_KEY` | `langfuse-app` / `encryption-key` | 16진수 64자리(`openssl rand -hex 32`) |
 | `LANGFUSE_NEXTAUTH_SECRET` | `langfuse-app` / `nextauth-secret` | |
@@ -77,7 +80,6 @@ local/secrets.sh external --store <이름> [--store-kind SecretStore] [--remote-
 | 비밀값 | 이슈 |
 |---|---|
 | 인증이 필요한 아웃바운드 프록시 | #10 |
-| 원격 백업 저장소 자격 증명 | #20 |
 | 서비스별 DB 역할 비밀번호 | #24 |
 | Codec 키 | #35 |
 

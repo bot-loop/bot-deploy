@@ -13,7 +13,14 @@ for file in "$@"; do
 done
 root=$(dirname "$0")
 
-compose() { docker compose "${env_args[@]}" -f "$root/compose.yaml" "$@"; }
+files=(-f "$root/compose.yaml")
+compose() { docker compose "${env_args[@]}" "${files[@]}" "$@"; }
+
+# 서버 2대 구성. pair.yaml 없이 배포하면 Postgres가 상대 서버를 모르는 설정으로 다시 떠 복제가 끊김
+environment=$(compose config --environment)
+case $'\n'$environment in
+  *$'\n'PG_PEER_ADDRESS=[!$'\n']*) files+=(-f "$root/postgres/pair.yaml") ;;
+esac
 
 services=$(compose config --services)
 for service in $services; do

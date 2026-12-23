@@ -28,6 +28,15 @@
 - C 서버 2대에서 자동 승격은 두지 않는다. 다수결을 할 셋째 노드가 없어 두 주 서버가 생길 수 있다
 - 서버 3대 이상인데 쿠버네티스가 없으면 k3s + A, 또는 Patroni + etcd 3노드를 검토한다
 
+### Compose 서버 2대
+
+- 구성과 절차는 [수동 승격 런북](../runbooks/postgres-manual-promote.md). `compose/postgres/pair.yaml`을 더한 Compose 프로젝트를 서버마다 하나씩 띄움
+- Postgres는 `internal` 네트워크에만 있고 상대 서버와는 `postgres-peer`(HAProxy, TCP)로만 만남. 여는 포트는 사설 주소의 15432~15435이고 상대 서버의 주소가 아니면 끊음
+- 복제 접속은 `hostssl`과 `verify-full`. 인증서에 이미 있는 이름 `<클러스터>-pg-r`로 상대 서버를 부름
+- 복제 슬롯을 쓰지 않음. 대기가 오래 멈춰도 주 서버의 WAL 볼륨이 차지 않게 하려는 것이고, 뒤처진 대기는 `wal_keep_size` 1GB를 넘으면 원격 저장소에서 WAL을 읽음
+- 동기 설정은 `ALTER SYSTEM`으로 켜고 끔(`pg-ops sync-on`, `sync-off`). 시작 인자로 주면 재시작 없이 끌 수 없음
+- 승격 스크립트는 옛 주 서버의 주소를 `--isolated`로 받고, 복제가 이어지거나 옛 주 서버가 응답하거나 응답을 확인할 길이 없으면 멈춤
+
 ### CloudNativePG 클러스터 값
 
 `charts/bot-platform/templates/postgres/cluster.yaml`의 고정값.
@@ -78,9 +87,29 @@
 | 암호화 | 저장소 서버 측 암호화와 TLS | 저장소 암호화와 TLS |
 | 검증 | 주간 복구 리허설 | 매일 `verify`, 주간 복구 리허설 |
 
-- `archive_timeout`은 60초다. 쓰기가 전혀 없으면 WAL 세그먼트가 바뀌지 않으므로 클러스터마다 1분에 한 번 heartbeat 행을 쓴다. 아카이브 나이 경보가 조용한 시간에 잘못 울리지 않게 하고, 복구한 시각을 이 행으로 확인한다
+- `archive_timeout`은 60초다. 쓰기가 전혀 없으면 WAL 세그먼트가 바뀌지 않으므로 클러스터마다 1분에 한 번 이상 heartbeat 행을 쓴다(C는 20초마다 `postgres` DB의 `ops.heartbeat`). 아카이브 나이 경보가 조용한 시간에 잘못 울리지 않게 하고, 복구한 시각을 이 행으로 확인한다
 - A와 C의 백업 형식은 서로 읽지 못한다. C에서 A로 옮길 때는 논리 복제나 `pg_dump`를 쓴다
 - 액션 기록은 매일 논리 덤프를 Object Lock(compliance 모드) 저장소에 5년 둔다. 제품은 Object Lock 지원을 확인하고 고른다(Ceph RGW는 S3 API 문서에 GOVERNANCE·COMPLIANCE 모드가 있음). MinIO 커뮤니티판은 유지보수가 끝나 쓰지 않는다
+
+### Compose의 pgBackRest
+
+- Postgres마다 백업 컨테이너 `<이름>-pg-backup` 하나. 같은 Postgres 이미지에서 `compose/postgres/ops.sh`를 돌림. 데이터 볼륨은 읽기 전용으로 붙임
+- Postgres 이미지에는 pgBackRest가 없음. 이미지를 새로 만들면 Helm과 다른 이미지가 되고 올릴 레지스트리와 갱신 절차가 필요해, Percona의 pgBackRest 이미지(다이제스트 고정)에서 실행 파일과 `libssh2`만 볼륨으로 넘김(`pgbackrest-files`)
+- 백업 시각은 UTC 17~20시에 클러스터마다 한 시간씩. 매일 차등, 6일 넘게 전체 백업이 없으면 전체. 놓치면 컨테이너가 뜬 뒤 바로 받음. 백업이 끝날 때마다 그 저장소를 `verify`
+- `pgbackrest check`는 시작할 때와 하루 한 번. 실패하면 경보를 남기고 1분마다 다시 확인
+- 원격 저장소로는 `backup-relay`(HAProxy)만 나감. 저장소의 인증서를 시스템 CA와 플랫폼 CA로 검증. Postgres에서 중계기까지는 호스트 안 `internal` 네트워크의 평문이고, 내용은 `aes-256-cbc`로 암호화된 뒤임
+- `archive-push-queue-max`를 두지 않음. 원격 저장소가 오래 멈추면 WAL 볼륨이 차고 결국 쓰기가 멈추지만, WAL을 버리면 그 시점부터 복구할 수 없음. 아카이브 나이 경보(5분)로 먼저 알림
+- 로컬은 `POSTGRES_BACKUP_ENDPOINT_URL=none`으로 저장소 1만 씀. 같은 기기에 원격지를 흉내 내도 지키는 것이 없음. 사내 값이 `none`이면 `tests/compose.sh check`가 거부
+- 지표 수집(#26) 전의 경보는 백업 컨테이너의 로그(`경보 <클러스터>: <문구>`)와 unhealthy 상태까지. 담당자를 부르는 연결은 #26에서 함
+
+| 경보 문구 | 조건 |
+|---|---|
+| `동기 대기 없음` | 서버 2대 구성의 주 서버에서 1분 |
+| `주 서버에서 WAL을 받지 못함` | 대기에서 1분 |
+| `WAL 아카이브가 N초 전에 멈춤` | 5분 초과 |
+| `저장소 N의 마지막 백업이 26시간을 넘음` | 저장소마다 |
+| `저장소 N의 백업이나 검증 실패`, `pgbackrest check 실패`, `백업 저장소를 준비하지 못함` | 바로 |
+| `Postgres에 접속하지 못함` | 1분 |
 
 ### 복구 리허설
 
@@ -130,7 +159,7 @@
 
 ## 보안
 
-- 연결: `hostssl`만 허용, `scram-sha-256`, 클라이언트 `sslmode=verify-full`. 인증서 유효 90일, 만료 14일 전 경보
+- 연결: `hostssl`만 허용, `scram-sha-256`, 클라이언트 `sslmode=verify-full`. C는 서버 TLS와 복제 접속의 `hostssl`까지이고, 앱 접속을 `hostssl`로 바꾸는 것은 클라이언트 설정과 함께 #24에서. 인증서 유효 90일, 만료 14일 전 경보
 - 역할: 서비스마다 로그인 역할 하나, 객체·열 단위 `GRANT`. DDL은 마이그레이션 역할만. 마이그레이션 역할은 DB 소유자(`runtime`, `ontology`)이고 superuser가 아니며 서비스는 이 역할로 접속하지 않는다([마이그레이션 계약](tasks/dp-migrate.md)). 액션 기록 표는 어떤 서비스 역할에도 `UPDATE`, `DELETE`를 주지 않는다
 - 감사: pgAudit `pgaudit.log = 'ddl, role'`, 액션 기록 표는 객체 감사. 로그는 DB 서버 밖으로 보내 13개월 보관한다
 - 비상 접속: 시간 제한 역할을 두 사람 승인으로 발급하고 세션을 기록한다
@@ -175,8 +204,8 @@
 | 런북 | 해당 형태 |
 |---|---|
 | 자동 장애 조치 실패, 주 서버 없음 | A |
-| 수동 승격과 옛 주 서버 격리 | C(2대) |
-| 서버 교체 후 원격 백업 복구 | C(1대) |
+| [수동 승격과 옛 주 서버 격리](../runbooks/postgres-manual-promote.md) | C(2대) |
+| [서버 교체 후 원격 백업 복구](../runbooks/postgres-compose-restore.md) | C(1대) |
 | 동기 대기 없음, 동기 해제와 복원 | A, C(2대) |
 | 복제 지연과 복제 슬롯 WAL 적체 | A, C(2대) |
 | WAL 아카이브 실패 | A, C |
@@ -192,9 +221,10 @@
 
 - PostgreSQL: https://www.postgresql.org/support/versioning/, https://www.postgresql.org/docs/current/runtime-config-replication.html, https://www.postgresql.org/docs/current/runtime-config-wal.html
 - CloudNativePG: https://github.com/cloudnative-pg/cloudnative-pg/tree/release-1.31/docs/src
+- pgBackRest: https://pgbackrest.org/user-guide.html, https://pgbackrest.org/configuration.html
+- HAProxy: https://docs.haproxy.org/3.4/configuration.html
 - CNPG 장애 조치 정족수 판정: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.31.0/internal/controller/replicas_quorum.go
 - CNPG 인스턴스 상태 요청의 타임아웃: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.31.0/pkg/management/postgres/webserver/client/remote/instance.go
-- pgBackRest: https://pgbackrest.org/user-guide.html
 - PgBouncer: https://www.pgbouncer.org/config.html, https://github.com/pgbouncer/pgbouncer/blob/master/NEWS.md
 - postgres_exporter와 경보 예시: https://github.com/prometheus-community/postgres_exporter, https://samber.github.io/awesome-prometheus-alerts/rules#postgresql
 - pgAudit: https://github.com/pgaudit/pgaudit

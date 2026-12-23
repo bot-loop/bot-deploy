@@ -46,6 +46,17 @@ build_images() {
   done
 }
 
+# make_secrets <작업 폴더>: 무작위 비밀값과 인증서를 <작업 폴더>/secrets에 만듦. 형식은 docs/design/secrets.md
+make_secrets() {
+  local name
+  yq '.secrets[].keys[] | .env // ""' secrets.schema.yaml | grep . | while read -r name; do
+    printf '%s=%s\n' "$name" "$(openssl rand -hex 16)"
+  done >"$1/dotenv"
+  chmod 600 "$1/dotenv"
+  local/secrets.sh files --env "$1/dotenv" --out "$1/secrets" >/dev/null &&
+    compose/tls/certs.sh issue "$1/secrets" >/dev/null
+}
+
 # wait_until <초> <설명> <명령...>
 wait_until() {
   local limit=$1 what=$2 start=$SECONDS

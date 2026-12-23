@@ -11,6 +11,9 @@ values:
   - {key: "tls.clusterIssuer", why: "인증서 발급자"}
   - {key: "ingress.className", why: "도메인: 그 도메인을 받는 인그레스 컨트롤러"}
   - {key: "ingress.hosts.*", why: "도메인"}
+  - {key: "ingress.replicas", why: "레플리카 수"}
+  - {key: "ingress.trustedProxies", why: "외부 의존 주소: 앞단 인그레스 컨트롤러와 장비"}
+  - {key: "ingress.allow.jira", why: "외부 의존 주소: Jira"}
   - {key: "egress.replicas", why: "레플리카 수"}
   - {key: "egress.proxyURL", why: "아웃바운드"}
   - {key: "egress.noProxy", why: "아웃바운드"}
@@ -64,8 +67,16 @@ rendered:
   - {resource: "Cluster/*-pg", path: spec/postgresql/parameters/max_slot_wal_keep_size, why: 템플릿이 WAL 볼륨 크기에서 계산}
   - {resource: Secret/bot-platform-s3-sftp-secret, path: "stringData/*", why: 렌더링마다 무작위. 읽는 파드 없음}
   - {resource: "Certificate/*", path: spec/issuerRef/name, why: 인증서 발급자}
+  - {resource: Certificate/edge-tls, path: "spec/dnsNames/*", why: 도메인}
+  - {resource: Ingress/webhook, path: spec/ingressClassName, why: 도메인을 받는 인그레스 컨트롤러}
+  - {resource: Ingress/webhook, path: "spec/rules/*/host", why: 도메인}
+  - {resource: Ingress/webhook, path: "spec/tls/*/hosts/*", why: 도메인}
+  - {resource: Deployment/edge-proxy, path: "spec/template/spec/containers/*/env/[WEBHOOK_HOST]/value", why: 도메인}
+  - {resource: Deployment/edge-proxy, path: "spec/template/spec/containers/*/env/[WEBHOOK_TRUSTED_PROXIES]/value", why: 앞단 주소}
+  - {resource: Deployment/edge-proxy, path: "spec/template/spec/containers/*/env/[WEBHOOK_JIRA_ALLOW]/value", why: Jira 주소}
 # 아직 읽는 템플릿이 없는 오버레이 키. 템플릿을 만드는 이슈가 지움
 pending:
   - {key: postgres.backup, issues: [20]}
-  - {key: ingress, issues: [11, 32, 35]}
+  - {key: ingress.hosts.temporal, issues: [32]}
+  - {key: ingress.hosts.codec, issues: [35]}
   - {key: oidc, issues: [13, 32]}
