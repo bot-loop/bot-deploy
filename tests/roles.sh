@@ -169,7 +169,9 @@ admin() { local db=$1; shift; dc exec -T -u postgres "$db-pg" psql -XAtq -v ON_E
 compose_starts() {
   GOARCH=$(docker version -f '{{.Server.Arch}}') CGO_ENABLED=0 GOOS=linux \
     go build -trimpath -o "$tmp/bot-migrate" ./tools/migrate || return 1
-  up pgbouncer
+  up pgbouncer &&
+    # 문장을 모두 남기는 서버에서도 비밀번호가 로그에 없어야 함
+    admin runtime -c "ALTER SYSTEM SET log_statement = 'ddl'" -c 'SELECT pg_reload_conf()'
 }
 
 # migrate <DB> <서비스> <호스트> <sslmode>
