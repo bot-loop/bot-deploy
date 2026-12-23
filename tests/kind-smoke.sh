@@ -48,7 +48,8 @@ case "$1" in
   list) echo "$RECORD" ;;
   build)
     printf '%s\n' '#!/usr/bin/env bash' 'echo "emit $*" >>"$CALLS"' \
-      '[ "$FAULT" != collector-rejects ] || exit 1' 'echo "sent trace_id=0af7651916cd43dd8448eb211c80319c"' >botrecord-emit
+      '[ "$FAULT" = no-trace-id ] || echo "sent trace_id=0af7651916cd43dd8448eb211c80319c"' \
+      '[ "$FAULT" != collector-rejects ]' >botrecord-emit
     chmod +x botrecord-emit
     ;;
 esac
@@ -143,7 +144,7 @@ fails_when_workload_is_not_ready() {
 }
 fails_when_node_pulls_image() { fails_at no_image_is_pulled_by_node 11 image-pulled no-pull-events; }
 fails_when_example_run_is_lost() {
-  fails_at collector_receives_example_run 11 no-port-forward collector-rejects not-stored
+  fails_at collector_receives_example_run 11 no-port-forward collector-rejects no-trace-id not-stored
 }
 
 ran=0 failed=0
