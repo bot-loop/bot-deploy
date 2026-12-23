@@ -56,8 +56,6 @@ kind_cluster_ready() {
   for name in runtime-pg-app runtime-pg-server-tls postgres-replication postgres-backup-cipher; do
     k create secret generic "$name" --from-file="$tmp/secrets/$name" || return 1
   done
-  # 운영에서는 CNPG가 만드는 Secret
-  k create secret generic runtime-pg-server-tls --from-file="$tmp/secrets/ca.crt" || return 1
   k create configmap postgres-entrypoint --from-file=entrypoint.sh=compose/postgres/entrypoint.sh \
     --from-file=lib.sh=compose/postgres/lib.sh || return 1
   image=$(yq '.images[0] | .repository + ":" + .tag + "@" + .digest' "$tmp/images.yaml") \
