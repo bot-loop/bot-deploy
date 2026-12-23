@@ -2,7 +2,8 @@
 
 - 작업: `dp.migrate` (#23). 구현은 `dp.migrate.impl`
 - 근거: ADR-0004, ADR-0006, `docs/design/postgres.md`, `docs/design/tasks/dp-umbrella.md`, `docs/design/tasks/dp-compose.md`, `docs/design/tasks/dp-argocd.md`
-- 확인 표시: 「시제품 확인」은 2026-12-23에 저장소 밖 사본에 이 계약대로 만들어 돌려 본 결과. SQL 동작은 PostgreSQL 18.7과 Go 1.27.4, pgx 5.13.0. 렌더링은 Helm 4.3.1과 3.22.1, Compose 설정은 Docker Compose 5.6.0. 컨테이너와 클러스터는 띄우지 못함(「확인 못 한 것」)
+- 확인 표시: 「시제품 확인」은 2026-12-23에 저장소 밖 사본에 이 계약대로 만들어 돌려 본 결과. SQL 동작은 PostgreSQL 18.7과 Go 1.27.4, pgx 5.13.0. 렌더링은 Helm 4.3.1과 3.22.1, Compose 설정은 Docker Compose 5.6.0. 컨테이너와 클러스터는 띄우지 못함
+- 「구현 확인」은 2026-12-23에 GitHub Actions `ubuntu-24.04`(amd64)에서 `tests/migrate.sh`와 `tests/migrate-kind.sh`로 돌려 본 결과
 
 ## 목표
 
@@ -54,7 +55,9 @@
 - 위 변경은 축소(contract) 파일에서만 허용. 파일 첫머리에 `-- bot-migrate: contract after=<번호>`를 적음. `<번호>`는 그 열을 쓰지 않게 준비한 확장 파일
 - 축소 파일의 조건 둘. 하나라도 어기면 거부
   - `after` 파일이 앞 배포에서 적용됐음. 기록의 `release`가 지금 배포와 다른 것으로 확인. 이 서비스가 처음 배포되는 DB는 옛 서비스가 없으므로 함께 적용할 수 있음
-  - 지우는 열이 기본값 없는 `NOT NULL`이 아님. 그런 열은 지금 도는 서비스가 값을 넣고 있다는 뜻이라 처음 배포에서도 거부
+  - 지우는 열이 기본값 없는 `NOT NULL`이 아님. 그런 열은 지금 도는 서비스가 값을 넣고 있다는 뜻이라 처음 배포에서도 거부. 처음 배포가 아니면 이번 실행을 시작할 때의 열도 봄. 같은 배포의 앞 파일이 `NOT NULL`을 풀고 `after`에 더 오래된 번호를 적어도 거부됨
+- 둘째 조건은 열을 지울 때만 봄. 표를 통째로 지우는 축소 파일은 `after` 조건만 확인
+- 처음 배포인지는 기록의 `release`가 모두 지금 배포와 같은지로 가름. 첫 배포가 중간에 실패해 이미지를 다시 만들었으면 처음 배포로 보지 않음
 - 준비할 스키마 변경이 없는 열(이미 null을 받는 열)은 `COMMENT ON COLUMN ... IS '쓰지 않음'` 한 줄짜리 확장 파일을 앞 배포에 넣고 `after`로 가리킴
 - 새 `CHECK`, 고유 인덱스, 외래 키, 뷰와 함수의 변경은 이 비교로 판정하지 못함. 서비스 저장소 CI가 한 버전 전 서비스를 새 스키마에서 돌려 확인
 
@@ -70,6 +73,7 @@
 
 - 값은 도구의 상수. 환경 변수나 값 파일로 바꾸지 못하고 SQL 파일에 두 설정 이름이 있으면 거부
 - `lock_timeout`은 잠금마다 따로 셈([PostgreSQL 문서](https://www.postgresql.org/docs/18/runtime-config-client.html#GUC-LOCK-TIMEOUT)). 표 여럿을 한 파일에서 바꾸면 파일 상한 30초가 전체를 막음
+- 두 상한은 접속할 때 세션 기본값으로 줌. 파일마다 `RESET ALL`로 시작해 앞 파일이 바꾼 설정(`search_path` 등)이 다음 파일에 남지 않음
 - 도구 안에서 재시도하지 않음. Argo CD는 `retry`(5번)가, Helm과 Compose는 사람이 다시 실행
 - 동시에 도는 마이그레이션은 DB마다 하나. `pg_try_advisory_lock`을 1초마다 시도함. `pg_advisory_lock`으로 기다리면 그 문장의 스냅숏을 `CREATE INDEX CONCURRENTLY`가 기다려 `deadlock detected`로 끝나고 무효 인덱스가 남음(시제품 확인)
 
@@ -82,7 +86,8 @@
 | Compose | `compose/deploy.sh`가 마이그레이션을 먼저 돌리고 성공하면 `up` | 스크립트가 0이 아닌 코드로 끝나고 `up`을 실행하지 않음 |
 
 - 첫 설치가 두 단계에서 세 단계로 늘어남. hook은 같은 릴리스의 `Cluster`보다 먼저 돌므로 데이터 구성요소를 먼저 준비하고 서비스를 마지막에 켬. Argo CD는 이미 데이터 다음에 서비스를 동기화함
-- Compose에서 `up`만 쓰지 않는 이유: `up`은 바뀐 컨테이너를 모두 멈추고 다시 만든 뒤에 시작 단계로 넘어가고, `depends_on`은 시작 단계에서 기다림([v5.6.0의 up](https://github.com/docker/compose/blob/v5.6.0/pkg/compose/up.go), [재생성 순서](https://github.com/docker/compose/blob/v5.6.0/pkg/compose/reconcile.go)). 이 순서면 마이그레이션이 실패했을 때 옛 서비스는 이미 지워진 상태. 소스를 읽어 확인했고 돌려 보지는 못함
+- 기본 거부 NetworkPolicy(`docs/design/egress.md`) 아래에서 `migrate` 파드는 DNS와 `runtime-pg`, `ontology-pg`의 5432에만 닿음. hook은 같은 릴리스의 정책보다 먼저 돌므로 이 경로는 서비스가 없을 때도 첫 단계(`tags.operators`)에서 만듦
+- Compose에서 `up`만 쓰지 않는 이유: `up`은 바뀐 컨테이너를 모두 멈추고 다시 만든 뒤에 시작 단계로 넘어가고, `depends_on`은 시작 단계에서 기다림([v5.6.0의 up](https://github.com/docker/compose/blob/v5.6.0/pkg/compose/up.go), [재생성 순서](https://github.com/docker/compose/blob/v5.6.0/pkg/compose/reconcile.go)). 이 순서면 마이그레이션이 실패했을 때 옛 서비스는 이미 지워진 상태. 소스를 읽어 확인했고, 마이그레이션 반복문을 뺀 `deploy.sh`로 돌리면 `compose_failed_migration_keeps_old_service`가 실패함(구현 확인)
 - 서비스가 `migrate-<서비스>`의 완료를 기다리는 `depends_on`은 그대로 둠. 누가 `up`을 직접 실행해도 새 서비스가 옛 스키마에서 시작하지는 않음
 - Argo CD의 선택 동기화(selective sync)는 hook을 실행하지 않음([문서](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/)). 서비스 Application에는 쓰지 않음. 서비스는 필요한 열이 없으면 시작하지 않아야 함(bot-approval의 `Open`이 그렇게 함)
 
@@ -136,8 +141,8 @@ ALTER TABLE proposals DROP COLUMN reason;
 | `MIGRATE_PASSWORD_FILE` | 비밀번호 파일의 경로 |
 | `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGSSLMODE` | libpq와 같은 뜻 |
 
-- `PGSSLMODE`는 두 대상 모두 `prefer`. Compose의 Postgres에 아직 TLS가 없음(#28). #24가 `verify-full`과 `PGSSLROOTCERT`로 바꿈
-- 위 여덟 개 중 하나라도 비면 접속하기 전에 2로 끝남. `PGPASSWORD`는 읽지 않음
+- `PGSSLMODE`는 두 대상 모두 `prefer`. Compose의 Postgres는 TLS를 받지만 앱 접속에 강제하지 않음(#28). #24가 `verify-full`과 `PGSSLROOTCERT`로 바꿈
+- 위 여덟 개 중 하나라도 비면 접속하기 전에 2로 끝남. `PGPASSWORD`와 `PGOPTIONS`는 쓰지 않음
 
 ### `up`의 순서
 
@@ -192,7 +197,7 @@ SELECT n.nspname || '.' || c.relname, coalesce(a.attname, ''),
 
 1. 같은 이름의 무효 인덱스(`pg_index.indisvalid`가 거짓)가 있으면 `DROP INDEX CONCURRENTLY`. 앞 실행이 잠금 상한에 걸리면 무효 인덱스가 남고 `IF NOT EXISTS`가 그것을 있는 것으로 봄(시제품 확인)
 2. `statement_timeout`을 15분으로 바꾸고 확장 프로토콜로 문장 하나를 보냄. 문장이 둘이면 서버가 거부(시제품 확인)
-3. 만든 인덱스가 유효한지 확인하고 기록 추가. 기록 직전에 죽으면 다음 실행이 `IF NOT EXISTS`로 지나가고 기록만 남김
+3. 그 표에 만든 인덱스가 있고 유효한지 확인하고 기록 추가. 기록 직전에 죽으면 다음 실행이 `IF NOT EXISTS`로 지나가고 기록만 남김
 
 ### 값(`charts/bot-platform/values.yaml`)
 
@@ -365,7 +370,8 @@ volumes:
 `compose/deploy.sh <env 파일>...`
 
 ```sh
-compose() { docker compose "${env_args[@]}" -f compose/compose.yaml "$@"; }
+files=(-f "$root/compose.yaml")     # PG_PEER_ADDRESS가 있으면 postgres/pair.yaml도 더함
+compose() { docker compose "${env_args[@]}" "${files[@]}" "$@"; }
 services=$(compose config --services)
 for service in $services; do
   case $service in migrate-install) ;; migrate-*) compose run --rm -T "$service" ;; esac
@@ -375,6 +381,7 @@ compose up -d --wait
 
 - `set -euo pipefail`. `config`가 실패하거나 마이그레이션 하나라도 실패하면 그 코드로 끝나고 `up`까지 가지 않음
 - 첫 설치도 같은 명령. `run`이 `depends_on`의 Postgres를 먼저 띄움. 첫 설치의 `PG_INIT=allow`는 셸에서 그대로 줌
+- 서버 2대 구성(#28)은 `compose config --environment`의 `PG_PEER_ADDRESS`로 알아봄. `pair.yaml` 없이 배포하면 Postgres가 상대 서버를 모르는 설정으로 다시 떠 복제가 끊기므로 인자로 고르게 하지 않음. 주 서버에서만 실행. 대기 서버의 Postgres는 읽기 전용이라 마이그레이션이 실패하고, 마이그레이션할 서비스가 없으면 앱까지 띄움
 - `run`은 설정이 바뀐 의존 서비스도 다시 만듦. Postgres 설정과 마이그레이션을 같은 배포에 넣으면 마이그레이션이 실패해도 Postgres는 재시작된 뒤임
 - `up`에서 `migrate-*`가 한 번 더 돌지만 적용할 것이 없어 바로 끝남
 
@@ -405,7 +412,7 @@ ENTRYPOINT ["/bot-migrate"]
 | `versions.yaml` | `images`에 `migrate`(처음 한 번)와 서비스 이미지 |
 | `compose/migrate.yaml`, `compose/services.yaml` | `migrate-install`(처음 한 번), `migrate-<서비스>`, 서비스의 `depends_on` |
 | `tools/deploy-consistency/services.yaml`, `config/migrate.schema.json` | #15의 검사가 병합돼 있으면 두 컨테이너의 짝과 위 여덟 키 |
-| `charts/bot-platform/templates/network/_network.tpl` | #10이 병합돼 있으면 `migrate` 파드에서 두 Postgres의 5432 |
+| `charts/bot-platform/templates/network/_network.tpl` | 서비스 파드가 쓰는 내부 경로. `migrate` 파드의 경로는 이미 있음 |
 
 ### 서비스 저장소가 할 일
 
@@ -433,9 +440,11 @@ MIGRATE_RELEASE=next migrate up -dir migrations
 | 서비스가 쓰는 열 삭제 | `지금 서비스가 쓰는 열 삭제: <표.열>` | 같음 |
 | 잠금 5초 초과 | `canceling statement due to lock timeout (SQLSTATE 55P03)` | 같음. 다시 실행하면 이어서 적용 |
 | 파일 30초 초과 | `canceling statement due to statement timeout (SQLSTATE 57014)` | 같음 |
+| 같은 이름의 인덱스가 다른 표에 있음 | `<표>에 유효한 인덱스 <이름>가 없음` | 기록하지 않음. 이름을 바꾼 새 이미지로 다시 배포 |
 | 인덱스 파일 실패 | 위 두 메시지 | 무효 인덱스가 남고 다음 실행이 지움 |
 | 다른 마이그레이션이 2분 넘게 돎 | `다른 마이그레이션이 끝나지 않음` | 아무것도 적용하지 않음 |
 | SQL 오류 | 파일 이름, 서버 메시지, SQLSTATE | 그 파일은 롤백 |
+| 비밀번호 파일이 없거나 비어 있음 | 파일 경로 | 접속하지 않음 |
 | 접속 실패, 인증 실패 | 호스트와 역할. 비밀번호는 없음 | 아무것도 적용하지 않음 |
 | 도중에 종료 신호 | `canceling statement due to user request (SQLSTATE 57014)` | 그 파일은 롤백 |
 | 도구 이미지를 고정하지 않고 서비스를 더함 | 렌더링: `형식이 아님` | 클러스터는 그대로 |
@@ -455,7 +464,7 @@ MIGRATE_RELEASE=next migrate up -dir migrations
 | `statement_timeout` 30초 | 세션 설정에서 삭제 | `TestUp_StatementTimeout` |
 | 열 삭제를 한 번에 하는 마이그레이션 거부(지시문 없음) | 카탈로그 비교 삭제 | `TestUp_RejectsUndeclaredChange` |
 | 같은 거부(확장과 축소가 한 배포) | `after`의 `release` 비교 삭제 | `TestUp_RejectsContractInSameRelease` |
-| 같은 거부(서비스가 쓰는 열) | 기본값 없는 `NOT NULL` 검사 삭제 | `TestUp_RejectsDropOfRequiredColumn` |
+| 같은 거부(서비스가 쓰는 열) | 기본값 없는 `NOT NULL` 검사 삭제. 적용 직전과 실행 시작 때의 열을 보는 두 조건 각각 | `TestUp_RejectsDropOfRequiredColumn` |
 | 적용된 파일의 체크섬 변경 거부 | 체크섬 비교 삭제 | `TestUp_RejectsChangedFile` |
 | 적용된 파일의 이름 변경 거부 | 이름 비교 삭제 | `TestUp_RejectsRenamedFile` |
 | 파일 안의 `COMMIT` 거부 | `DO`로 감싸지 않고 전송 | `TestUp_RejectsCommitInFile` |
@@ -466,6 +475,7 @@ MIGRATE_RELEASE=next migrate up -dir migrations
 | 빈 폴더 거부 | 해당 검사 삭제 | `TestLoad_RejectsEmptyDir` |
 | 실패하면 배포 중단(Helm) | hook 주석 삭제, `backoffLimit` 변경 | `job_is_blocking_hook`, `kind_failed_job_keeps_old_service` |
 | 실패하면 배포 중단(Compose) | `deploy.sh`에서 마이그레이션 반복문 삭제 | `compose_failed_migration_keeps_old_service` |
+| 서버 2대 구성의 복제 유지 | `deploy.sh`에서 `pair.yaml`을 더하는 부분 삭제 | `deploy_keeps_pair_on_two_servers` |
 | Job과 서비스의 이미지가 같음 | 템플릿에서 이미지를 다른 값으로 읽음 | `job_uses_service_image` |
 
 - 구현에서 표의 조건을 하나씩 뺐을 때 해당 테스트가 실패하는 것을 확인
@@ -483,26 +493,36 @@ MIGRATE_RELEASE=next migrate up -dir migrations
 | `TestUp_PartialFailureKeepsEarlierFiles` | 둘째 파일이 실패하면 첫째만 기록됨 |
 | `TestUp_ErrorHidesPasswordAndDetail` | 틀린 비밀번호와 고유 제약 위반의 출력에 비밀번호와 행의 값이 없음 |
 | `TestUp_RequiresEnvironment` | 여덟 키를 하나씩 비우면 종료 코드 2 |
+| `TestUp_TimeoutsPerFile` | 인덱스 파일은 15분, 그다음 파일은 다시 30초와 5초. 앞 파일이 바꾼 `search_path`가 남지 않음 |
+| `TestUp_GivesUpWaiting` | 다른 마이그레이션이 끝나지 않으면 상한 뒤에 실패 |
+| `TestUp_RejectsIndexOnOtherTable`, `TestUp_IndexFileTakesOneStatement` | 다른 표의 같은 이름 인덱스, 문장이 둘인 인덱스 파일을 거부 |
+| `TestReadConfig_IgnoresOtherSettings`, `TestReadConfig_RejectsEmptyPassword` | `PGPASSWORD`, `PGOPTIONS`를 쓰지 않음. 빈 비밀번호 파일 거부 |
 | `TestInstall_ReplacesRunningBinary` | 실행 중인 파일이 있어도 교체되고 권한이 0555 |
 | `renders_no_job_without_services`, `job_only_in_services_stage` | 서비스가 없거나 `tags.services=false`면 Job이 없음 |
 | `unpinned_tool_rejected`, `unknown_service_rejected`, `unknown_database_rejected` | 렌더링 거부 |
+| `databases_match_clusters` | `migrate.databases`의 호스트, 역할, Secret, DB가 CNPG `Cluster` 정의와 같음 |
+| `network_opens_only_migration_databases` | `tags.services=false`로 렌더링한 정책에서 Job 파드의 라벨로 닿는 곳이 DNS 말고는 `migrate.databases`의 두 Postgres 5432뿐이고 받는 쪽 정책도 열려 있음 |
+| `job_containers_are_restricted` | 두 컨테이너의 `securityContext`와 메모리 상한 |
+| `deploy_requires_env_file` | 인자가 없으면 종료 코드 2 |
 | `same_env_keys_in_helm_and_compose` | 두 정의의 환경 변수 키가 위 여덟 개와 같음 |
-| `compose_fixture_passes_rules` | 예시 서비스를 넣은 구성이 `tests/compose.sh`의 규칙을 통과 |
-| `compose_new_service_runs_after_success` | 잠금을 풀고 다시 배포하면 새 서비스가 새 스키마에서 돎 |
-| `old_service_runs_on_new_schema` | 새 스키마가 적용된 DB에서 이전 예시 서비스의 쓰기가 계속 성공 |
+| `compose_fixture_passes_rules` | 예시 서비스를 넣은 구성이 사내 env의 예시 값으로 `tests/compose.sh check`를 통과 |
+| `compose_new_service_runs_after_success` | 잠금을 풀고 다시 배포하면 새 서비스가 새 스키마에서 돎. 볼륨의 도구를 지워 두어 배포마다 도구를 다시 설치하는 것도 확인 |
+| `old_service_runs_on_new_schema` | 이전 이미지로 되돌려 배포하면 새 스키마에서 이전 예시 서비스의 쓰기가 계속 성공 |
 
 - `compose_lock_contention_keeps_old_service`(이슈의 완료 조건): 예시 서비스 v1이 자기 표에 행을 계속 넣는 상태에서 다른 연결이 표 잠금을 쥐고 v2를 배포. `deploy.sh`가 1로 끝나고, v1 컨테이너의 ID와 `StartedAt`이 그대로이며, 새 열이 없고, 잠금을 푼 뒤 행 수가 늘어야 통과. 표 잠금은 `ALTER TABLE`과 충돌하고 `INSERT`와는 충돌하지 않는 `ACCESS SHARE`(읽기 트랜잭션)를 씀
 - `kind_failed_job_keeps_old_service`는 같은 시나리오를 Helm으로 함. `helm upgrade`가 실패하고 Deployment의 이미지와 파드 UID가 그대로여야 통과
+- `kind_data_stage_enforces_policies`: 설치 2단계처럼 `tags.services=false`로 설치한 뒤 기본 거부 정책이 접속을 막기 시작하는지 확인. 뒤의 Job은 이 정책 아래에서 돎
 
 ### 작성 규칙
 
 - 단위 테스트는 `go test -race ./tools/migrate/...`로 돌고 DB가 필요 없음. DB 테스트는 `integration` 빌드 태그를 붙이고 `tests/migrate.sh`가 Postgres 컨테이너를 띄워 실행. 접속 정보가 없으면 건너뛰지 않고 실패
-- `tests/migrate.sh`의 순서: 렌더링 검사 → DB 테스트 → Compose 시나리오. `docker`, `helm`, `yq`, `python3`, `go`가 없으면 2로 끝남
+- `tests/migrate.sh`의 순서: 렌더링 검사 → DB 테스트 → Compose 시나리오. `docker`, `helm`, `yq`, `python3`, `go`, `openssl`이 없으면 2로 끝남
 - Postgres는 `versions.yaml`의 `postgresql` 이미지. superuser가 아닌 `CREATEDB` 역할로 접속하고 테스트마다 DB를 새로 만듦. 포트는 `127.0.0.1`에 자동 배정
-- Compose 시나리오는 `compose/`의 사본에서 돎. 사본의 `include`를 `postgres.yaml`과 `migrate.yaml`로 줄이고, `runtime-pg` 말고 다른 Postgres를 지우고, `migrate.yaml`을 예시 서비스로 바꿔 사본의 `deploy.sh`를 실행. `deploy.sh`에 테스트용 인자를 두지 않음
+- Compose 시나리오는 `compose/`의 사본에서 돎. 사본의 `include`를 `postgres.yaml`과 `migrate.yaml`로 줄이고, `runtime-pg`와 그 의존 서비스(`pgbackrest-files`, `backup-relay`)만 남기고, `migrate.yaml`을 예시 서비스로 바꿔 사본의 `deploy.sh`를 실행. `deploy.sh`에 테스트용 인자를 두지 않음
 - 프로젝트 이름은 셸의 `COMPOSE_PROJECT_NAME`으로 따로 줌. 끝나면 이 프로젝트의 컨테이너와 볼륨, 만든 이미지만 지움
+- 비밀값과 인증서는 배포와 같은 `local/secrets.sh files`와 `compose/tls/certs.sh issue`로 만듦. kind의 Postgres는 WAL 아카이브를 끔(pgBackRest 없음)
 - 비밀값과 예시 파일은 `out/` 아래 임시 폴더에 둠. 맥의 컨테이너 VM은 `/var/folders`를 공유하지 않을 수 있음
-- `tests/migrate-kind.sh`: kind 클러스터를 만들고 Postgres `Deployment` 하나와, 우산 차트 사본에서 하위 차트와 `validate.yaml`을 빼고 예시 서비스 하위 차트를 넣은 차트를 설치. 이 테스트는 CI에서 돌리고 로컬은 자원이 될 때만
+- `tests/migrate-kind.sh`: kind 클러스터를 만들고 Postgres `Deployment` 하나와, 우산 차트 사본에서 마이그레이션 템플릿과 네트워크 정책만 남기고 예시 서비스 하위 차트를 넣은 차트를 설치. 이 테스트는 CI에서 돌리고 로컬은 자원이 될 때만
 - `ok <이름>`이나 `FAIL <이름>`을 출력하고 끝까지 실행한 뒤 실패가 있으면 1로 끝남. 건너뛰기 분기를 두지 않음
 
 ## 파일별 변경
@@ -517,14 +537,17 @@ MIGRATE_RELEASE=next migrate up -dir migrations
 | `images/migrate/Dockerfile` | 위 내용 |
 | `charts/bot-platform/templates/migrate/job.yaml` | 위 템플릿 |
 | `charts/bot-platform/values.yaml`, `values.schema.json` | `migrate` 키 |
+| `charts/bot-platform/templates/network/_network.tpl` | `migrate` 파드 → 두 Postgres 5432 |
 | `compose/migrate/base.yaml`, `compose/migrate.yaml`, `compose/deploy.sh` | 위 내용. `deploy.sh`는 실행 권한 |
 | `tests/migrate.sh`, `tests/migrate-kind.sh` | 위 테스트. 실행 권한 |
-| `tests/fixtures/migrate/` | 예시 서비스의 하위 차트, 예시 `migrate.yaml`, `v1`과 `v2`의 SQL |
+| `tests/fixtures/migrate/` | 두 스크립트가 함께 쓰는 `lib.sh`, 예시 서비스의 코드와 `Dockerfile`(셸 없는 이미지), 하위 차트, `migrate.yaml`, kind용 `postgres.yaml`, SQL. 이미지 `vN`은 마이그레이션을 `0001`부터 N개 가지고 `v3`의 `0003`은 거부되는 파일 |
+| `tests/egress.sh` | 서비스가 없으면 Job 파드도 없으므로 `allow-migrate`는 「맞는 파드가 없음」 검사에서 뺌. 라벨은 `tests/migrate.sh`가 대조 |
 | `tests/schema.sh` | `versions_match_rendered_images`가 `postgres.image`처럼 `migrate.image`도 더함. `tag`가 비어 있으면 더하지 않음 |
 | `.github/workflows/ci.yml`, `.github/workflows/migrate-image.yml` | 아래 CI, 위 발행 |
 | `docs/design/tasks/dp-umbrella.md` | 「설치 명령」을 세 단계로. 「서비스 차트 추가」에 이 문서 링크 |
 | `docs/design/tasks/dp-compose.md`, `README.md` | 기동 명령을 `compose/deploy.sh`로, 폴더 표, 마이그레이션 절 |
 | `docs/design/tasks/dp-argocd.md` | 서비스 단계의 `PreSync`, 선택 동기화 금지 |
+| `docs/design/tasks/dp-values.md` | 설치 단계 수 |
 | `docs/design/postgres.md` | 「보안」의 마이그레이션 역할이 DB 소유자라는 것 |
 | `docs/design/tasks/dp-migrate.md` | 구현하며 달라진 것 |
 
@@ -542,7 +565,7 @@ helm upgrade bot-platform charts/bot-platform -n bot-platform -f values-local.ya
 |---|---|---|
 | `charts/bot-platform/values.yaml`, `values.schema.json` | #9, #10, #13, #19 | 루트 키 `migrate`만 |
 | `tests/schema.sh` | #10 | `migrate.image` 줄만 |
-| `charts/bot-platform/templates/network/_network.tpl` | #10 | 두 PR 가운데 뒤에 병합되는 쪽이 `migrate` 파드 → `runtime-pg`, `ontology-pg` 5432를 더함. 파드 라벨은 위 템플릿의 `name`과 `instance` |
+| `charts/bot-platform/templates/network/_network.tpl` | #10 | #10이 먼저 병합돼 이 작업이 `migrate` 파드 → `runtime-pg`, `ontology-pg` 5432를 더함. 파드 라벨은 위 템플릿의 `name`과 `instance` |
 | `compose/postgres/entrypoint.sh`, `compose/postgres.yaml` | #24, #28 | 고치지 않음 |
 | `.github/workflows/ci.yml`, `README.md` | 여러 작업 | 자기 작업 이름과 절만 더함 |
 | `local/up.sh` | #6 | 고치지 않음. #6이 `up` 대신 `compose/deploy.sh`를 부름 |
@@ -552,8 +575,8 @@ helm upgrade bot-platform charts/bot-platform -n bot-platform -f values-local.ya
 
 ### CI(`.github/workflows/ci.yml`)
 
-- 작업 `migrate`: `ubuntu-24.04`, `timeout-minutes: 15`. `actions/setup-go`, `azure/setup-helm`과 의존성 받기는 다른 작업과 같은 커밋 SHA와 명령. 단계는 `shellcheck compose/deploy.sh tests/migrate.sh tests/migrate-kind.sh` → `go vet ./tools/migrate/...` → `go test -race ./tools/migrate/...` → `tests/migrate.sh`
-- 작업 `migrate-kind`: `timeout-minutes: 20`. kind 설치 → `tests/migrate-kind.sh`
+- 작업 `migrate`: `ubuntu-24.04`, `timeout-minutes: 15`. `actions/setup-go`, `azure/setup-helm`과 의존성 받기는 다른 작업과 같은 커밋 SHA와 명령. 단계는 `shellcheck -x`(`compose/deploy.sh`, `tests/migrate.sh`, `tests/migrate-kind.sh`, `lib.sh`) → `go vet -tags integration` → `go test -race ./tools/migrate/...` → `tests/migrate.sh`
+- 작업 `migrate-kind`: `timeout-minutes: 20`. kind와 crane 설치 → `tests/migrate-kind.sh`
 
 ## 검증 명령
 
@@ -572,21 +595,20 @@ go run ./tools/values-diff
 - bot-approval, bot-runtime, ontology: 「서비스 저장소가 할 일」. ontology의 버전 간 확인은 bot-loop/ontology#13
 - GHCR 패키지를 공개로 바꾸는 일: 조직 관리자
 
+## 구현 확인
+
+- 볼륨에 복사한 실행 파일이 셸 없는 서비스 이미지에서 실행됨. Compose와 kind 모두
+- `cap_drop: [ALL]`에 `DAC_READ_SEARCH`만 더한 root가 소유자가 다른 0600 비밀번호 파일을 읽음. 빼면 배포가 실패함
+- `docker compose run`이 끝난 `migrate-install`을 배포마다 다시 실행하고 돌던 서비스는 건드리지 않음
+- Helm hook Job이 실패하면 `helm upgrade`가 실패하고 돌던 Deployment의 이미지와 파드가 그대로임. hook 주석을 빼면 `kind_failed_job_keeps_old_service`가 실패함
+
 ## 확인 못 한 것
-
-컨테이너를 띄우는 확인은 하지 못함. 같은 컨테이너 VM을 다른 작업이 쓰고 있었음. 구현자가 먼저 볼 것
-
-- 볼륨에 복사한 실행 파일을 셸 없는 서비스 이미지에서 실행하는 것. 정적 실행 파일이라 될 것으로 예상
-- `cap_drop: [ALL]`에 `DAC_READ_SEARCH`만 더한 root가 소유자가 다른 0600 비밀번호 파일을 읽는 것. 리눅스에서 확인해야 함. 안 되면 다른 서비스처럼 `DAC_OVERRIDE`
-- `docker compose run`이 끝난 `migrate-install`을 다시 실행해 새 도구로 바꾸는 것, 돌던 서비스를 건드리지 않는 것, `up`이 옛 서비스를 먼저 지우는 것
-- 소유자가 배포 계정인 폴더의 `file:` secret을 `run`에서 붙이는 것
 
 클러스터와 레지스트리가 필요한 것
 
-- Helm hook Job이 실패했을 때 돌던 Deployment가 그대로인 것. `tests/migrate-kind.sh`가 CI에서 확인
 - Argo CD의 `PreSync` 대응과 실패 뒤 재시도. 문서로만 확인하고 적용해 보지 못함
-- CNPG의 `Cluster`에 `PGSSLMODE=prefer`로 붙는 것과 `runtime-pg-app` Secret의 키. #19가 병합된 뒤 kind 스모크(#5)에서 확인
-- [미확인] 이 조직에서 `GITHUB_TOKEN`의 `packages: write`만으로 새 GHCR 패키지가 만들어지는지
+- CNPG가 띄운 Postgres에 `PGSSLMODE=prefer`로 붙는 것과 `runtime-pg-app` Secret의 키. kind 테스트의 Postgres는 Compose와 같은 시작 스크립트로 띄운 것이고 `Cluster` 정의와는 이름만 대조함. kind 스모크(#5)에서 확인
+- 이미지 발행 워크플로. `main`에 병합된 뒤 처음 돎. [미확인] 이 조직에서 `GITHUB_TOKEN`의 `packages: write`만으로 새 GHCR 패키지가 만들어지는지
 
 운영에서 정할 것
 

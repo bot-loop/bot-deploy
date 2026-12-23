@@ -1,0 +1,68 @@
+# kind 테스트의 runtime-pg-rw. Compose와 같은 시작 스크립트로 역할과 DB를 만듦. 이미지는 테스트가 넣음
+apiVersion: v1
+kind: Service
+metadata:
+  name: runtime-pg-rw
+spec:
+  selector: {app.kubernetes.io/name: runtime-pg}
+  ports: [{port: 5432}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runtime-pg
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: runtime-pg}
+  template:
+    metadata:
+      # 둘째 라벨은 CNPG가 붙이는 것. 네트워크 정책이 이 라벨로 고름
+      labels: {app.kubernetes.io/name: runtime-pg, cnpg.io/cluster: runtime-pg}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: postgres
+          image: ""
+          # 이 테스트에는 pgBackRest가 없어 WAL 아카이브를 끔
+          command:
+            - sh
+            - /etc/bot-postgres/entrypoint.sh
+            - -clisten_addresses=*
+            - -cshared_preload_libraries=pg_stat_statements,pgaudit
+            - -carchive_mode=off
+          securityContext: {runAsUser: 0}
+          env:
+            - {name: PG_ROLE, value: runtime}
+            - {name: PG_DATABASES, value: runtime}
+            - {name: PG_INIT, value: allow}
+            - {name: PG_PEER, value: none}
+            - {name: POSTGRES_BACKUP_ENDPOINT_URL, value: none}
+            - {name: POSTGRES_BACKUP_BUCKET, value: none}
+            - {name: POSTGRES_BACKUP_RETENTION_DAYS, value: "1"}
+          readinessProbe:
+            exec: {command: [pg_isready, -q, -h, 127.0.0.1, -U, runtime, -d, runtime]}
+            periodSeconds: 2
+          volumeMounts:
+            - {name: entrypoint, mountPath: /etc/bot-postgres}
+            - {name: entrypoint, mountPath: /usr/local/lib/bot-postgres.sh, subPath: lib.sh}
+            - {name: secrets, mountPath: /run/secrets}
+            - {name: socket, mountPath: /var/run/postgresql}
+            - {name: backup, mountPath: /var/lib/pgbackrest}
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: wal, mountPath: /var/lib/postgresql/wal}
+      volumes:
+        - name: entrypoint
+          configMap: {name: postgres-entrypoint}
+        - name: secrets
+          projected:
+            sources:
+              - secret: {name: runtime-pg-app, items: [{key: password, path: pg-app-password}]}
+              - secret:
+                  name: runtime-pg-server-tls
+                  items: [{key: tls.crt, path: pg-tls-crt}, {key: tls.key, path: pg-tls-key}, {key: ca.crt, path: pg-tls-ca}]
+              - secret: {name: postgres-replication, items: [{key: password, path: postgres-replication-password}]}
+              - secret: {name: postgres-backup-cipher, items: [{key: passphrase, path: postgres-backup-cipher}]}
+        - {name: socket, emptyDir: {}}
+        - {name: backup, emptyDir: {}}
+        - {name: data, emptyDir: {}}
+        - {name: wal, emptyDir: {}}

@@ -14,10 +14,11 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `compose/tls/` | cert-manager `ClusterIssuer`와 Compose용 인증서 발급·검사([TLS 인증서](docs/design/tls.md)) | 있음 |
 | `compose/proxy/` | Compose 프록시의 인증서 발급·검사([웹훅 인바운드](docs/design/ingress.md)) | 있음 |
 | `tools/images.sh` | `versions.yaml`에서 뽑은 이미지 목록 | 있음 |
-| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `compose-pg.sh`(Compose Postgres의 백업·승격·복구, docker 필요), `obs.sh`(관측 설정과 일일 작업), `obs-live.sh`(관측 구성요소 실제 기동), `cnpg-failover.sh`(Postgres 클러스터 렌더링, kind 장애 조치), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `egress.sh`(아웃바운드 허용 목록, 프록시와 정책을 띄운 접속 확인), `egress-components.sh`(차트를 kind에 설치해 정책 아래에서 구성요소 기동 확인), `ingress.sh`(웹훅 프록시의 경로·발신 IP·크기·속도 제한, docker와 kind 필요), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
+| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `compose-pg.sh`(Compose Postgres의 백업·승격·복구, docker 필요), `obs.sh`(관측 설정과 일일 작업), `obs-live.sh`(관측 구성요소 실제 기동), `cnpg-failover.sh`(Postgres 클러스터 렌더링, kind 장애 조치), `migrate.sh`·`migrate-kind.sh`(마이그레이션 도구와 실패했을 때의 배포), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `egress.sh`(아웃바운드 허용 목록, 프록시와 정책을 띄운 접속 확인), `egress-components.sh`(차트를 kind에 설치해 정책 아래에서 구성요소 기동 확인), `ingress.sh`(웹훅 프록시의 경로·발신 IP·크기·속도 제한, docker와 kind 필요), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
 | `values-company.yaml`, `values-local.yaml` | 두 대상에서 다른 Helm 값([계약](docs/design/tasks/dp-values.md)) | 있음 |
-| `compose/`, `env/company.env`, `env/local.env` | Compose 파일과 환경별 값([계약](docs/design/tasks/dp-compose.md)). `compose/postgres/`는 Postgres의 백업·승격 스크립트와 서버 2대 구성. 마이그레이션 파일은 비어 있음 | 일부 있음 |
+| `compose/`, `env/company.env`, `env/local.env` | Compose 파일과 환경별 값([계약](docs/design/tasks/dp-compose.md)). `deploy.sh`는 마이그레이션이 성공한 뒤 서비스를 올림. `compose/postgres/`는 Postgres의 백업·승격 스크립트와 서버 2대 구성 | 있음 |
 | `egress-allow.yaml` | 구성요소별 외부 호스트 허용 목록([아웃바운드와 네트워크 정책](docs/design/egress.md)) | 있음 |
+| `tools/migrate`, `images/migrate/` | 스키마 마이그레이션 도구와 이미지([계약](docs/design/tasks/dp-migrate.md)) | 있음. 이 도구를 쓰는 서비스는 아직 없음 |
 | `values-diff-allow.yaml`, `tools/values-diff` | 환경별 값 차이 허용 목록과 검사기 | 있음 |
 | `config/`, `tools/deploy-consistency` | 서비스별 환경 변수 키와 형식, Helm·Compose 이미지와 환경 변수 키 일치 검사 | 있음 |
 | `argocd/` | 사내 Argo CD Application. 동기화 단계, 버전 올림, 되돌림([계약](docs/design/tasks/dp-argocd.md)) | 있음. 적용은 못 해 봄 |
@@ -68,7 +69,7 @@ tests/obs.sh                             # docker compose와 node도 필요. 컨
 - 한 대상에만 있는 환경 변수는 `x-only`(`helm`이나 `compose`)와 이유 `x-why`를 적는다
 - 한쪽 정의를 뒤 이슈가 만들면 `pending`에 그 이슈 번호를 적는다. 정의가 모두 들어왔는데 `pending`이 남아 있으면 실패한다
 
-설치는 두 단계다. 명령은 [계약 문서](docs/design/tasks/dp-umbrella.md#설치-명령)에 있다. 클러스터 설치는 아직 돌려 보지 못했다.
+설치는 세 단계다. 명령은 [계약 문서](docs/design/tasks/dp-umbrella.md#설치-명령)에 있다. 클러스터 설치는 아직 돌려 보지 못했다.
 
 Postgres 장애 조치 테스트는 `docker`, `kind`, `kubectl`, `crane`도 필요하다. 노드 4개짜리 kind 클러스터를 새로 만들고 끝나면 지운다.
 
@@ -98,15 +99,14 @@ local/preload.sh
 local/secrets.sh files
 compose/tls/certs.sh issue out/secrets
 compose/proxy/cert.sh issue out/secrets webhook.localhost
-docker compose --env-file env/local.env -f compose/compose.yaml up -d --wait
+compose/deploy.sh env/local.env
 ```
 
 사내 서버는 `env/company.env`의 빈 값을 `env/company.private.env`(git 밖)에 채우고 먼저 규칙을 검사한다. 빈 값이 남거나 원격 백업 저장소가 `none`이면 실패한다.
 
 ```sh
 tests/compose.sh check env/company.env env/company.private.env
-PG_INIT=allow docker compose --env-file env/company.env --env-file env/company.private.env \
-  -f compose/compose.yaml up -d --wait     # PG_INIT=allow는 첫 설치에만
+PG_INIT=allow compose/deploy.sh env/company.env env/company.private.env     # PG_INIT=allow는 첫 설치에만
 ```
 
 - Postgres 서버 2대 구성, 승격, 동기 복제: [수동 승격 런북](docs/runbooks/postgres-manual-promote.md). 새 서버나 특정 시각으로 복구: [백업 복구 런북](docs/runbooks/postgres-compose-restore.md)
@@ -114,6 +114,22 @@ PG_INIT=allow docker compose --env-file env/company.env --env-file env/company.p
 - 포트는 `proxy`만 열 수 있음. 다른 서비스는 `docker compose exec`로 들어감
 - 프록시는 웹훅 두 경로만 관문으로 넘김. 앞단과 Jira의 주소를 채우는 방법은 [웹훅 인바운드](docs/design/ingress.md#발신-ip)
 - Temporal에 Authorizer가 없어(#34) 아직 사내에 배포하지 않음
+
+## 스키마 마이그레이션
+
+서비스 이미지의 `/migrations/NNNN_이름.sql`을 배포 전에 적용한다. Helm은 `pre-install,pre-upgrade` Job, Compose는 `compose/deploy.sh`가 실행한다. 실패하면 새 서비스를 시작하지 않고 돌던 서비스는 이전 스키마로 계속 돈다. 파일 규약과 서비스를 더하는 방법은 [계약 문서](docs/design/tasks/dp-migrate.md)에 있다.
+
+- 표 잠금을 5초 넘게 기다리거나 파일 하나가 30초를 넘으면 실패한다. 다시 실행하면 이어서 적용한다
+- 열이나 표를 없애는 변경은 두 배포로 나눈다. 앞 배포에서 쓰지 않게 만들고 다음 배포에서 `-- bot-migrate: contract after=<번호>`를 적은 파일로 지운다
+- 한 번 적용한 파일을 고치면 실패한다. 새 번호로 고친다
+
+```sh
+go test -race ./tools/migrate/...   # DB가 필요 없는 테스트
+tests/migrate.sh                    # Postgres 컨테이너와 임시 Compose 프로젝트를 띄우고 끝나면 지움. docker, openssl도 필요
+tests/migrate-kind.sh               # 같은 시나리오를 Helm과 kind로. kind, kubectl, crane도 필요
+```
+
+실패한 Job의 로그는 `kubectl -n bot-platform logs job/migrate-<서비스>`로 본다.
 
 ## 아웃바운드
 

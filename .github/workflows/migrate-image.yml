@@ -1,0 +1,40 @@
+name: migrate-image
+
+on:
+  push:
+    branches: [main]
+    paths: [tools/migrate/**, images/migrate/**, go.mod, go.sum]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    # 수동 실행도 main에서만 발행
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: 실행 파일 만들기
+        run: |
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch \
+              go build -trimpath -ldflags='-s -w' -o "out/migrate/$arch/bot-migrate" ./tools/migrate
+          done
+      - name: 발행
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          image=ghcr.io/bot-loop/migrate:git-${GITHUB_SHA:0:12}
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64 --provenance=false --push \
+            --metadata-file out/metadata.json -t "$image" -f images/migrate/Dockerfile out/migrate
+          digest=$(jq -r '.["containerimage.digest"]' out/metadata.json)
+          echo "\`${image}@${digest}\`" >>"$GITHUB_STEP_SUMMARY"

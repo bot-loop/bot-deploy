@@ -1,2 +1,5 @@
-# 소유: #23
+# 서비스마다 migrate-<서비스> 하나. 더하는 방법은 docs/design/tasks/dp-migrate.md의 「Compose」
 services: {}
+
+volumes:
+  migrate-bin:

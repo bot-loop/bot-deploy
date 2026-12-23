@@ -31,7 +31,9 @@
 - 버전과 이미지는 `versions.yaml`의 `prerequisites`와 `charts/cert-manager-values.yaml`로 고정
 - 이미 cert-manager가 있는 클러스터에는 다시 설치하지 않음
 
-### 첫 설치는 두 단계
+### 첫 설치는 세 단계
+
+- 서비스는 데이터 구성요소가 준비된 뒤 마지막에 켬. 마이그레이션 Job이 `pre-install,pre-upgrade` hook이라 같은 릴리스가 만드는 Postgres보다 먼저 돌기 때문(`dp-migrate.md`의 「배포 순서」)
 
 - Helm 문서: CRD 선언은 그 CRD를 쓰는 리소스보다 먼저 등록돼야 함. 운영자 차트 셋은 CRD를 `crds/`가 아닌 `templates/`에 두므로(렌더링 확인) 운영자와 커스텀 리소스를 한 번에 설치할 수 없음
 - 운영자 차트에는 `tags: [operators]`, 데이터 구성요소에는 `tags: [data]`. 직접 설치에서는 `data`만 첫 설치에서 끔. 태그를 나눠 끄는 곳은 Argo CD(`dp-argocd.md`)
@@ -249,10 +251,13 @@ helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager -
   -n cert-manager --create-namespace -f charts/cert-manager-values.yaml --wait
 helm install bot-platform charts/bot-platform -n bot-platform --create-namespace \
   -f values-local.yaml --set tags.data=false,tags.services=false --wait
+helm upgrade bot-platform charts/bot-platform -n bot-platform -f values-local.yaml \
+  --set tags.services=false --wait --timeout 20m
 helm upgrade bot-platform charts/bot-platform -n bot-platform -f values-local.yaml --wait --timeout 20m
 ```
 
 - 릴리스 이름과 네임스페이스는 `bot-platform`으로 고정. Secret 이름 `bot-platform-s3-sftp-secret`이 릴리스 이름에서 나옴
+- 버전을 올릴 때는 마지막 명령만 실행. `tags.services=false`를 주면 도는 서비스가 지워짐
 - 2단계는 `dp.cnpg-cluster`와 `dp.secrets`가 끝나기 전에는 준비 상태가 되지 않음. 그 전까지 이 차트의 확인 범위는 렌더링
 
 ### 의존성 받기
@@ -272,7 +277,8 @@ helm dependency build charts/bot-platform
 
 - 조건: 서비스 저장소가 이미지 다이제스트와 `oci://ghcr.io/bot-loop/charts/<서비스>` 차트를 냄
 - 한 PR에서 함께 고침: `Chart.yaml`(`tags: [services]`)과 `Chart.lock`, `values.yaml`, `values.schema.json`(루트 키와 하위 차트 최상위 키), `versions.yaml`(차트와 이미지), `tools/deploy-consistency/services.yaml`과 `config/<서비스>.schema.json`(Compose 서비스와의 짝, 환경 변수 키)
-- `services` 태그: Argo CD가 서비스를 데이터 다음 단계로 동기화(`dp-argocd.md`). 직접 설치의 1단계에서도 `--set tags.services=false`를 함께 줌
+- DB를 쓰는 서비스는 `dp-migrate.md`의 「서비스를 처음 더하는 PR」 표도 같은 PR에서 고침
+- `services` 태그: Argo CD가 서비스를 데이터 다음 단계로 동기화(`dp-argocd.md`). 직접 설치의 1단계와 2단계에서도 `--set tags.services=false`를 줌
 
 ## 오류 종류와 실패 때 동작
 
@@ -378,7 +384,7 @@ tests/schema.sh
 
 ## 확인 못 한 것
 
-- 클러스터 설치: 로컬 kind 노드가 뜨지 않아 두 단계 설치, 운영자 webhook 준비, 1단계 실패 뒤 재설치를 돌려 보지 못함. `dp.kind-smoke`가 확인
+- 클러스터 설치: 로컬 kind 노드가 뜨지 않아 두 단계 설치, 운영자 webhook 준비, 1단계 실패 뒤 재설치를 돌려 보지 못함. 3단계로 나눈 뒤도 같음. `dp.kind-smoke`가 확인
 - 사내 클러스터에 cert-manager나 CNPG 운영자가 이미 있는지: #1에서 확인. 운영자가 이미 있으면 CRD 소유권 충돌로 1단계가 실패하므로 설치를 멈추고 이 계약을 고침
 - [미확인] Temporal 1.33.0의 `postgres12` 플러그인과 Postgres 18 조합. `dp.tp-persist`에서 스키마 생성과 함께 확인
 - [미확인] ClickHouse 운영자는 Langfuse 차트 주석이 alpha 품질이라고 적음. 운영 중 업그레이드와 장애 복구는 `dp.obs`에서 확인
