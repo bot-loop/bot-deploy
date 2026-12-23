@@ -7,6 +7,9 @@ cd "$(dirname "$0")/.." || exit 2
 for tool in git helm yq python3; do
   command -v "$tool" >/dev/null || { echo "${tool} 없음" >&2; exit 2; }
 done
+# Argo CD의 상태 평가는 Lua 5.1 계열
+LUA="$(command -v lua5.1 || command -v luajit)" || { echo "lua5.1 또는 luajit 없음" >&2; exit 2; }
+export LUA
 while read -r name version; do
   [ -f "charts/bot-platform/charts/${name}-${version}.tgz" ] ||
     { echo "helm dependency build charts/bot-platform 먼저 실행" >&2; exit 2; }
@@ -38,7 +41,7 @@ PREREQUISITE_GROUPS = {"cert-manager.io"}
 # 클라이언트 적용이 객체를 통째로 담는 주석의 크기 상한
 ANNOTATION_LIMIT = 262144
 AUTO_MERGE = re.compile(
-    r"gh\s+pr\s+merge|pulls/[^\s\"']*/merge|enablePullRequestAutoMerge|mergePullRequest"
+    r"gh\s+pr\s+merge|pulls/[^\n]*?/merge|enablePullRequestAutoMerge|mergePullRequest"
     r"|auto-?merge|git\s+push[^\n]*[\s:]main\b", re.I)
 
 
@@ -230,7 +233,21 @@ def root_app_is_manual_and_uses_values_repo():
 def health_check_for_applications_provided():
     data = load("argocd/argocd-cm-health.yaml")["data"]
     lua = data.get("resource.customizations.health.argoproj.io_Application", "")
-    check("obj.status.health.status" in lua, "Application 상태 평가 설정이 없음")
+    check(lua, "Application 상태 평가 설정이 없음")
+    cases = [
+        ("{}", "Progressing", ""),
+        ("{status = {}}", "Progressing", ""),
+        ('{status = {health = {status = "Healthy"}}}', "Healthy", ""),
+        ('{status = {health = {status = "Progressing"}}}', "Progressing", ""),
+        ('{status = {health = {status = "Degraded", message = "sync failed"}}}',
+         "Degraded", "sync failed"),
+    ]
+    for obj, status, message in cases:
+        script = (f"obj = {obj}\nlocal function health()\n{lua}\nend\n"
+                  "local hs = health()\nio.write(tostring(hs.status), '\\n', hs.message)\n")
+        out = run([os.environ["LUA"], "-"], input=script)
+        check(out.returncode == 0, f"{obj}: {out.stderr}")
+        check(out.stdout == f"{status}\n{message}", f"{obj}: {out.stdout!r}")
 
 
 def service_bump_changes_only_services_app():
@@ -271,6 +288,15 @@ def service_bump_changes_only_services_app():
               "services 단계 내용")
 
 
+def auto_merge_pattern_matches_paths_with_spaces():
+    for line in (
+        "gh api -X PUT repos/o/r/pulls/${{ github.event.number }}/merge",
+        'gh api -X PUT "repos/o/r/pulls/$(jq .number "$GITHUB_EVENT_PATH")/merge"',
+        "gh api -X PUT repos/o/r/pulls/12/merge",
+    ):
+        check(AUTO_MERGE.search(line), f"잡지 못함: {line}")
+
+
 def no_auto_merge():
     out = run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"])
     check(out.returncode == 0, out.stderr)
@@ -298,6 +324,7 @@ TESTS = [
     root_app_is_manual_and_uses_values_repo,
     health_check_for_applications_provided,
     service_bump_changes_only_services_app,
+    auto_merge_pattern_matches_paths_with_spaces,
     no_auto_merge,
 ]
 failed = 0
