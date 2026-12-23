@@ -12,10 +12,12 @@ services:
       PGHOST: runtime-pg-rw
       PGDATABASE: runtime
       PGUSER: runtime
-    secrets: [{source: runtime-pg-app-password, target: migrate-password}]
+    secrets:
+      - {source: runtime-pg-app-password, target: migrate-password}
+      - {source: runtime-pg-server-tls-ca, target: postgres-ca}
     depends_on:
       migrate-install: {condition: service_completed_successfully}
-      runtime-pg: {condition: service_healthy}
+      runtime-pg-roles: {condition: service_completed_successfully}
 
   example:
     image: *example
@@ -26,8 +28,16 @@ services:
     cap_add: [DAC_READ_SEARCH]
     security_opt: ["no-new-privileges:true"]
     logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
-    environment: {PGHOST: runtime-pg-rw, PGPORT: "5432", PGDATABASE: runtime, PGUSER: runtime, PGSSLMODE: prefer}
-    secrets: [{source: runtime-pg-app-password, target: example-password}]
+    environment:
+      PGHOST: runtime-pg-rw
+      PGPORT: "5432"
+      PGDATABASE: runtime
+      PGUSER: runtime
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/secrets/postgres-ca
+    secrets:
+      - {source: runtime-pg-app-password, target: example-password}
+      - {source: runtime-pg-server-tls-ca, target: postgres-ca}
     networks: [data]
     depends_on:
       migrate-example: {condition: service_completed_successfully}

@@ -28,7 +28,7 @@ services:
     deploy: {resources: {limits: {cpus: "0.25", memory: 32M, pids: 16}}}
 
   pgbouncer:
-    labels: {bot-platform.config: "e9e784dba937"}
+    labels: {bot-platform.config: "0b81d950b2f6"}
     image: ghcr.io/cloudnative-pg/pgbouncer:1.26.2-202612211230-trixie@sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28
     user: root
     entrypoint:
@@ -36,9 +36,12 @@ services:
       - -euc
       - |
         umask 077
-        for role in runtime ontology; do
-          printf '"%s" "%s"\n' "$$role" "$$(cat "/run/secrets/$$role-pg-app-password")"
+        for file in /run/secrets/role-*; do
+          printf '"%s" "%s"\n' "$${file##*/role-}" "$$(cat "$$file")"
         done >/run/pgbouncer/userlist.txt
+        cat /run/secrets/runtime-pg-server-tls-ca /run/secrets/ontology-pg-server-tls-ca >/run/pgbouncer/server-ca.crt
+        cp /run/secrets/pgbouncer-tls-crt /run/pgbouncer/tls.crt
+        cp /run/secrets/pgbouncer-tls-key /run/pgbouncer/tls.key
         chown -R pgbouncer:pgbouncer /run/pgbouncer
         exec setpriv --reuid=pgbouncer --regid=pgbouncer --init-groups pgbouncer /etc/pgbouncer/bot.ini
     restart: unless-stopped
@@ -48,11 +51,24 @@ services:
     security_opt: ["no-new-privileges:true"]
     logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
     configs: [{source: pgbouncer-config, target: /etc/pgbouncer/bot.ini}]
-    secrets: [runtime-pg-app-password, ontology-pg-app-password]
+    # DB 소유자(runtime, ontology)는 마이그레이션만 쓰고 여기를 거치지 않음
+    secrets:
+      - {source: bot-approval-db-password, target: role-bot_approval}
+      - {source: bot-runtime-db-password, target: role-bot_runtime}
+      - {source: ontology-analyst-db-password, target: role-ontology_analyst}
+      - {source: ontology-api-db-password, target: role-ontology_api}
+      - {source: ontology-derive-db-password, target: role-ontology_derive}
+      - {source: ontology-sync-db-password, target: role-ontology_sync}
+      - runtime-pg-server-tls-ca
+      - ontology-pg-server-tls-ca
+      - pgbouncer-tls-crt
+      - pgbouncer-tls-key
     tmpfs: [/run/pgbouncer]
     depends_on:
       runtime-pg: {condition: service_healthy}
+      runtime-pg-roles: {condition: service_completed_successfully}
       ontology-pg: {condition: service_healthy}
+      ontology-pg-roles: {condition: service_completed_successfully}
     networks: [data, app]
     healthcheck:
       test: [CMD, pg_isready, -q, -h, 127.0.0.1, -p, "6432"]
@@ -75,6 +91,17 @@ configs:
       unix_socket_dir =
       auth_type = scram-sha-256
       auth_file = /run/pgbouncer/userlist.txt
+      client_tls_sslmode = require
+      client_tls_cert_file = /run/pgbouncer/tls.crt
+      client_tls_key_file = /run/pgbouncer/tls.key
+      server_tls_sslmode = verify-full
+      server_tls_ca_file = /run/pgbouncer/server-ca.crt
       pool_mode = transaction
       max_prepared_statements = 200
       max_client_conn = 1000
+
+secrets:
+  pgbouncer-tls-crt:
+    file: ${BOT_SECRETS_DIR:?}/pgbouncer-tls/tls.crt
+  pgbouncer-tls-key:
+    file: ${BOT_SECRETS_DIR:?}/pgbouncer-tls/tls.key

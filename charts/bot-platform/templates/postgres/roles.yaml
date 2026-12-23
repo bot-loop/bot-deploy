@@ -1,0 +1,40 @@
+{{- /* 서비스의 로그인 역할. Compose와 공용 PG는 sql/roles/create/가 같은 역할을 만듦. 근거: docs/design/roles.md */ -}}
+{{- define "bot-platform.database-role" }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: {{ .role | replace "_" "-" }}
+  namespace: {{ .namespace }}
+spec:
+  cluster:
+    name: {{ .cluster }}-pg
+  name: {{ .role }}
+  login: {{ .login }}
+  # setRole 역할의 권한은 SET ROLE을 해야만 쓰임
+  inherit: {{ empty .setRole }}
+  superuser: false
+  createdb: false
+  createrole: false
+  replication: false
+  bypassrls: false
+  {{- with .setRole }}
+  inRoles: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- if .login }}
+  password:
+    mode: generate
+    secret: {{ .role | replace "_" "-" }}-db
+  {{- end }}
+{{- end }}
+{{- if .Values.tags.data }}
+{{- range $cluster, $roles := .Values.postgres.roles }}
+{{- $common := dict "cluster" $cluster "namespace" $.Release.Namespace }}
+{{- range $role, $r := $roles }}
+{{- range $r.setRole }}
+{{- include "bot-platform.database-role" (merge (dict "role" . "login" false) $common) }}
+{{- end }}
+{{- include "bot-platform.database-role" (merge (dict "role" $role "login" true "setRole" $r.setRole) $common) }}
+{{- end }}
+{{- end }}
+{{- end }}

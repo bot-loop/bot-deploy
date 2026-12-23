@@ -137,6 +137,7 @@ kubectl --context <remote> -n bot-platform exec -c postgres runtime-pg-1 -- psql
 4. 잃은 구간에 들어온 웹훅은 GitHub와 Jira에서 다시 보냄. 그 구간의 액션 기록은 외부 시스템의 기록과 대조
 
 - `<클러스터>-pg-app` Secret은 승격할 때 CNPG가 `remote`에 만들고 그 비밀번호를 앱 역할에 넣음. `main`의 비밀번호와 다름
+- 서비스 역할의 Secret `<역할>-db`([역할과 권한](../design/roles.md))도 대기에는 없고 승격한 뒤 CNPG가 만듦([CNPG 문서](https://cloudnative-pg.io/documentation/1.31/declarative_role_management/#replica-clusters)). 앱은 이 Secret이 생긴 뒤에 켬
 
 ## 계획된 전환
 

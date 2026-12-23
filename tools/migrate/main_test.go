@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/pem"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,9 +37,17 @@ func setEnv(t *testing.T) {
 	if err := os.WriteFile(password, []byte("pw-file-value\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	server := httptest.NewTLSServer(nil)
+	server.Close()
+	ca := filepath.Join(t.TempDir(), "ca.crt")
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	if err := os.WriteFile(ca, cert, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for key, value := range map[string]string{
 		"MIGRATE_SERVICE": "example", "MIGRATE_RELEASE": "example:v1", "MIGRATE_PASSWORD_FILE": password,
-		"PGHOST": "db.example", "PGPORT": "5432", "PGDATABASE": "runtime", "PGUSER": "runtime", "PGSSLMODE": "prefer",
+		"PGHOST": "db.example", "PGPORT": "5432", "PGDATABASE": "runtime", "PGUSER": "runtime",
+		"PGSSLMODE": "verify-full", "PGSSLROOTCERT": ca,
 	} {
 		t.Setenv(key, value)
 	}
@@ -55,13 +65,25 @@ func TestRun_RejectsBadArguments(t *testing.T) {
 
 func TestUp_RequiresEnvironment(t *testing.T) {
 	setEnv(t)
-	if len(requiredEnv) != 8 {
+	if len(requiredEnv) != 9 {
 		t.Fatalf("환경 변수 %d개", len(requiredEnv))
 	}
 	for _, key := range requiredEnv {
 		t.Run(key, func(t *testing.T) {
 			t.Setenv(key, "")
 			if code, out := call(t.Context(), "up"); code != 2 || out != key+"가 비어 있음\n" {
+				t.Errorf("종료 코드 %d, 출력 %q", code, out)
+			}
+		})
+	}
+}
+
+func TestUp_RejectsUnverifiedTLS(t *testing.T) {
+	setEnv(t)
+	for _, mode := range []string{"disable", "allow", "prefer", "require", "verify-ca"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("PGSSLMODE", mode)
+			if code, out := call(t.Context(), "up"); code != 2 || out != "PGSSLMODE는 verify-full만 됨: "+mode+"\n" {
 				t.Errorf("종료 코드 %d, 출력 %q", code, out)
 			}
 		})

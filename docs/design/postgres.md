@@ -223,10 +223,10 @@
 
 ## 보안
 
-- 연결: `hostssl`만 허용, `scram-sha-256`, 클라이언트 `sslmode=verify-full`. C는 서버 TLS와 복제 접속의 `hostssl`까지이고, 앱 접속을 `hostssl`로 바꾸는 것은 클라이언트 설정과 함께 #24에서. 인증서 유효 90일, 만료 14일 전 경보
-- 역할: 서비스마다 로그인 역할 하나, 객체·열 단위 `GRANT`. DDL은 마이그레이션 역할만. 마이그레이션 역할은 DB 소유자(`runtime`, `ontology`)이고 superuser가 아니며 서비스는 이 역할로 접속하지 않는다([마이그레이션 계약](tasks/dp-migrate.md)). 액션 기록 표는 어떤 서비스 역할에도 `UPDATE`, `DELETE`를 주지 않는다
+- 연결: `hostssl`만 허용, `scram-sha-256`, 클라이언트 `sslmode=verify-full`. C의 `runtime-pg`와 `ontology-pg`는 `hostssl`만 받음. `temporal-pg`와 `langfuse-pg`의 앱 접속과 A의 `pg_hba`는 #21에서 바꿈. 인증서 유효 90일, 만료 14일 전 경보
+- 역할: 서비스마다 로그인 역할 하나, 객체·열 단위 `GRANT`. DDL은 마이그레이션 역할만. 마이그레이션 역할은 DB 소유자(`runtime`, `ontology`)이고 superuser가 아니며 서비스는 이 역할로 접속하지 않는다([마이그레이션 계약](tasks/dp-migrate.md)). 액션 기록 표는 어떤 서비스 역할에도 `UPDATE`, `DELETE`를 주지 않는다. 역할 목록과 권한은 [역할과 비상 접속](roles.md)
 - 감사: pgAudit `pgaudit.log = 'ddl, role'`, 액션 기록 표는 객체 감사. 로그는 DB 서버 밖으로 보내 13개월 보관한다
-- 비상 접속: 시간 제한 역할을 두 사람 승인으로 발급하고 세션을 기록한다
+- 비상 접속: 시간 제한 역할을 두 사람 승인으로 발급하고 세션을 기록한다([절차](roles.md#비상-접속))
 - 비밀값: A는 Secret, C는 권한 0600 파일을 읽기 전용으로 붙인다
 
 ## 업그레이드

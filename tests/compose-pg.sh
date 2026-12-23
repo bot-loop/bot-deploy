@@ -389,8 +389,10 @@ promotion_keeps_acked_commits() {
 
 pgbouncer_writes_to_new_primary() {
   start b allow pgbouncer || return 1
-  dc b exec -T -e PGPASSWORD="$(cat "$work/secrets/runtime-pg-app/password")" pgbouncer \
-    psql -XAtq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 6432 -U runtime -d runtime -c 'INSERT INTO acked VALUES (500000)' &&
+  sql b -c 'GRANT INSERT ON acked TO bot_runtime' &&
+    dc b exec -T -e PGPASSWORD="$(cat "$work/secrets/bot-runtime-db/password")" -e PGSSLMODE=verify-full \
+      -e PGSSLROOTCERT=/run/pgbouncer/server-ca.crt pgbouncer \
+      psql -XAtq -v ON_ERROR_STOP=1 -h pgbouncer -p 6432 -U bot_runtime -d runtime -c 'INSERT INTO acked VALUES (500000)' &&
     is b 'SELECT count(*) FROM acked WHERE id = 500000' 1
 }
 
