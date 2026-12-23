@@ -1,4 +1,4 @@
-{{- if .Values.tags.data }}
+{{- if and .Values.tags.data (ne (toString .Values.workloads.enabled) "false") }}
 {{- $script := include (print .Template.BasePath "/obs/_daily.mjs.tpl") . }}
 {{- $dashboards := include (print .Template.BasePath "/obs/_dashboards.json.tpl") . }}
 apiVersion: v1

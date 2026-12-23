@@ -8,23 +8,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
 spec:
   retentionPolicy: {{ $b.retentionPolicy }}
-  configuration:
-    destinationPath: s3://{{ $b.bucket }}/barman
-    endpointURL: {{ $b.endpointURL }}
-    {{- with $b.endpointCASecret }}
-    endpointCA: {name: {{ . }}, key: ca.crt}
-    {{- end }}
-    s3Credentials:
-      accessKeyId: {name: postgres-backup-s3, key: access-key}
-      secretAccessKey: {name: postgres-backup-s3, key: secret-key}
-    wal: {compression: zstd, maxParallel: 4}
-    data: {compression: zstd}
-  instanceSidecarConfiguration:
-    resources: {{- toYaml $b.sidecarResources | nindent 6 }}
-    # AWS가 아닌 S3 호환 저장소는 boto3가 기본으로 붙이는 체크섬을 거부할 수 있음
-    env:
-      - {name: AWS_REQUEST_CHECKSUM_CALCULATION, value: when_required}
-      - {name: AWS_RESPONSE_CHECKSUM_VALIDATION, value: when_required}
+  {{- include "bot-platform.pg-backup.store" (dict "store" $b "credentials" "postgres-backup-s3" "resources" $b.sidecarResources) | nindent 2 }}
 {{- /* 시각은 UTC. 넷이 한꺼번에 저장소로 몰리지 않게 한 시간씩 벌림 */}}
 {{- range $i, $key := list "runtime" "ontology" "temporal" "langfuse" }}
 ---
