@@ -16,9 +16,9 @@
 
 | sync wave | Application | 켜는 태그 | 내용 |
 |---|---|---|---|
-| 0 | `bot-platform-operators` | `tags.operators` | 운영자와 CRD |
+| 0 | `bot-platform-operators` | `tags.operators` | 운영자와 CRD, 네트워크 정책과 아웃바운드 프록시 |
 | 1 | `bot-platform-data` | `tags.data` | 데이터 구성요소, 커스텀 리소스 |
-| 2 | `bot-platform-services` | `tags.services` | 서비스 차트. 아직 없어 리소스 0개 |
+| 2 | `bot-platform-services` | `tags.services` | 웹훅 프록시([웹훅 인바운드](../ingress.md)), 서비스 차트. 서비스 차트는 아직 없음 |
 
 - 우산 차트의 하위 차트는 세 태그 중 하나를 가짐. 우산 차트의 자체 템플릿은 그 리소스가 속한 단계의 태그로 감쌈. 감싸지 않으면 세 Application에 모두 들어가 `tests/argocd.sh`가 실패
 - 직접 `helm`으로 설치할 때는 세 태그가 모두 `true`. 1단계의 `--set tags.data=false`는 그대로

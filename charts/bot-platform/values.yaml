@@ -96,10 +96,42 @@ ingress:
     webhook: webhook.localhost
     temporal: temporal.localhost
     codec: codec.localhost
+  # 웹훅 두 경로만 관문으로 넘기는 프록시(docs/design/ingress.md)
+  image:
+    repository: docker.io/envoyproxy/envoy
+    tag: "v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb"
+  replicas: 1
+  # X-Forwarded-For를 믿을 앞단. 인그레스 컨트롤러 파드와 그 앞 장비의 CIDR
+  trustedProxies: [127.0.0.1/32]
+  # 경로마다 웹훅을 보낼 수 있는 CIDR
+  allow:
+    # https://api.github.com/meta의 hooks. tests/ingress.sh github-ranges가 대조
+    github:
+      - 9.234.98.160/28
+      - 9.234.98.176/28
+      - 9.234.106.48/28
+      - 140.82.112.0/20
+      - 143.55.64.0/20
+      - 185.199.108.0/22
+      - 192.30.252.0/22
+      - 2606:50c0::/32
+      - 2a0a:a440::/29
+    jira: [127.0.0.1/32]
 
 egress:
+  image:
+    repository: docker.io/envoyproxy/envoy
+    tag: "v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb"
+  replicas: 1
+  # 구성요소의 프록시가 거쳐 나갈 상위 프록시. 비우면 직접 연결
   proxyURL: ""
   noProxy: []
+  # 저장소 루트 egress-allow.yaml과 같은 목록(tests/egress.sh가 대조)
+  allow:
+    gateway: [slack.com, wss.slack.com, wss-primary.slack.com, wss-backup.slack.com, wss-mobile.slack.com]
+    worker: [api.anthropic.com]
+    outbox: [slack.com, api.github.com]
+    guard: [api.github.com]
 
 oidc:
   issuerURL: http://dev-oidc.dev-oidc.svc:5556

@@ -63,8 +63,13 @@ ingress:
     webhook: webhook.localhost
     temporal: temporal.localhost
     codec: codec.localhost
+  replicas: 1
+  trustedProxies: [127.0.0.1/32]
+  allow:
+    jira: [127.0.0.1/32]
 
 egress:
+  replicas: 1
   proxyURL: ""
   noProxy: []
 

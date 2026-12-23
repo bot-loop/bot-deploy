@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "edge-proxy 환경 변수",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "WEBHOOK_HOST": {"type": "string", "pattern": "^[a-z0-9.-]+$"},
+    "WEBHOOK_GITHUB_ALLOW": {"type": "string", "pattern": "^[0-9a-f.:]+/[0-9]+(,[0-9a-f.:]+/[0-9]+)*$"},
+    "WEBHOOK_JIRA_ALLOW": {"type": "string", "pattern": "^[0-9a-f.:]+/[0-9]+(,[0-9a-f.:]+/[0-9]+)*$"},
+    "WEBHOOK_TRUSTED_PROXIES": {"type": "string", "pattern": "^[0-9a-f.:]+/[0-9]+(,[0-9a-f.:]+/[0-9]+)*$"},
+    "PROXY_TLS": {"type": "string", "enum": ["on", "off"]}
+  }
+}

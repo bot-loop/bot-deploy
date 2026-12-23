@@ -63,8 +63,13 @@ ingress:
     webhook: webhook-host.invalid
     temporal: temporal-host.invalid
     codec: codec-host.invalid
+  replicas: 2
+  trustedProxies: [ingress-trusted-proxy.invalid]
+  allow:
+    jira: [ingress-jira-address.invalid]
 
 egress:
+  replicas: 2
   proxyURL: http://egress-proxy.invalid:3128
   noProxy: [egress-no-proxy.invalid]
 
