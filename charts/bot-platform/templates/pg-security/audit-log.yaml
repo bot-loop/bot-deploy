@@ -1,4 +1,5 @@
-{{- if .Values.tags.data }}
+{{- /* 대기 데이터센터에는 OpenSearch가 없음 */ -}}
+{{- if and .Values.tags.data (ne (toString .Values.workloads.enabled) "false") }}
 {{- $labels := dict "app.kubernetes.io/name" "pg-audit" "app.kubernetes.io/instance" .Release.Name }}
 {{- $files := print .Template.BasePath "/pg-security/_audit-" }}
 {{- /* compose/data.yaml도 아래 세 파일을 그대로 읽으므로 템플릿 구문을 넣지 않음.

@@ -123,6 +123,37 @@
 - 지표는 CNPG 내장 exporter의 `cnpg_pg_stat_archiver_*`. 기본 백업 나이는 플러그인의 `barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`로 잴 수 있음. 지표 수집과 나머지 경보는 #26
 - 절차는 [시점 복구 런북](../runbooks/postgres-cnpg-restore.md)
 
+### 원격지 replica cluster
+
+형태 A에서 데이터센터 장애 RTO를 데이터 크기와 떼어 놓는 구성. 값은 `postgres.replica`, 템플릿은 `charts/bot-platform/templates/pg-replica/`. `postgres.replica.peer`가 비어 있으면 아무것도 만들지 않음.
+
+| 항목 | 설정 | 이유 |
+|---|---|---|
+| 토폴로지 | CNPG 분산 토폴로지. 두 데이터센터가 같은 이름의 `Cluster` 넷을 띄우고 `replica.primary`가 가리키는 쪽만 쓰기를 받음 | 계획된 전환에서 옛 주 데이터센터를 다시 만들지 않음. 앱의 접속 이름도 같음 |
+| 복제 경로 | 상대 데이터센터의 백업 저장소에서 WAL 파일을 읽음. 스트리밍 접속 없음 | 데이터센터 사이에 Postgres 포트를 열지 않음. 지연은 `archive_timeout` 60초 안팎 |
+| 저장소 | 데이터센터마다 자기 버킷에 쓰고 상대 버킷(`peerStore`)은 읽기만 함 | 같은 경로에 두 클러스터가 쓰면 아카이브가 섞임 |
+| 대기의 백업 | 대기도 자기 버킷에 WAL과 기본 백업을 남김 | 승격한 직후부터 시점 복구가 됨 |
+| 대기의 구성요소 | `workloads.enabled: false`로 Postgres와 운영자만 | Temporal과 Langfuse는 읽기 전용 DB에서 뜨지 못함. Langfuse를 확인하는 `obs-daily`도 함께 끔 |
+| heartbeat, 마이그레이션 Job | 대기에서는 0개 | DB가 읽기 전용 |
+
+- 저장소의 위치: 주 데이터센터를 잃어도 읽을 수 있는 곳이어야 함. 데이터센터마다 상대 쪽이나 제3의 위치에 둠
+- 승격 조건: 대기였던 `Cluster`가 쓰기를 받게 되는 변경은 `ValidatingAdmissionPolicy`가 막음. 상대의 강등 토큰(`promotionToken`)이 있거나, 주석 `bot-platform/isolated`가 지금의 주 데이터센터 이름과 같아야 통과. `helm`, Argo CD, `kubectl` 모두 API 서버에서 걸림
+  - `replica` 절을 지우거나 `self`를 바꿔도 CNPG는 승격으로 처리하므로 같은 규칙에 걸림
+  - 주석은 사람이 격리를 확인했다는 기록일 뿐임. 주 데이터센터가 실제로 멈췄는지는 API 서버가 알 수 없음. WAL이 더 오지 않는지는 `docs/runbooks/postgres-dr-check.sh`가 확인
+  - `Cluster`를 지우고 새로 만드는 것은 막지 못함. 이때는 버킷에 옛 아카이브가 있어 CNPG가 WAL 보관을 거부함
+  - 대기의 값에 `isolated`나 `promotionTokens`가 남아 있으면 렌더링이 실패. 앞선 전환의 확인으로 다음 승격이 통과하지 않게 하려는 것
+- 지연 지표: `cnpg_pg_heartbeat_age_seconds`. 대기가 마지막으로 재생한 heartbeat의 나이이고, 그때 전환하면 잃는 구간과 같음. CNPG 기본 지표 `cnpg_pg_replication_lag`는 다시 뜬 대기가 WAL을 하나도 재생하지 못할 때 0이라 쓰지 않음(기본 질의의 `GREATEST(0, NULL)`)
+  - 이 표를 읽는 권한은 클러스터를 처음 만들 때 `postInitSQL`이 줌. 전부터 있던 클러스터에는 런북의 구문을 한 번 실행
+
+| 경보(`bot-platform-postgres-replica-alerts`, 대기에만) | 조건 |
+|---|---|
+| `PostgresReplicaClusterStale` | 가장 앞선 인스턴스의 나이가 5분을 넘김 |
+| `PostgresReplicaClusterAgeMissing` | 나이 지표가 5분 동안 없음 |
+
+- 쿠버네티스 1.30 이상이 필요함(`ValidatingAdmissionPolicy`의 `v1`)
+- `Pooler`(#25)와 서비스별 역할(#24)이 들어오면 두 데이터센터에 같은 역할과 Secret이 있어야 함
+- 절차와 리허설 기록은 [데이터센터 전환 런북](../runbooks/postgres-dr.md)
+
 ### Compose의 pgBackRest
 
 - Postgres마다 백업 컨테이너 `<이름>-pg-backup` 하나. 같은 Postgres 이미지에서 `compose/postgres/ops.sh`를 돌림. 데이터 볼륨은 읽기 전용으로 붙임
@@ -157,7 +188,7 @@
 |---|---|---|---|
 | 프로세스 | 0 / 2분. 달성 가능 | 0 / 1분. 컨테이너 재시작 | 0 / 1분 |
 | 서버 하나 | 0 / 2분. 리허설로 승격 시간 확인 필요 | 0 / 30분. 호출 응답과 수동 승격 | 약 1~5분 / 수 시간. 새 서버 준비가 대부분 |
-| 데이터센터 | 5분 / 4시간. 원격지 replica cluster가 있어야 함 | 5분 / 복구 리허설 값 | 같음 |
+| 데이터센터 | 5분 / 4시간. [원격지 replica cluster](#원격지-replica-cluster)가 있어야 함. 사내 리허설 전 | 5분 / 복구 리허설 값 | 같음 |
 | 잘못된 쓰기 | 직전 시각 / 2시간 | 직전 시각 / 2시간 | 같음 |
 
 - RPO 5분의 근거: 아카이브 간격 60초 + 전송 시간이고, 아카이브 나이 5분에 호출 경보가 울린다. 원격지 회선이 WAL 생성량을 따라가야 한다. 3단계 추정 WAL은 하루 약 20GB(평균 초당 2Mbit)다
@@ -180,6 +211,7 @@
 | WAL 아카이브 나이 | 5분 초과 | 호출 |
 | 디스크 사용률 | 80% / 90% | 티켓 / 호출 |
 | 복제 지연 | 30초를 5분 넘게 | 티켓 |
+| 대기 데이터센터의 지연 | 5분 초과, 지표 없음 5분 | 호출 |
 | 연결 사용률 | 80%를 2분 넘게 | 티켓 |
 | 기본 백업 나이 | 26시간 초과 | 티켓 |
 | 트랜잭션 ID 나이 | 10억 초과 | 티켓 |
@@ -223,6 +255,7 @@
 - 유실되는 경우: 전송이 밀린 동안 노드가 사라지거나, 파드가 지워지거나, kubelet이 로그 파일을 압축·삭제할 때(기본 10MiB 다섯 개)
 - `/var/log/pods`를 `hostPath`로 붙이고 root로 읽으므로 Pod Security `restricted`나 `baseline`을 강제하는 네임스페이스에서는 뜨지 않음. 권한은 모두 버리고 루트 파일 시스템은 읽기 전용
 - OpenSearch의 `admin`으로 씀. 이 비밀번호를 아는 사람은 감사 기록을 지울 수 있음. 쓰기만 하는 계정과 지울 수 없는 사본은 아직 없음
+- 대기 데이터센터에는 OpenSearch가 없어 `pg-audit`도 없음. 승격해 `workloads`를 켜면 노드에 남은 로그부터 보냄. OpenSearch는 데이터센터 사이에 복제하지 않으므로 데이터센터를 잃으면 그곳의 감사 기록도 잃음
 
 Compose에서 다른 점
 
@@ -280,7 +313,7 @@ Compose에서 다른 점
 | 디스크 가득 참 | A, C |
 | 연결 고갈 | A, B, C |
 | [잘못된 쓰기와 시점 복구](../runbooks/postgres-cnpg-restore.md) | A. B, C는 따로 |
-| 데이터센터 전환 | A, C |
+| [데이터센터 전환](../runbooks/postgres-dr.md) | A. C는 따로 |
 | 인증서 만료 | A, B, C |
 | CNPG 운영자 장애 | A |
 | 운영 팀 연락과 우리 쪽 확인 | B |
@@ -290,6 +323,8 @@ Compose에서 다른 점
 - PostgreSQL: https://www.postgresql.org/support/versioning/, https://www.postgresql.org/docs/current/runtime-config-replication.html, https://www.postgresql.org/docs/current/runtime-config-wal.html
 - CloudNativePG: https://github.com/cloudnative-pg/cloudnative-pg/tree/release-1.31/docs/src
 - Barman Cloud Plugin: https://github.com/cloudnative-pg/plugin-barman-cloud/tree/v0.16.0/web/docs
+- CNPG replica cluster와 분산 토폴로지: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.31.0/docs/src/replica_cluster.md
+- ValidatingAdmissionPolicy: https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/
 - CNPG 볼륨 스냅샷: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.31.0/docs/src/appendixes/backup_volumesnapshot.md
 - pgBackRest: https://pgbackrest.org/user-guide.html, https://pgbackrest.org/configuration.html
 - HAProxy: https://docs.haproxy.org/3.4/configuration.html
