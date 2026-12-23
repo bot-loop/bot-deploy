@@ -28,4 +28,6 @@ jobs:
           helm dependency build charts/bot-platform
       - run: go vet ./tools/values-diff/...
       - run: go test ./tools/values-diff/...
-      - run: go run ./tools/values-diff
+      # go run은 종료 코드 2(검사 실패)를 1로 바꾼다.
+      - run: go build -o "$RUNNER_TEMP/values-diff" ./tools/values-diff
+      - run: '"$RUNNER_TEMP/values-diff"'
