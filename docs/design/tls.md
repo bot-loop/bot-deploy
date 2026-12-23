@@ -30,6 +30,12 @@
 
 - 복제용 `<클러스터>-pg-replication-tls`와 그 CA도 이 목록 밖. 클러스터마다 다른 CA가 발급하고 Compose는 비밀번호로 복제함([Postgres 구성](postgres.md#cloudnativepg의-인증서와-접속-규칙))
 
+## 발급 순서
+
+- 인증서는 운영자 단계(`tags.operators`)에 두고 `Cluster`는 데이터 단계(`tags.data`)에 둠. 두 단계 사이에 발급이 끝난 것을 확인([설치 명령](tasks/dp-umbrella.md#설치-명령))
+- CNPG 1.31.0은 `Cluster`의 첫 조정이 성공해야 지정한 인증서 Secret을 감시 대상에 넣음. 인증서가 늦게 생기면 그 생성을 알아채지 못하고 재시도 간격만 기다림. `DatabaseRole`이 생길 때마다 실패가 쌓여 간격이 1000초까지 늘어남(kind에서 재현)
+- `Unable to create required cluster objects`에서 멈춘 `Cluster`는 `kubectl -n bot-platform rollout restart deployment/bot-platform-cloudnative-pg`로 바로 다시 시도하게 할 수 있음
+
 ## 만료 경보
 
 - 쿠버네티스: ConfigMap `bot-platform-tls-alerts`의 `tls.rules.yaml`. cert-manager 지표로 만료 14일 미만이 1시간 이어지면 경보. 이 차트에는 Prometheus가 없어 지표 수집 쪽이 규칙 파일과 cert-manager 지표를 읽어야 동작

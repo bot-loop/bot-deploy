@@ -44,7 +44,8 @@ kubectl apply -f compose/tls/clusterissuer-local.yaml >/dev/null || die "발급�
 
 helm install bot-platform "$chart" -n "$ns" --create-namespace -f values-local.yaml --set tags.data=false \
   --wait --timeout 5m >/dev/null || die "1단계: 운영자, 정책, 프록시"
-echo "ok 운영자와 프록시가 준비됨"
+k wait certificate --all --for=condition=Ready --timeout=3m >/dev/null || die "인증서"
+echo "ok 운영자와 프록시, 인증서가 준비됨"
 
 # 시험용 비밀값
 yq '.secrets[].keys[].env | select(. != null)' secrets.schema.yaml | while read -r name; do

@@ -86,8 +86,8 @@ def parse(text):
     return json.loads(output(["yq", "-o=json", "."], input=text))
 
 
-def render(target):
-    text = output(["helm", "template", "bot-platform", CHART, "-n", "bot-platform", *TARGETS[target]])
+def render(target, *extra):
+    text = output(["helm", "template", "bot-platform", CHART, "-n", "bot-platform", *TARGETS[target], *extra])
     docs = [json.loads(line) for line in output(["yq", "-o=json", "-I0", "."], input=text).splitlines()]
     return {(d["kind"], d["metadata"]["name"]): d for d in docs if d}
 
@@ -140,6 +140,18 @@ def replication_trusts_only_its_own_ca():
         root = certificate(docs, ca, where)
         same([root.get("isCA"), root["privateKey"]["rotationPolicy"]], [True, "Never"], where)
         same([root["issuerRef"]["kind"], root["issuerRef"]["name"]], ["Issuer", "pg-selfsigned"], where)
+
+
+def certificates_are_issued_before_clusters():
+    # 함께 만들면 인증서가 늦을 때 CNPG의 재시도 간격만큼 설치가 멈춤
+    for target, docs in DOCS.items():
+        first = render(target, "--set", "tags.data=false")
+        same([n for k, n in first if k == "Cluster"], [], f"{target} 1단계의 Cluster")
+        want = {c for (k, n), d in docs.items() if k == "Cluster" and "certificates" in d["spec"]
+                for c in d["spec"]["certificates"].values()}
+        same(len(want), 2 * len(CLUSTERS), f"{target} Cluster가 읽는 Secret")
+        missing = sorted(want - {n for k, n in first if k == "Certificate"})
+        same(missing, [], f"{target} 1단계에 없는 인증서")
 
 
 def plaintext_is_rejected():
@@ -270,7 +282,8 @@ def checks_report_bad_specs():
 
 
 TESTS = [
-    server_certificate_comes_from_cert_manager, replication_trusts_only_its_own_ca, plaintext_is_rejected,
+    server_certificate_comes_from_cert_manager, replication_trusts_only_its_own_ca,
+    certificates_are_issued_before_clusters, plaintext_is_rejected,
     ddl_and_role_are_audited, action_audit_role_cannot_log_in, temporal_verifies_database_certificate,
     audit_log_is_kept_until_delivered, audit_log_is_kept_13_months, checks_report_bad_specs,
 ]
@@ -333,6 +346,7 @@ install() {
       del(select(.kind == "Cluster") | .spec.plugins, select(.kind == "Cluster") | .spec.backup)' >"$tmp/install.yaml" || return 1
   printf 'Aa1-%s' "$(openssl rand -hex 16)" >"$tmp/password"
   k create secret generic opensearch-admin --from-file="password=$tmp/password" >/dev/null || return 1
+  apply_certificates "$tmp/install.yaml" || return 1
   wait_until 60 "리소스 적용" k apply -f "$tmp/install.yaml" || return 1
   k wait "cluster/$pg" --for=condition=Ready --timeout=600s || return 1
   wait_until 300 "대기 서버 둘" sql_is "SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming'" 2 || return 1
@@ -528,7 +542,9 @@ dc_client() {
 diagnose() {
   echo "--- 진단"
   k get cluster,certificate,databaserole,pods -o wide
+  k get cluster "$pg" -o jsonpath='{.status.phase}: {.status.phaseReason}{"\n"}'
   k get events --sort-by=.lastTimestamp | tail -n 40
+  k logs -l app.kubernetes.io/name=cloudnative-pg --tail=30
   k logs -l app.kubernetes.io/name=pg-audit --all-containers --prefix --tail=20
 }
 

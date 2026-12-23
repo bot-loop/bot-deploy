@@ -318,6 +318,7 @@ create_cluster() {
     pg=$pg yq 'select((.kind == "Cluster" and .metadata.name == strenv(pg)) or
       ((.kind == "Certificate" or .kind == "Issuer") and
         (.metadata.name | test("^(pg-selfsigned|" + strenv(pg) + "-.*)$"))))' >"$tmp/cluster.yaml" || return 1
+  apply_certificates "$tmp/cluster.yaml" || return 1
   wait_until 60 "Cluster 적용" k apply -f "$tmp/cluster.yaml" || return 1
   wait_until 600 "3인스턴스 준비" healthy || return 1
   k wait "cluster/$pg" --for=condition=ContinuousArchiving --timeout=180s || return 1

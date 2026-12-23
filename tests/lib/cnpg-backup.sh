@@ -39,6 +39,15 @@ install_cert_manager() {
     { tail -n 5 "$tmp/issuer"; return 1; }
 }
 
+# 발급이 끝나기 전에 Cluster를 만들면 CNPG가 길게는 16분 뒤에 다시 시도함(docs/design/tls.md)
+certificates_ready() { k wait certificate --all --for=condition=Ready --timeout=180s >/dev/null; }
+
+# apply_certificates <매니페스트>: Certificate와 Issuer만 먼저 적용
+apply_certificates() {
+  yq 'select(.kind == "Certificate" or .kind == "Issuer")' "$1" >"$tmp/certificates.yaml" &&
+    k apply -f "$tmp/certificates.yaml" >/dev/null && certificates_ready
+}
+
 # 시험용 비밀값. 네임스페이스가 먼저 있어야 함
 apply_secrets() {
   (

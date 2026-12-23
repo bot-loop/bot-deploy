@@ -241,8 +241,9 @@ create_cluster() {
     k rollout status deployment/bot-platform-plugin-barman-cloud --timeout=180s >/dev/null || return 1
 
   apply_object_store || return 1
-  yq "select((.metadata.name | test(\"^${pg}(-remote|-snapshot|-heartbeat|-server-tls|-client-ca|-replication-tls)?\$\")) or
-    .metadata.name == \"pg-selfsigned\" or .metadata.name == \"postgres-snapshot-cleanup\")" "$tmp/local.yaml" >"$tmp/postgres.yaml"
+  yq "select((.metadata.name | test(\"^${pg}(-remote|-snapshot|-heartbeat)?\$\")) or
+    .metadata.name == \"postgres-snapshot-cleanup\")" "$tmp/local.yaml" >"$tmp/postgres.yaml"
+  certificates_ready || return 1
   wait_until 60 "Cluster 적용" k apply -f "$tmp/postgres.yaml" || return 1
   k wait "cluster/$pg" --for=condition=Ready --timeout=300s
 }

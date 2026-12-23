@@ -1,5 +1,6 @@
 # 복제 인증서의 발급자. 플랫폼 CA와 나눠야 다른 용도로 발급한 인증서나 다른 클러스터의 인증서로 복제에 접속하지 못함
-{{- if .Values.tags.data }}
+# Cluster보다 먼저 발급돼야 하므로 앞 단계에 둠(docs/design/tls.md)
+{{- if .Values.tags.operators }}
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
