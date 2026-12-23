@@ -14,8 +14,9 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `compose/tls/` | cert-manager `ClusterIssuer`와 Compose용 인증서 발급·검사([TLS 인증서](docs/design/tls.md)) | 있음 |
 | `compose/proxy/` | Compose 프록시의 인증서 발급·검사([웹훅 인바운드](docs/design/ingress.md)) | 있음 |
 | `tools/images.sh` | `versions.yaml`에서 뽑은 이미지 목록 | 있음 |
-| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `compose-pg.sh`(Compose Postgres의 백업·승격·복구, docker 필요), `obs.sh`(관측 설정과 일일 작업), `obs-collector.sh`(Collector가 개인정보를 자리마다 가리는지, docker 필요), `obs-live.sh`(관측 구성요소 실제 기동), `cnpg-failover.sh`(Postgres 클러스터 렌더링, kind 장애 조치), `cnpg-pitr.sh`(CNPG 백업 렌더링, kind 시점 복구와 아카이브 경보), `migrate.sh`·`migrate-kind.sh`(마이그레이션 도구와 실패했을 때의 배포), `roles.sh`(서비스 역할마다 되는 동작과 거부되는 동작, TLS 검증, 비상 접속, docker 필요), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `egress.sh`(아웃바운드 허용 목록, 프록시와 정책을 띄운 접속 확인), `egress-components.sh`(차트를 kind에 설치해 정책 아래에서 구성요소 기동 확인), `ingress.sh`(웹훅 프록시의 경로·발신 IP·크기·속도 제한, docker와 kind 필요), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
+| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `compose-smoke.sh`(기동 스모크의 판정 함수. docker 필요), `compose-pg.sh`(Compose Postgres의 백업·승격·복구, docker 필요), `obs.sh`(관측 설정과 일일 작업), `obs-collector.sh`(Collector가 개인정보를 자리마다 가리는지, docker 필요), `obs-live.sh`(관측 구성요소 실제 기동), `cnpg-failover.sh`(Postgres 클러스터 렌더링, kind 장애 조치), `cnpg-pitr.sh`(CNPG 백업 렌더링, kind 시점 복구와 아카이브 경보), `migrate.sh`·`migrate-kind.sh`(마이그레이션 도구와 실패했을 때의 배포), `roles.sh`(서비스 역할마다 되는 동작과 거부되는 동작, TLS 검증, 비상 접속, docker 필요), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `egress.sh`(아웃바운드 허용 목록, 프록시와 정책을 띄운 접속 확인), `egress-components.sh`(차트를 kind에 설치해 정책 아래에서 구성요소 기동 확인), `ingress.sh`(웹훅 프록시의 경로·발신 IP·크기·속도 제한, docker와 kind 필요), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
 | `values-company.yaml`, `values-local.yaml` | 두 대상에서 다른 Helm 값([계약](docs/design/tasks/dp-values.md)) | 있음 |
+| `ci/compose/` | `env/local.env` 전체 구성의 기동 스모크([계약](docs/design/tasks/dp-compose.md#기동-스모크)) | 있음 |
 | `compose/`, `env/company.env`, `env/local.env` | Compose 파일과 환경별 값([계약](docs/design/tasks/dp-compose.md)). `deploy.sh`는 마이그레이션이 성공한 뒤 서비스를 올림. `compose/postgres/`는 Postgres의 백업·승격 스크립트와 서버 2대 구성 | 있음 |
 | `egress-allow.yaml` | 구성요소별 외부 호스트 허용 목록([아웃바운드와 네트워크 정책](docs/design/egress.md)) | 있음 |
 | `sql/roles/` | 서비스별 로그인 역할과 권한 SQL, 비상 접속 스크립트([역할과 비상 접속](docs/design/roles.md)) | 있음. CNPG 파드에서 비상 접속은 못 해 봄 |
@@ -114,6 +115,8 @@ compose/deploy.sh env/local.env
 tests/compose.sh check env/company.env env/company.private.env
 PG_INIT=allow compose/deploy.sh env/company.env env/company.private.env     # PG_INIT=allow는 첫 설치에만
 ```
+
+전체 구성을 임시 비밀값으로 띄워 확인하는 스모크는 `ci/compose/smoke.sh`다. 메모리 10GiB쯤이 필요하고 끝나면 자기가 띄운 프로젝트만 지운다. 실패하면 `out/compose-smoke/`에 컨테이너 상태와 로그가 남는다.
 
 - Postgres 서버 2대 구성, 승격, 동기 복제: [수동 승격 런북](docs/runbooks/postgres-manual-promote.md). 새 서버나 특정 시각으로 복구: [백업 복구 런북](docs/runbooks/postgres-compose-restore.md)
 - 서버 준비: `vm.max_map_count`는 262144 이상, `OPENSEARCH_DATA` 폴더의 소유자는 uid 1000

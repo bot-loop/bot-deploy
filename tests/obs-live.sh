@@ -10,10 +10,6 @@ for tool in docker yq python3 go openssl; do
   command -v "$tool" >/dev/null || { echo "${tool} 없음" >&2; exit 2; }
 done
 
-# 예제 실행 기록을 보내는 명령. 버전을 고정함
-emit_module=github.com/bot-loop/bot-record
-emit_version=v0.1.2-0.20261222133832-8c893a09bee4
-
 tmp=$(mktemp -d)
 project=bot-obs-live-$$
 overrides=(-f "$tmp/receiver.yaml")
@@ -26,24 +22,13 @@ cleanup() {
   rm -rf "${tmp:?}"
 }
 trap cleanup EXIT
+# shellcheck source=ci/compose/lib.sh
+. ci/compose/lib.sh
 
 worker=$(yq '.services.obs-daily.image' compose/obs.yaml)
-busybox=$(yq '.services.otel-probe.image' compose/obs.yaml)
 
 prepare() {
-  local var
-  while read -r var; do
-    case $var in
-      LANGFUSE_PROJECT_PUBLIC_KEY) echo "$var=pk-lf-$(openssl rand -hex 16)" ;;
-      LANGFUSE_PROJECT_SECRET_KEY) echo "$var=sk-lf-$(openssl rand -hex 16)" ;;
-      OBS_ALERT_WEBHOOK_URL) echo "$var=https://hooks.slack.com/hook" ;;
-      *) echo "$var=$(openssl rand -hex 32)" ;;
-    esac
-  done < <(yq '.secrets[].keys[] | .env // ""' secrets.schema.yaml | grep .) >"$tmp/.env"
-  chmod 600 "$tmp/.env"
-  # Postgres 서버 인증서는 비밀값과 따로 발급함
-  local/secrets.sh files --env "$tmp/.env" --out "$tmp/secrets" >/dev/null &&
-    compose/tls/certs.sh issue "$tmp/secrets" >/dev/null || return 1
+  make_secrets "$tmp/secrets" || return 1
   auth=$(sed -n 's/^LANGFUSE_PROJECT_PUBLIC_KEY=//p' "$tmp/.env"):$(sed -n 's/^LANGFUSE_PROJECT_SECRET_KEY=//p' "$tmp/.env")
   auth=$(printf '%s' "$auth" | openssl base64 -A)
 
@@ -95,37 +80,9 @@ YAML
     compose/obs/otel-collector.yaml >"$tmp/stub-collector.yaml"
   printf 'configs: {otel-collector-config: {file: %s}}\n' "$tmp/stub-collector.yaml" >"$tmp/stub.yaml"
 
-  mkdir "$tmp/emit" || return 1
-  (
-    cd "$tmp/emit" && go mod init emit && go get "$emit_module/cmd/botrecord-emit@$emit_version" &&
-      CGO_ENABLED=0 GOOS=linux go build -o botrecord-emit "$emit_module/cmd/botrecord-emit"
-  ) >"$tmp/go.log" 2>&1 || { cat "$tmp/go.log"; return 1; }
-  # 예제의 시각을 지금으로 옮김. 그대로 두면 보관 기간이 지난 뒤에 지워짐
-  python3 - "$(cd "$tmp/emit" && go list -m -f '{{.Dir}}' "$emit_module")/cmd/botrecord-emit/testdata/run.json" >"$tmp/run.json" <<'PY'
-import datetime
-import json
-import sys
-
-fmt = "%Y-%m-%dT%H:%M:%SZ"
-with open(sys.argv[1], encoding="utf-8") as f:
-    run = json.load(f)
-shift = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) - datetime.datetime.strptime(run["end"], fmt)
-for item in (run, *run["steps"]):
-    for key in ("start", "end"):
-        item[key] = (datetime.datetime.strptime(item[key], fmt) + shift).strftime(fmt)
-json.dump(run, sys.stdout)
-PY
+  prepare_emit
 }
 
-# wait_for <초> <명령>...
-wait_for() {
-  local end=$((SECONDS + $1))
-  shift
-  until "$@" >"$tmp/wait" 2>&1; do
-    [ "$SECONDS" -lt "$end" ] || { echo "시간 초과: $*"; cat "$tmp/wait"; return 1; }
-    sleep 3
-  done
-}
 healthy() {
   local id
   id=$(dc ps -q "$1") && [ -n "$id" ] && [ "$(docker inspect -f '{{.State.Health.Status}}' "$id")" = healthy ]
@@ -138,20 +95,6 @@ api() {
       .then(async (r) => { const t = await r.text(); if (!r.ok) throw new Error(r.status + " " + t); console.log(t); })
       .catch((e) => { console.error(e.message); process.exit(1); })' "$1"
 }
-clickhouse() {
-  # shellcheck disable=SC2016  # 컨테이너 안의 셸이 풂
-  dc exec -T clickhouse sh -c 'clickhouse-client --password "$(cat /run/secrets/langfuse-clickhouse-password)" -q "$1"' - "$1"
-}
-
-# 평문 http는 루프백에만 보낼 수 있어 Collector와 같은 네트워크 공간에서 실행. trace ID를 출력
-emit() {
-  local trace
-  docker run --rm -i --network "container:$(dc ps -q otel-collector)" -v "$tmp/emit/botrecord-emit:/emit:ro" "$busybox" \
-    /emit -endpoint http://127.0.0.1:4318/v1/traces -service obs-live <"$tmp/run.json" >"$tmp/emitted" || return 1
-  trace=$(sed -n 's/.*trace_id=\([0-9a-f]*\).*/\1/p' "$tmp/emitted")
-  [ -n "$trace" ] && echo "$trace"
-}
-stored() { [ "$(clickhouse "SELECT uniqExact(span_id) FROM events_full WHERE trace_id = '$1'")" = 3 ]; }
 
 stack_becomes_healthy() {
   # langfuse-pg-backup이 pgBackRest 저장소를 만들기 전에는 WAL 보관이 실패하고, 그때마다 Postgres가 모든 연결을 끊고 다시 시작함

@@ -23,7 +23,7 @@ jobs:
           helm repo add langfuse https://langfuse.github.io/langfuse-k8s
           helm repo add opensearch https://opensearch-project.github.io/helm-charts
           helm dependency build charts/bot-platform
-      - run: shellcheck tests/obs.sh tests/obs-collector.sh tests/obs-live.sh compose/obs/langfuse.sh
+      - run: shellcheck -x tests/obs.sh tests/obs-collector.sh tests/obs-live.sh compose/obs/langfuse.sh
       - run: tests/obs.sh
       - run: tests/obs-collector.sh
 
