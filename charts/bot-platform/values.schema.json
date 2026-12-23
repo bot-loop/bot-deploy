@@ -4,6 +4,7 @@
   "additionalProperties": false,
   "required": [
     "tags",
+    "workloads",
     "postgres",
     "migrate",
     "cloudnative-pg",
@@ -40,13 +41,23 @@
         }
       }
     },
+    "workloads": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "const": false
+        }
+      }
+    },
     "postgres": {
       "type": "object",
       "required": [
         "image",
         "storageClass",
         "clusters",
-        "backup"
+        "backup",
+        "replica"
       ],
       "additionalProperties": false,
       "properties": {
@@ -134,6 +145,192 @@
             "snapshotsToKeep": {
               "type": "integer",
               "minimum": 1
+            }
+          }
+        },
+        "replica": {
+          "type": "object",
+          "required": [
+            "self",
+            "peer",
+            "primary",
+            "isolated",
+            "promotionTokens",
+            "peerStore"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "self": {
+              "anyOf": [
+                {
+                  "const": ""
+                },
+                {
+                  "$ref": "#/definitions/pgSite"
+                }
+              ]
+            },
+            "peer": {
+              "anyOf": [
+                {
+                  "const": ""
+                },
+                {
+                  "$ref": "#/definitions/pgSite"
+                }
+              ]
+            },
+            "primary": {
+              "anyOf": [
+                {
+                  "const": ""
+                },
+                {
+                  "$ref": "#/definitions/pgSite"
+                }
+              ]
+            },
+            "isolated": {
+              "anyOf": [
+                {
+                  "const": ""
+                },
+                {
+                  "$ref": "#/definitions/pgSite"
+                }
+              ]
+            },
+            "promotionTokens": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "maxProperties": 0
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "runtime",
+                    "ontology",
+                    "temporal",
+                    "langfuse"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "runtime": {
+                      "$ref": "#/definitions/name"
+                    },
+                    "ontology": {
+                      "$ref": "#/definitions/name"
+                    },
+                    "temporal": {
+                      "$ref": "#/definitions/name"
+                    },
+                    "langfuse": {
+                      "$ref": "#/definitions/name"
+                    }
+                  }
+                }
+              ]
+            },
+            "peerStore": {
+              "type": "object",
+              "required": [
+                "endpointURL",
+                "bucket",
+                "endpointCIDRs",
+                "endpointCASecret",
+                "credentialsSecret"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "endpointURL": {
+                  "anyOf": [
+                    {
+                      "const": ""
+                    },
+                    {
+                      "$ref": "#/definitions/url"
+                    }
+                  ]
+                },
+                "bucket": {
+                  "anyOf": [
+                    {
+                      "const": ""
+                    },
+                    {
+                      "$ref": "#/definitions/name"
+                    }
+                  ]
+                },
+                "endpointCIDRs": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/definitions/cidrs"
+                    },
+                    {
+                      "type": "array",
+                      "maxItems": 0
+                    }
+                  ]
+                },
+                "endpointCASecret": {
+                  "anyOf": [
+                    {
+                      "const": ""
+                    },
+                    {
+                      "$ref": "#/definitions/name"
+                    }
+                  ]
+                },
+                "credentialsSecret": {
+                  "$ref": "#/definitions/name"
+                }
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "peer": {
+                "const": ""
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "self": {
+                "const": ""
+              },
+              "primary": {
+                "const": ""
+              },
+              "isolated": {
+                "const": ""
+              },
+              "promotionTokens": {
+                "maxProperties": 0
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "self": {
+                "$ref": "#/definitions/pgSite"
+              },
+              "primary": {
+                "$ref": "#/definitions/pgSite"
+              },
+              "peerStore": {
+                "properties": {
+                  "endpointURL": {
+                    "$ref": "#/definitions/url"
+                  },
+                  "bucket": {
+                    "$ref": "#/definitions/name"
+                  }
+                }
+              }
             }
           }
         }
@@ -1379,6 +1576,10 @@
           }
         }
       }
+    },
+    "pgSite": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
     }
   }
 }

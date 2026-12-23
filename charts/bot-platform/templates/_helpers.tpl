@@ -15,4 +15,5 @@
 {{- fail (printf "bot-platform: 채우지 않은 자리표시자: %s. 회사 값 파일을 -f로 함께 줌" (join ", " $left)) -}}
 {{- end -}}
 {{- $_ := include "bot-platform.image" .Values.postgres.image -}}
+{{- include "bot-platform.pg-replica.validate" . -}}
 {{- end -}}

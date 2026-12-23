@@ -7,6 +7,9 @@ tags:
   data: true
   services: true
 
+# 대기 데이터센터에서만 enabled: false로 두어 Postgres와 운영자만 띄움. 비우면 위 tags를 따름
+workloads: {}
+
 postgres:
   image:
     repository: ghcr.io/cloudnative-pg/postgresql
@@ -76,6 +79,24 @@ postgres:
     endpointCASecret: ""
     # 클러스터마다 남길 완료된 볼륨 스냅샷 수
     snapshotsToKeep: 3
+  # 다른 데이터센터와의 복제(docs/runbooks/postgres-dr.md). peer를 비우면 데이터센터 하나
+  replica:
+    # 이 데이터센터와 상대 데이터센터의 이름
+    self: ""
+    peer: ""
+    # 쓰기를 받는 데이터센터. self와 다르면 이 데이터센터는 대기
+    primary: ""
+    # 상대가 멈춘 것을 사람이 확인하고 승격할 때만 상대의 이름을 적음
+    isolated: ""
+    # 계획된 전환에서 받은 상대 Cluster의 status.demotionToken. 네 클러스터를 모두 적음
+    promotionTokens: {}
+    # 상대가 WAL과 백업을 쓰는 저장소. 여기서는 읽기만 함
+    peerStore:
+      endpointURL: ""
+      bucket: ""
+      endpointCIDRs: []
+      endpointCASecret: ""
+      credentialsSecret: postgres-backup-s3
 
 # 스키마 마이그레이션 Job(docs/design/tasks/dp-migrate.md). 서비스 이미지는 하위 차트의 <서비스>.image를 읽음
 migrate:

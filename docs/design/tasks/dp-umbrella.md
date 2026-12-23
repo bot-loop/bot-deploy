@@ -82,7 +82,7 @@
 | `langfuse` | 없음 | `2.4.1` | `https://langfuse.github.io/langfuse-k8s` | `data` | `b199fb7bffdd3ad875cbd5b68c045213ecd37031c1697816fc9cf5020c0f3c67` |
 | `opensearch` | 없음 | `3.11.0` | `https://opensearch-project.github.io/helm-charts` | `data` | `ea0330deb142151c9a6378edb2e63bfdbc351b01fc62ac6d0fd1bdb2ddb9fb5d` |
 
-- `Chart.yaml`: `apiVersion: v2`, `name: bot-platform`, `type: application`, `version: 0.1.0`, `kubeVersion: ">=1.29.0-0"`(CNPG 차트의 요구)
+- `Chart.yaml`: `apiVersion: v2`, `name: bot-platform`, `type: application`, `version: 0.1.0`, `kubeVersion: ">=1.30.0-0"`(승격을 막는 `ValidatingAdmissionPolicy`의 요구. CNPG 차트는 1.29)
 - 버전은 범위(`^`, `~`, `x`) 없이 정확히 적음
 - `Chart.lock`을 커밋하고 `charts/bot-platform/charts/`는 `.gitignore`에 넣음
 - `Chart.lock`은 버전 목록만 고정하고 압축 파일 내용은 고정하지 않음. 내용은 `versions.yaml`의 `sha256`으로 대조
@@ -274,7 +274,7 @@ helm dependency build charts/bot-platform
 ### 서비스 차트 추가
 
 - 조건: 서비스 저장소가 이미지 다이제스트와 `oci://ghcr.io/bot-loop/charts/<서비스>` 차트를 냄
-- 한 PR에서 함께 고침: `Chart.yaml`(`tags: [services]`)과 `Chart.lock`, `values.yaml`, `values.schema.json`(루트 키와 하위 차트 최상위 키), `versions.yaml`(차트와 이미지), `tools/deploy-consistency/services.yaml`과 `config/<서비스>.schema.json`(Compose 서비스와의 짝, 환경 변수 키)
+- 한 PR에서 함께 고침: `Chart.yaml`(`tags: [services]`, `condition: workloads.enabled`)과 `Chart.lock`, `values.yaml`, `values.schema.json`(루트 키와 하위 차트 최상위 키), `versions.yaml`(차트와 이미지), `tools/deploy-consistency/services.yaml`과 `config/<서비스>.schema.json`(Compose 서비스와의 짝, 환경 변수 키)
 - DB를 쓰는 서비스는 `dp-migrate.md`의 「서비스를 처음 더하는 PR」 표도 같은 PR에서 고침
 - `services` 태그: Argo CD가 서비스를 데이터 다음 단계로 동기화(`dp-argocd.md`). 직접 설치의 1단계와 2단계에서도 `--set tags.services=false`를 줌
 
@@ -288,6 +288,7 @@ helm dependency build charts/bot-platform
 | 이미지 태그 누락 | 스키마 | `missing property 'tag'` | 같음 |
 | shard 수 변경 | 스키마 | `value must be 512` | 같음 |
 | 스키마를 건너뛴 잘못된 `postgres.image` | 템플릿 | `형식이 아님` | 같음 |
+| 데이터센터 하나에서 `workloads.enabled=false` | 템플릿 | `workloads.enabled=false는 대기 데이터센터에만 씀` | 같음 |
 | 업그레이드에서 `tags.data=false` | 템플릿 | `tags.data=false는 첫 설치에만 씀` | 같음. 기존 데이터 구성요소가 남음 |
 | 스키마가 모르는 경로로 들어온 고정 안 된 이미지 | `tests/schema.sh` | 이미지 문자열 | CI 실패 |
 | `versions.yaml`과 차트·이미지·압축 파일이 다름 | `tests/schema.sh` | `diff` 결과나 두 sha256 | CI 실패 |

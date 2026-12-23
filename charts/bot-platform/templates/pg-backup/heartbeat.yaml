@@ -12,7 +12,8 @@ metadata:
     app.kubernetes.io/name: {{ $name }}
     app.kubernetes.io/instance: {{ $.Release.Name }}
 spec:
-  replicas: 1
+  # 대기 데이터센터에서는 쓸 수 없음
+  replicas: {{ ternary 0 1 (eq (include "bot-platform.pg-replica.standby" $) "true") }}
   strategy: {type: Recreate}
   selector:
     matchLabels: *labels
