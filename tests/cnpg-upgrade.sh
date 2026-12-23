@@ -178,8 +178,9 @@ incomplete_record_stops_upgrade() {
   run_with none start "$pg" "$first" "$stub/record" >"$tmp/out" 2>&1
   grep -q '^patch cluster' "$stub/calls" || { echo "기록이 온전한데 이미지를 바꾸지 않음"; cat "$tmp/out"; return 1; }
   sed "s#^image|.*#image|$minor|$minor#" "$stub/record" >"$stub/finish"
-  run_with none finish "$pg" "$stub/finish" >"$tmp/out" 2>&1 && grep -q '표 3개, 3행' "$tmp/out" ||
-    { echo "기록이 온전한데 대조하지 못함"; cat "$tmp/out"; return 1; }
+  if ! run_with none finish "$pg" "$stub/finish" >"$tmp/out" 2>&1 || ! grep -q '표 3개, 3행' "$tmp/out"; then
+    echo "기록이 온전한데 대조하지 못함"; cat "$tmp/out"; return 1
+  fi
 
   for fail in 'postgres *server_version_num*' 'postgres *pg_database*' \
     'langfuse *relkind*' 'postgres *relkind*' 'runtime *relkind*'; do
