@@ -325,13 +325,14 @@ blocked_target_changes_nothing() {
 # 저장소 복사본에서 돌려 실제 작업 폴더에는 아무것도 만들지 않음
 out_inside_repo_must_be_ignored() {
   local repo=$tmp/repo msg='git이 무시하는 경로로 확인되지 않음'
-  rm -rf "$repo" "$tmp/link" "$tmp/outer"
+  rm -rf "$repo" "$tmp/link" "$tmp/outer" "$tmp/repolink"
   mkdir -p "$repo/local" "$repo/docs" "$repo/out" "$tmp/outer"
   cp local/secrets.sh "$repo/local/"
   cp secrets.schema.yaml .gitignore "$repo/"
   git init -q "$repo" || return 1
   ln -s "$repo/docs" "$tmp/link"
   ln -s "$repo/docs" "$tmp/outer/langfuse-app"
+  ln -s "$repo" "$tmp/repolink"
   (
     cd "$repo" || exit 1
     for out in leak "$repo/leak" "$repo" leak/ out/../leak "$tmp/link" "$tmp/link/new" "$tmp/outer"; do
@@ -339,6 +340,8 @@ out_inside_repo_must_be_ignored() {
       fails "$msg" check --out "$out" || exit 1
     done
     fails '없는 폴더 뒤에 ..이 있음' files --env "$tmp/good.env" --out out/none/../../leak || exit 1
+    # 링크 경로로 실행해 저장소 루트와 --out의 표기가 달라도 거부
+    (cd "$tmp/repolink" && fails "$msg" files --env "$tmp/good.env" --out "$repo/leak") || exit 1
     [ -z "$(find "$repo" "$tmp/outer" -name salt)" ] || { echo "거부하고도 파일을 만듦"; exit 1; }
     for out in out/secrets "$repo/out/new/" ./out/./dot; do
       if ! secrets files --env "$tmp/good.env" --out "$out" >/dev/null ||
