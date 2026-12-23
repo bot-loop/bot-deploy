@@ -167,7 +167,8 @@ render_cluster() {
     --set-string "postgres.image.tag=${1#"$repository":}" \
     --set "postgres.storageClass=standard,postgres.clusters.$db.storageSize=1Gi,postgres.clusters.$db.walStorageSize=1Gi" \
     --set "postgres.clusters.$db.resources.requests.cpu=100m,postgres.clusters.$db.resources.requests.memory=256Mi" \
-    --set "postgres.clusters.$db.resources.limits.cpu=1000m,postgres.clusters.$db.resources.limits.memory=512Mi" |
+    --set "postgres.clusters.$db.resources.limits.memory=512Mi" \
+    --set-string "postgres.clusters.$db.resources.limits.cpu=1" |
     # 확장 둘은 값이 있으면 CNPG가 불러오고 만듦(#21)
     pg=$pg yq 'select(.kind == "Cluster" and .metadata.name == strenv(pg)) |
       .spec.postgresql.parameters."pgaudit.log" = "ddl, role" |
