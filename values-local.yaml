@@ -53,6 +53,13 @@ postgres:
     bucket: postgres-backup
     retentionPolicy: 7d
     volumeSnapshotClass: none
+    endpointCIDRs: []
+    sidecarResources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
 
 tls:
   clusterIssuer: local-ca

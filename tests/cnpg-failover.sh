@@ -19,7 +19,7 @@ node_image=kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e
 
 mode=${1:-all}
 case "$mode" in
-  all) tools="helm yq python3 kind kubectl docker crane" ;;
+  all) tools="helm yq python3 kind kubectl docker crane openssl" ;;
   render) tools="helm yq python3" ;;
   *) echo "사용법: tests/cnpg-failover.sh [render]" >&2; exit 2 ;;
 esac
@@ -40,6 +40,9 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+
+# shellcheck source=tests/lib/cnpg-backup.sh
+. tests/lib/cnpg-backup.sh
 
 render_checks() {
   PYTHONUTF8=1 python3 - <<'PY'
@@ -265,18 +268,6 @@ comparison_reports_lost_commit() {
   if compare_commits "$tmp/confirmed" "$tmp/rows" >"$tmp/out"; then echo "빈 행 목록을 통과시킴"; return 1; fi
 }
 
-k() { kubectl -n "$ns" "$@"; }
-
-# wait_until <초> <설명> <명령...>
-wait_until() {
-  local limit=$1 what=$2 start=$SECONDS
-  shift 2
-  until "$@"; do
-    [ $((SECONDS - start)) -lt "$limit" ] || { echo "${limit}초 안에 끝나지 않음: ${what}"; return 1; }
-    sleep 1
-  done
-}
-
 # 노드 컨테이너와 파드가 같은 커널 시계를 씀. 호스트 시계와는 다를 수 있음
 now_ms() { docker exec "${kind_name}-control-plane" date +%s%3N; }
 status() { k get cluster "$pg" -o jsonpath="{.status.$1}"; }
@@ -293,8 +284,17 @@ healthy() {
     2>/dev/null)" = 2 ]
 }
 
+# install_chart <의존성 이름>: 사내 레플리카 수로 설치
+install_chart() {
+  local archive
+  archive=$(name=$1 yq '.dependencies[] | select(.name == strenv(name)) | .name + "-" + .version + ".tgz"' "$chart/Chart.yaml")
+  name=$1 yq '.[strenv(name)]' "$chart/values.yaml" >"$tmp/$1.yaml"
+  name=$1 yq '.[strenv(name)]' values-company.yaml >"$tmp/$1-company.yaml"
+  helm install "$1" "$chart/charts/$archive" -n "$ns" --create-namespace \
+    -f "$tmp/$1.yaml" -f "$tmp/$1-company.yaml" --wait --timeout 180s >/dev/null
+}
+
 create_cluster() {
-  local operator
   export KUBECONFIG="$tmp/kubeconfig"
   kind_name=cnpg-failover-$$
   {
@@ -303,16 +303,11 @@ create_cluster() {
   } >"$tmp/kind.yaml"
   kind create cluster --name "$kind_name" --image "$node_image" --config "$tmp/kind.yaml" --wait 180s || return 1
 
-  yq '{"images": [.images[] | select(.name == "cloudnative-pg" or .name == "postgresql")]}' versions.yaml \
-    >"$tmp/images.yaml"
-  local/preload.sh --kind "$kind_name" "$tmp/images.yaml" || return 1
-
-  operator=$(yq '.dependencies[] | select(.name == "cloudnative-pg") | "cloudnative-pg-" + .version + ".tgz"' \
-    "$chart/Chart.yaml")
-  yq '.["cloudnative-pg"]' "$chart/values.yaml" >"$tmp/operator.yaml"
-  yq '.["cloudnative-pg"]' values-company.yaml >"$tmp/operator-company.yaml"
-  helm install cnpg "$chart/charts/$operator" -n "$ns" --create-namespace \
-    -f "$tmp/operator.yaml" -f "$tmp/operator-company.yaml" --wait --timeout 180s >/dev/null || return 1
+  preload_images cloudnative-pg plugin-barman-cloud plugin-barman-cloud-sidecar postgresql seaweedfs || return 1
+  install_cert_manager && install_chart cloudnative-pg && install_chart plugin-barman-cloud || return 1
+  # 운영의 저장소는 클러스터 밖에 있어 Postgres 노드의 장애에 걸리지 않음
+  store_node_selector=node-role.kubernetes.io/control-plane
+  apply_secrets && apply_object_store || return 1
 
   # 인스턴스 수와 복제 설정은 사내 값 그대로, 디스크와 자원만 kind에 맞춤
   helm template bot-platform "$chart" -n "$ns" --show-only templates/postgres/cluster.yaml \
@@ -323,6 +318,7 @@ create_cluster() {
     pg=$pg yq 'select(.kind == "Cluster" and .metadata.name == strenv(pg))' >"$tmp/cluster.yaml" || return 1
   wait_until 60 "Cluster 적용" k apply -f "$tmp/cluster.yaml" || return 1
   wait_until 600 "3인스턴스 준비" healthy || return 1
+  k wait "cluster/$pg" --for=condition=ContinuousArchiving --timeout=180s || return 1
   sql "$(status currentPrimary)" "CREATE TABLE commits (id text PRIMARY KEY); GRANT ALL ON commits TO $db"
 }
 
@@ -522,6 +518,7 @@ diagnose() {
   k get failoverquorum "$pg" -o yaml
   k get events --sort-by=.lastTimestamp | tail -n 40
   k logs -l app.kubernetes.io/name=cloudnative-pg --prefix --tail=40
+  k logs -l app.kubernetes.io/name=plugin-barman-cloud --prefix --tail=20
 }
 
 run=0

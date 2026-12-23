@@ -6,6 +6,7 @@ postgres:
     endpointURL: https://backup.example.com
     bucket: example-postgres-backup
     volumeSnapshotClass: example-snapshot
+    endpointCIDRs: [10.0.2.30/32]
 
 tls:
   clusterIssuer: example-cluster-issuer

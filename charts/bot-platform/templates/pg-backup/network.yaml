@@ -1,0 +1,26 @@
+{{- /* 클러스터 밖 백업 저장소로 나가는 길. 클러스터 안의 저장소는 network/_network.tpl의 paths가 엶 */ -}}
+{{- if .Values.tags.operators }}
+{{- with .Values.postgres.backup }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-backup-external
+  namespace: {{ $.Release.Namespace }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: cnpg.io/cluster, operator: Exists}
+  policyTypes: [Egress]
+  {{- if .endpointCIDRs }}
+  egress:
+    - to:
+        {{- range .endpointCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: {{ regexFind ":[0-9]+$" .endpointURL | trimPrefix ":" | default (ternary 443 80 (hasPrefix "https:" .endpointURL)) }}}
+  {{- else }}
+  egress: []
+  {{- end }}
+{{- end }}
+{{- end }}

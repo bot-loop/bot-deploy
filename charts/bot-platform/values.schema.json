@@ -85,7 +85,11 @@
             "endpointURL",
             "bucket",
             "retentionPolicy",
-            "volumeSnapshotClass"
+            "volumeSnapshotClass",
+            "endpointCIDRs",
+            "sidecarResources",
+            "endpointCASecret",
+            "snapshotsToKeep"
           ],
           "additionalProperties": false,
           "properties": {
@@ -101,6 +105,34 @@
             "retentionPolicy": {
               "type": "string",
               "pattern": "^[1-9][0-9]*d$"
+            },
+            "endpointCIDRs": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/cidrs"
+                },
+                {
+                  "type": "array",
+                  "maxItems": 0
+                }
+              ]
+            },
+            "sidecarResources": {
+              "$ref": "#/definitions/pgResources"
+            },
+            "endpointCASecret": {
+              "anyOf": [
+                {
+                  "const": ""
+                },
+                {
+                  "$ref": "#/definitions/name"
+                }
+              ]
+            },
+            "snapshotsToKeep": {
+              "type": "integer",
+              "minimum": 1
             }
           }
         }
@@ -1158,46 +1190,7 @@
           "$ref": "#/definitions/size"
         },
         "resources": {
-          "type": "object",
-          "required": [
-            "requests",
-            "limits"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "requests": {
-              "type": "object",
-              "required": [
-                "cpu",
-                "memory"
-              ],
-              "additionalProperties": false,
-              "properties": {
-                "cpu": {
-                  "$ref": "#/definitions/name"
-                },
-                "memory": {
-                  "$ref": "#/definitions/size"
-                }
-              }
-            },
-            "limits": {
-              "type": "object",
-              "required": [
-                "cpu",
-                "memory"
-              ],
-              "additionalProperties": false,
-              "properties": {
-                "cpu": {
-                  "$ref": "#/definitions/name"
-                },
-                "memory": {
-                  "$ref": "#/definitions/size"
-                }
-              }
-            }
-          }
+          "$ref": "#/definitions/pgResources"
         }
       }
     },
@@ -1220,6 +1213,48 @@
       "uniqueItems": true,
       "items": {
         "$ref": "#/definitions/egressHost"
+      }
+    },
+    "pgResources": {
+      "type": "object",
+      "required": [
+        "requests",
+        "limits"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "requests": {
+          "type": "object",
+          "required": [
+            "cpu",
+            "memory"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "cpu": {
+              "$ref": "#/definitions/name"
+            },
+            "memory": {
+              "$ref": "#/definitions/size"
+            }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "required": [
+            "cpu",
+            "memory"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "cpu": {
+              "$ref": "#/definitions/name"
+            },
+            "memory": {
+              "$ref": "#/definitions/size"
+            }
+          }
+        }
       }
     }
   }

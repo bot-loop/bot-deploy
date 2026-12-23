@@ -7,7 +7,11 @@ components:
   clickhouse-operator: {app.kubernetes.io/name: clickhouse-operator, app.kubernetes.io/instance: {{ $instance }}}
   {{- range $cluster, $_ := .Values.postgres.clusters }}
   {{ $cluster }}-pg: {cnpg.io/cluster: {{ $cluster }}-pg}
+  # 시점 복구로 잠시 띄우는 클러스터(docs/runbooks/postgres-cnpg-restore.md)
+  {{ $cluster }}-pg-restore: {cnpg.io/cluster: {{ $cluster }}-pg-restore}
+  {{ $cluster }}-pg-heartbeat: {app.kubernetes.io/name: {{ $cluster }}-pg-heartbeat, app.kubernetes.io/instance: {{ $instance }}}
   {{- end }}
+  postgres-snapshot-cleanup: {app.kubernetes.io/name: postgres-snapshot-cleanup, app.kubernetes.io/instance: {{ $instance }}}
   temporal: {app.kubernetes.io/name: temporal, app.kubernetes.io/instance: {{ $instance }}}
   temporal-frontend: {app.kubernetes.io/name: temporal, app.kubernetes.io/instance: {{ $instance }}, app.kubernetes.io/component: frontend}
   langfuse: {app.kubernetes.io/name: langfuse, app.kubernetes.io/instance: {{ $instance }}}
@@ -25,6 +29,11 @@ paths:
   {{- range $cluster, $_ := .Values.postgres.clusters }}
   - {from: cnpg-operator, to: {{ $cluster }}-pg, ports: [5432, 8000]}
   - {from: {{ $cluster }}-pg, to: {{ $cluster }}-pg, ports: [5432, 8000]}
+  - {from: {{ $cluster }}-pg, to: s3, ports: [8333]}
+  - {from: cnpg-operator, to: {{ $cluster }}-pg-restore, ports: [5432, 8000]}
+  - {from: {{ $cluster }}-pg-restore, to: {{ $cluster }}-pg-restore, ports: [5432, 8000]}
+  - {from: {{ $cluster }}-pg-restore, to: s3, ports: [8333]}
+  - {from: {{ $cluster }}-pg-heartbeat, to: {{ $cluster }}-pg, ports: [5432]}
   {{- end }}
   - {from: cnpg-operator, to: barman-plugin, ports: [9090]}
   - {from: temporal, to: temporal-pg, ports: [5432]}
@@ -45,6 +54,6 @@ paths:
   - {from: {{ $group }}, to: egress-{{ $group }}, ports: [3128]}
   {{- end }}
 # API 서버는 노드 주소로 보여 파드 라벨로 고를 수 없음
-kubeAPI: [cnpg-operator, barman-plugin, clickhouse-operator{{ range $cluster, $_ := .Values.postgres.clusters }}, {{ $cluster }}-pg{{ end }}]
+kubeAPI: [cnpg-operator, barman-plugin, clickhouse-operator, postgres-snapshot-cleanup{{ range $cluster, $_ := .Values.postgres.clusters }}, {{ $cluster }}-pg, {{ $cluster }}-pg-restore{{ end }}]
 webhooks: [cnpg-operator, clickhouse-operator]
 {{- end -}}

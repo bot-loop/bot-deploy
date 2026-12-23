@@ -53,6 +53,13 @@ postgres:
     bucket: postgres-backup-bucket.invalid
     retentionPolicy: 35d
     volumeSnapshotClass: postgres-snapshot-class.invalid
+    endpointCIDRs: [postgres-backup-address.invalid]
+    sidecarResources:
+      requests:
+        cpu: "1"
+        memory: 1Gi
+      limits:
+        memory: 1Gi
 
 tls:
   clusterIssuer: tls-cluster-issuer.invalid
