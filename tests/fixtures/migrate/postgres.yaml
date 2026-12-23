@@ -24,7 +24,12 @@ spec:
         - name: postgres
           image: ""
           # 이 테스트에는 pgBackRest가 없어 WAL 아카이브를 끔
-          command: [sh, /etc/bot-postgres/entrypoint.sh, "-clisten_addresses=*", -carchive_mode=off]
+          command:
+            - sh
+            - /etc/bot-postgres/entrypoint.sh
+            - -clisten_addresses=*
+            - -cshared_preload_libraries=pg_stat_statements,pgaudit
+            - -carchive_mode=off
           securityContext: {runAsUser: 0}
           env:
             - {name: PG_ROLE, value: runtime}

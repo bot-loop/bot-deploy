@@ -96,7 +96,10 @@ kind_data_stage_enforces_policies() {
     --wait --timeout 180s && wait_until 60 "정책 적용" metrics_blocked
 }
 
-kind_first_install() { deploy v1 && writes "note = 'v1'"; }
+kind_first_install() {
+  deploy v1 || { k logs job/migrate-example --all-containers; return 1; }
+  writes "note = 'v1'"
+}
 
 hold_lock() {
   k exec deploy/runtime-pg -- setpriv --reuid=postgres --regid=postgres --init-groups \
@@ -116,7 +119,10 @@ kind_failed_job_keeps_old_service() {
   release_lock && writes "note = 'v1'"
 }
 
-kind_new_service_runs_after_success() { deploy v2 && has_source_column && writes "source = 'v2'"; }
+kind_new_service_runs_after_success() {
+  deploy v2 || { k logs job/migrate-example --all-containers; return 1; }
+  has_source_column && writes "source = 'v2'"
+}
 
 run kind_cluster_ready kind_data_stage_enforces_policies kind_first_install kind_failed_job_keeps_old_service \
   kind_new_service_runs_after_success
