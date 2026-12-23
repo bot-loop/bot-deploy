@@ -35,7 +35,7 @@ services:
 volumes: {state: {}}
 YAML
   yq "${1:-.}" "$tmp/base.yaml" >"$tmp/compose.yaml" || return 1
-  dc up -d --pull never 2>"$tmp/up" || { cat "$tmp/up"; return 1; }
+  dc up -d 2>"$tmp/up" || { cat "$tmp/up"; return 1; }
 }
 
 # reports <문구>: all_healthy가 그 한 줄만 내고 실패하는지
