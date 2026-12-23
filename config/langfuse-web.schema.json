@@ -38,6 +38,7 @@
     "LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE": {"type": "string", "enum": ["true", "false"]},
     "LANGFUSE_S3_BATCH_EXPORT_ENABLED": {"type": "string", "enum": ["true", "false"]},
     "LANGFUSE_S3_BATCH_EXPORT_BUCKET": {"type": "string", "pattern": "."},
+    "LANGFUSE_S3_BATCH_EXPORT_PREFIX": {"type": "string", "pattern": "/$"},
     "LANGFUSE_S3_BATCH_EXPORT_REGION": {"type": "string", "pattern": "."},
     "LANGFUSE_S3_BATCH_EXPORT_ENDPOINT": {"type": "string", "pattern": "^https?://[^/]+$"},
     "LANGFUSE_S3_BATCH_EXPORT_ACCESS_KEY_ID": {"type": "string", "x-runtime": true},
@@ -55,6 +56,19 @@
     "LANGFUSE_S3_CONCURRENT_WRITES": {"type": "string", "pattern": "^[0-9]+$"},
     "HOSTNAME": {"type": "string", "pattern": "."},
     "PORT": {"type": "string", "pattern": "^[0-9]+$"},
-    "LANGFUSE_AI_GATEWAY_DEPLOYED": {"type": "string", "enum": ["true", "false"]}
+    "LANGFUSE_AI_GATEWAY_DEPLOYED": {"type": "string", "enum": ["true", "false"]},
+    "AUTH_CUSTOM_ISSUER": {"type": "string", "pattern": "^https?://"},
+    "AUTH_CUSTOM_CLIENT_ID": {"type": "string", "x-runtime": true},
+    "AUTH_CUSTOM_CLIENT_SECRET": {"type": "string", "x-runtime": true},
+    "AUTH_CUSTOM_NAME": {"type": "string", "pattern": "."},
+    "AUTH_DISABLE_USERNAME_PASSWORD": {"type": "string", "x-runtime": true},
+    "LANGFUSE_DEFAULT_ORG_ID": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+    "LANGFUSE_DEFAULT_ORG_ROLE": {"type": "string", "enum": ["VIEWER"]},
+    "LANGFUSE_INIT_ORG_ID": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+    "LANGFUSE_INIT_ORG_NAME": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+    "LANGFUSE_INIT_PROJECT_ID": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+    "LANGFUSE_INIT_PROJECT_NAME": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+    "LANGFUSE_INIT_PROJECT_PUBLIC_KEY": {"type": "string", "x-runtime": true},
+    "LANGFUSE_INIT_PROJECT_SECRET_KEY": {"type": "string", "x-runtime": true}
   }
 }

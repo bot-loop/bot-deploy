@@ -19,3 +19,6 @@ groups:
   # bot-guard 실행기. 변경 토큰을 쥠. worker와 겹치는 호스트를 두지 않음
   guard:
     - {host: api.github.com, why: "이슈, PR, 저장소 변경"}
+  # 관측 일일 작업(obs-daily)의 실패 알림
+  obs:
+    - {host: hooks.slack.com, why: "Slack 수신 웹훅"}

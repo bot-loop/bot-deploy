@@ -39,12 +39,15 @@
 | `LANGFUSE_SALT` | `langfuse-app` / `salt` | |
 | `LANGFUSE_ENCRYPTION_KEY` | `langfuse-app` / `encryption-key` | 16진수 64자리(`openssl rand -hex 32`) |
 | `LANGFUSE_NEXTAUTH_SECRET` | `langfuse-app` / `nextauth-secret` | |
+| `LANGFUSE_PROJECT_PUBLIC_KEY` | `langfuse-app` / `project-public-key` | `pk-lf-`로 시작하는 임의 값. Collector와 일일 작업이 씀 |
+| `LANGFUSE_PROJECT_SECRET_KEY` | `langfuse-app` / `project-secret-key` | `sk-lf-`로 시작하는 임의 값 |
+| `OBS_ALERT_WEBHOOK_URL` | `langfuse-app` / `alert-webhook-url` | [일일 작업](obs.md#일일-작업)의 실패 알림을 받을 `https://` 웹훅 주소. 보내지 않으려면 `none` |
 | `LANGFUSE_REDIS_PASSWORD` | `langfuse-redis-auth` / `default` | |
 | `LANGFUSE_CLICKHOUSE_PASSWORD` | `langfuse-clickhouse` / `password` | |
-| `LANGFUSE_S3_ACCESS_KEY` | `langfuse-s3` / `accessKey` | |
+| `LANGFUSE_S3_ACCESS_KEY` | `langfuse-s3` / `accessKey` | Langfuse와 일일 작업이 씀 |
 | `LANGFUSE_S3_SECRET_KEY` | `langfuse-s3` / `secretKey` | |
 | `OPENSEARCH_ADMIN_PASSWORD` | `opensearch-admin` / `password` | OpenSearch의 비밀번호 강도 검사를 통과해야 함 |
-| `LANGFUSE_OIDC_CLIENT_ID`, `LANGFUSE_OIDC_CLIENT_SECRET` | `langfuse-oidc` / `client-id`, `client-secret` | #13이 읽을 예정 |
+| `LANGFUSE_OIDC_CLIENT_ID`, `LANGFUSE_OIDC_CLIENT_SECRET` | `langfuse-oidc` / `client-id`, `client-secret` | IdP에 등록한 Langfuse 클라이언트 |
 | `TEMPORAL_WEB_OIDC_CLIENT_ID`, `TEMPORAL_WEB_OIDC_CLIENT_SECRET` | `temporal-web-oidc` / `client-id`, `client-secret` | #32가 읽을 예정 |
 
 - `langfuse-s3`의 `seaweedfs_s3_config`는 두 `LANGFUSE_S3` 키로 조립함. 구조는 Langfuse 차트가 만드는 것과 같음. `k8s` 명령은 `postgres-backup` 버킷만 쓰는 계정을 더함. 사내와 Compose의 SeaweedFS에는 원격 백업 저장소의 키를 넣지 않음
