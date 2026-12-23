@@ -4,8 +4,9 @@
 #   인자 없음: 전부. 노드 4개(제어부 1, 워커 3)짜리 kind 클러스터와 임시 Compose 프로젝트를 만들고 끝나면 지움
 #   render: 클러스터가 필요 없는 검사만
 # 값과 이유: docs/design/postgres.md 「보안」
-# 테스트 함수는 아래 step이 이름으로 부름. 작은따옴표 안의 $는 컨테이너의 셸이 풂
-# shellcheck disable=SC2016,SC2329
+# 테스트 함수는 아래 step이 이름으로 부름. 작은따옴표 안의 $는 컨테이너의 셸이 풂.
+# A && B || { ...; }는 둘 중 하나라도 실패하면 진단을 남기고 실패함
+# shellcheck disable=SC2015,SC2016,SC2329
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
