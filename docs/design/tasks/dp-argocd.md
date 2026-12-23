@@ -22,6 +22,9 @@
 
 - 우산 차트의 하위 차트는 세 태그 중 하나를 가짐. 우산 차트의 자체 템플릿은 그 리소스가 속한 단계의 태그로 감쌈. 감싸지 않으면 세 Application에 모두 들어가 `tests/argocd.sh`가 실패
 - 직접 `helm`으로 설치할 때는 세 태그가 모두 `true`. 1단계의 `--set tags.data=false`는 그대로
+- 서비스 단계의 마이그레이션 Job은 Helm hook이라 Argo CD가 `PreSync`로 실행. 실패하면 동기화가 멈추고 서비스 매니페스트를 적용하지 않음(`dp-migrate.md`)
+- `bot-platform-services`에는 선택 동기화(selective sync)를 쓰지 않음. hook을 실행하지 않아 새 서비스가 옛 스키마에서 뜸
+- `argocd.argoproj.io/hook` 주석을 서비스 차트에 쓰지 않음. 하나라도 있으면 Helm hook을 모두 무시함
 - sync wave가 앞 단계의 Healthy를 기다리려면 `argocd-cm-health.yaml`이 필요. 없으면 생성 순서만 정해지고, 실패한 동기화는 `retry`(5번)에 맡김
 - 하위 Application은 자동 동기화. 삭제(`prune`)와 손으로 고친 값 되돌리기(`selfHeal`)는 끔
 - CNPG CRD 일부가 262144바이트를 넘어 `ServerSideApply=true`가 필요

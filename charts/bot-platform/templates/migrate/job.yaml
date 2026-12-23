@@ -1,0 +1,76 @@
+{{- if .Values.tags.services }}
+{{- $tool := .Values.migrate.image }}
+{{- range $service, $m := .Values.migrate.services }}
+{{- $db := index $.Values.migrate.databases $m.database }}
+{{- $image := include "bot-platform.image" (dig $service "image" dict $.Values.AsMap) }}
+---
+# 실패하면 릴리스가 멈추고 도는 서비스는 그대로 남음. 계약은 docs/design/tasks/dp-migrate.md
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-{{ $service }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1200
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: migrate
+        app.kubernetes.io/instance: {{ $.Release.Name }}
+        app.kubernetes.io/component: {{ $service }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: install
+          image: {{ include "bot-platform.image" $tool }}
+          args: [install, /opt/bot-migrate]
+          securityContext: &security
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources: &resources
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: bin, mountPath: /opt/bot-migrate}
+      containers:
+        - name: migrate
+          image: {{ $image }}
+          command: [/opt/bot-migrate/bot-migrate]
+          args: [up]
+          env:
+            - {name: MIGRATE_SERVICE, value: {{ $service | quote }}}
+            - {name: MIGRATE_RELEASE, value: {{ $image | quote }}}
+            - {name: MIGRATE_PASSWORD_FILE, value: /run/secrets/migrate-password}
+            - {name: PGHOST, value: {{ $db.host | quote }}}
+            - {name: PGPORT, value: "5432"}
+            - {name: PGDATABASE, value: {{ $m.database | quote }}}
+            - {name: PGUSER, value: {{ $db.user | quote }}}
+            - {name: PGSSLMODE, value: prefer}
+          securityContext: *security
+          resources: *resources
+          volumeMounts:
+            - {name: bin, mountPath: /opt/bot-migrate, readOnly: true}
+            - {name: password, mountPath: /run/secrets, readOnly: true}
+      volumes:
+        - name: bin
+          emptyDir: {sizeLimit: 64Mi}
+        - name: password
+          secret:
+            secretName: {{ $db.secretName }}
+            defaultMode: 0440
+            items: [{key: password, path: migrate-password}]
+{{- end }}
+{{- end }}

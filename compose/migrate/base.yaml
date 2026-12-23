@@ -1,0 +1,32 @@
+# migrate.yaml의 서비스가 extends로 가져가는 공통 항목. compose.yaml의 include에 넣지 않음
+services:
+  install:
+    user: "0:0"
+    command: [install, /opt/bot-migrate]
+    restart: "no"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+    volumes: [migrate-bin:/opt/bot-migrate]
+    deploy: {resources: {limits: {cpus: "0.25", memory: 64M, pids: 32}}}
+
+  up:
+    # 비밀번호 파일은 0600이고 소유자가 배포 계정이라 root로 읽음
+    user: "0:0"
+    entrypoint: [/opt/bot-migrate/bot-migrate]
+    command: [up]
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+    environment:
+      MIGRATE_PASSWORD_FILE: /run/secrets/migrate-password
+      PGPORT: "5432"
+      PGSSLMODE: prefer
+    volumes: [migrate-bin:/opt/bot-migrate:ro]
+    networks: [data]
+    deploy: {resources: {limits: {cpus: "0.25", memory: 64M, pids: 32}}}

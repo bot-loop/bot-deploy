@@ -5,6 +5,7 @@
   "required": [
     "tags",
     "postgres",
+    "migrate",
     "cloudnative-pg",
     "plugin-barman-cloud",
     "clickhouse-operator",
@@ -97,6 +98,77 @@
             "retentionPolicy": {
               "type": "string",
               "pattern": "^[1-9][0-9]*d$"
+            }
+          }
+        }
+      }
+    },
+    "migrate": {
+      "type": "object",
+      "required": [
+        "image",
+        "databases",
+        "services"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "image": {
+          "type": "object",
+          "required": [
+            "repository",
+            "tag"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "repository": {
+              "$ref": "#/definitions/name"
+            },
+            "tag": {
+              "anyOf": [
+                {
+                  "const": ""
+                },
+                {
+                  "$ref": "#/definitions/pinnedTag"
+                }
+              ]
+            }
+          }
+        },
+        "databases": {
+          "type": "object",
+          "required": [
+            "runtime",
+            "ontology"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "runtime": {
+              "$ref": "#/definitions/pgDatabase"
+            },
+            "ontology": {
+              "$ref": "#/definitions/pgDatabase"
+            }
+          }
+        },
+        "services": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z][a-z0-9-]*$": {
+              "type": "object",
+              "required": [
+                "database"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "database": {
+                  "enum": [
+                    "runtime",
+                    "ontology"
+                  ]
+                }
+              }
             }
           }
         }
@@ -1224,6 +1296,26 @@
               }
             }
           }
+        }
+      }
+    },
+    "pgDatabase": {
+      "type": "object",
+      "required": [
+        "host",
+        "user",
+        "secretName"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "host": {
+          "$ref": "#/definitions/name"
+        },
+        "user": {
+          "$ref": "#/definitions/name"
+        },
+        "secretName": {
+          "$ref": "#/definitions/name"
         }
       }
     },

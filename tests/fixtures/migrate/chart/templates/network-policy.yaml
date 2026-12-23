@@ -1,0 +1,24 @@
+# 예시 서비스가 자기 DB에 닿는 경로. 실제 서비스는 templates/network/_network.tpl에 더함
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: example
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: example}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {matchLabels: {cnpg.io/cluster: runtime-pg}}}]
+      ports: [{protocol: TCP, port: 5432}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: example-to-runtime-pg
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector: {matchLabels: {cnpg.io/cluster: runtime-pg}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: example}}}]
+      ports: [{protocol: TCP, port: 5432}]

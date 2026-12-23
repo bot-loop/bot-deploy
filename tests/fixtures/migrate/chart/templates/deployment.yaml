@@ -1,0 +1,37 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: example
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: example}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: example}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 0
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532}
+      containers:
+        - name: example
+          image: {{ .Values.image.repository }}:{{ .Values.image.tag }}
+          env:
+            - {name: PGHOST, value: runtime-pg-rw}
+            - {name: PGPORT, value: "5432"}
+            - {name: PGDATABASE, value: runtime}
+            - {name: PGUSER, value: runtime}
+            - {name: PGSSLMODE, value: prefer}
+          readinessProbe:
+            exec: {command: [/example, health]}
+            periodSeconds: 2
+            timeoutSeconds: 5
+          volumeMounts:
+            - {name: password, mountPath: /run/secrets, readOnly: true}
+      volumes:
+        - name: password
+          secret:
+            secretName: runtime-pg-app
+            defaultMode: 0440
+            items: [{key: password, path: example-password}]
