@@ -3,6 +3,8 @@
 # 정책이 필요한 경로를 막으면 준비 상태가 되지 않아 실패함. 이미지를 받을 인터넷과 메모리 12GiB쯤이 필요
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
+# shellcheck source=tests/lib/live.sh
+. tests/lib/live.sh
 
 chart=charts/bot-platform
 ns=bot-platform
@@ -48,16 +50,7 @@ k wait certificate --all --for=condition=Ready --timeout=3m >/dev/null || die "�
 echo "ok 운영자와 프록시, 인증서가 준비됨"
 
 # 시험용 비밀값
-yq '.secrets[].keys[].env | select(. != null)' secrets.schema.yaml | while read -r name; do
-  # OpenSearch는 대소문자, 숫자, 기호가 섞인 비밀번호만 받음
-  case $name in
-    OPENSEARCH_*) prefix=Aa1- ;;
-    LANGFUSE_PROJECT_PUBLIC_KEY) prefix=pk-lf- ;;
-    LANGFUSE_PROJECT_SECRET_KEY) prefix=sk-lf- ;;
-    *) prefix='' ;;
-  esac
-  echo "$name=$prefix$(openssl rand -hex 32)"
-done >"$tmp/env"
+random_env >"$tmp/env"
 chmod 600 "$tmp/env"
 local/secrets.sh k8s --context "kind-$cluster" --env "$tmp/env" >/dev/null || die "비밀값"
 

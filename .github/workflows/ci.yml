@@ -250,7 +250,7 @@ jobs:
           helm repo add opensearch https://opensearch-project.github.io/helm-charts
           helm dependency build charts/bot-platform
       - run: GOBIN=/usr/local/bin go install sigs.k8s.io/kind@v0.33.0
-      - run: shellcheck tests/egress-components.sh
+      - run: shellcheck -x tests/egress-components.sh
       - run: tests/egress-components.sh
 
   tls:
