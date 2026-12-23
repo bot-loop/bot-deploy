@@ -2,11 +2,10 @@
 # Compose로 실제 기동하는 검사가 함께 쓰는 함수. ci/compose/smoke.sh, tests/compose-smoke.sh, tests/obs-live.sh가 읽음
 # 읽는 쪽이 임시 폴더 tmp와, 프로젝트 이름 project, 그 이름으로 docker compose를 부르는 함수 dc를 정의함
 # shellcheck disable=SC2154
+# shellcheck source=tests/lib/live.sh
+. tests/lib/live.sh
 
 busybox=$(yq '.services.secrets-owner.image' compose/services.yaml)
-# 예제 실행 기록을 보내는 명령. 버전을 고정함
-emit_module=github.com/bot-loop/bot-record
-emit_version=v0.1.2-0.20261222133832-8c893a09bee4
 
 # wait_for <초> <명령>...
 wait_for() {
@@ -112,53 +111,19 @@ save_logs() {
 
 # make_secrets <폴더>: 모든 값을 새로 만들어 <폴더>에 비밀값 파일과 인증서를 둠. 값은 $tmp/.env에도 남음
 make_secrets() {
-  local var
-  while read -r var; do
-    case $var in
-      LANGFUSE_PROJECT_PUBLIC_KEY) echo "$var=pk-lf-$(openssl rand -hex 16)" ;;
-      LANGFUSE_PROJECT_SECRET_KEY) echo "$var=sk-lf-$(openssl rand -hex 16)" ;;
-      # OpenSearch는 대문자, 소문자, 숫자, 특수문자가 모두 없으면 시작하지 않음
-      OPENSEARCH_ADMIN_PASSWORD) echo "$var=Aa1!$(openssl rand -hex 32)" ;;
-      OBS_ALERT_WEBHOOK_URL) echo "$var=https://hooks.slack.com/hook" ;;
-      *) echo "$var=$(openssl rand -hex 32)" ;;
-    esac
-  done < <(yq '.secrets[].keys[] | .env // ""' secrets.schema.yaml | grep .) >"$tmp/.env"
-  chmod 600 "$tmp/.env"
-  # 서버 인증서는 비밀값과 따로 발급함
-  local/secrets.sh files --env "$tmp/.env" --out "$1" >/dev/null &&
+  random_env | sed 's|^OBS_ALERT_WEBHOOK_URL=.*|OBS_ALERT_WEBHOOK_URL=https://hooks.slack.com/hook|' >"$tmp/.env" &&
+    chmod 600 "$tmp/.env" &&
+    # 서버 인증서는 비밀값과 따로 발급함
+    local/secrets.sh files --env "$tmp/.env" --out "$1" >/dev/null &&
     compose/tls/certs.sh issue "$1" >/dev/null &&
     compose/proxy/cert.sh issue "$1" webhook.localhost >/dev/null
-}
-
-# botrecord-emit을 만들고 예제 실행을 $tmp/run.json에 둠
-prepare_emit() {
-  mkdir "$tmp/emit" || return 1
-  (
-    cd "$tmp/emit" && go mod init emit && go get "$emit_module/cmd/botrecord-emit@$emit_version" &&
-      CGO_ENABLED=0 GOOS=linux go build -o botrecord-emit "$emit_module/cmd/botrecord-emit"
-  ) >"$tmp/go.log" 2>&1 || { cat "$tmp/go.log"; return 1; }
-  # 예제의 시각을 지금으로 옮김. 그대로 두면 보관 기간이 지난 뒤에 지워짐
-  python3 - "$(cd "$tmp/emit" && go list -m -f '{{.Dir}}' "$emit_module")/cmd/botrecord-emit/testdata/run.json" >"$tmp/run.json" <<'PY'
-import datetime
-import json
-import sys
-
-fmt = "%Y-%m-%dT%H:%M:%SZ"
-with open(sys.argv[1], encoding="utf-8") as f:
-    run = json.load(f)
-shift = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) - datetime.datetime.strptime(run["end"], fmt)
-for item in (run, *run["steps"]):
-    for key in ("start", "end"):
-        item[key] = (datetime.datetime.strptime(item[key], fmt) + shift).strftime(fmt)
-json.dump(run, sys.stdout)
-PY
 }
 
 # 평문 http는 루프백에만 보낼 수 있어 Collector와 같은 네트워크 공간에서 실행. trace ID를 출력
 emit() {
   local trace
   docker run --rm -i --network "container:$(dc ps -q otel-collector)" -v "$tmp/emit/botrecord-emit:/emit:ro" "$busybox" \
-    /emit -endpoint http://127.0.0.1:4318/v1/traces -service "$project" <"$tmp/run.json" >"$tmp/emitted" || return 1
+    /emit -endpoint http://127.0.0.1:4318/v1/traces -service "$project" <"$tmp/emit/run.json" >"$tmp/emitted" || return 1
   trace=$(sed -n 's/.*trace_id=\([0-9a-f]*\).*/\1/p' "$tmp/emitted")
   [ -n "$trace" ] && echo "$trace"
 }

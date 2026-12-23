@@ -80,7 +80,7 @@ YAML
     compose/obs/otel-collector.yaml >"$tmp/stub-collector.yaml"
   printf 'configs: {otel-collector-config: {file: %s}}\n' "$tmp/stub-collector.yaml" >"$tmp/stub.yaml"
 
-  prepare_emit
+  build_example_run "$tmp/emit" linux
 }
 
 healthy() {

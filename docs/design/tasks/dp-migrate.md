@@ -619,7 +619,7 @@ go run ./tools/values-diff
 클러스터와 레지스트리가 필요한 것
 
 - Argo CD의 `PreSync` 대응과 실패 뒤 재시도. 문서로만 확인하고 적용해 보지 못함
-- CNPG가 띄운 Postgres에 마이그레이션 Job이 붙는 것과 `runtime-pg-app` Secret의 키. kind 테스트의 Postgres는 Compose와 같은 시작 스크립트로 띄운 것이고 `Cluster` 정의와는 이름만 대조함. kind 스모크(#5)에서 확인
+- CNPG가 띄운 Postgres에 마이그레이션 Job이 붙는 것과 `runtime-pg-app` Secret의 키. kind 테스트의 Postgres는 Compose와 같은 시작 스크립트로 띄운 것이고 `Cluster` 정의와는 이름만 대조함. kind 스모크(#5)는 서비스를 켜지 않아 Job이 없음. 서비스를 더하는 bot-loop/bot-runtime#30에서 확인
 - 이미지 발행 워크플로. `main`에 병합된 뒤 처음 돎. [미확인] 이 조직에서 `GITHUB_TOKEN`의 `packages: write`만으로 새 GHCR 패키지가 만들어지는지
 
 운영에서 정할 것

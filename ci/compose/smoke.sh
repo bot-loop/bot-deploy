@@ -89,7 +89,7 @@ every_service_comes_back_after_kill() {
   return "$rc"
 }
 
-make_secrets "$tmp/secrets" && prepare_emit || exit 1
+make_secrets "$tmp/secrets" && build_example_run "$tmp/emit" linux || exit 1
 ran=0 failed=0
 run() {
   local start=$SECONDS
