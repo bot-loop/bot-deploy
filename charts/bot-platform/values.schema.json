@@ -708,6 +708,15 @@
                   "$ref": "#/definitions/emptyPlaintext"
                 }
               }
+            },
+            "eventUpload": {
+              "$ref": "#/definitions/s3Upload"
+            },
+            "mediaUpload": {
+              "$ref": "#/definitions/s3Upload"
+            },
+            "batchExport": {
+              "$ref": "#/definitions/s3Upload"
             }
           }
         }
@@ -1130,6 +1139,27 @@
         "null"
       ],
       "maxLength": 0
+    },
+    "s3Upload": {
+      "type": "object",
+      "properties": {
+        "accessKeyId": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "#/definitions/emptyPlaintext"
+            }
+          }
+        },
+        "secretAccessKey": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "#/definitions/emptyPlaintext"
+            }
+          }
+        }
+      }
     },
     "pgCluster": {
       "type": "object",
