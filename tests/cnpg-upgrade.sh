@@ -105,12 +105,22 @@ comparison_reports_rows_and_extensions() {
 upgrade_stops_without_recent_backup() {
   local stub="$tmp/stub" now
   mkdir -p "$stub/bin"
+  # STUB_FAIL: 실패시킬 「DB SQL」의 글롭. 없으면 모두 실패
   cat >"$stub/bin/kubectl" <<'SH'
-#!/bin/sh
+#!/usr/bin/env bash
 shift 2
 case "$1 $2" in
   "get cluster" | "get objectstore" | "get pods") cat "$STUB/$2.json" ;;
   "get jobs") echo '{"items": []}' ;;
+  "exec -i")
+    echo "$*" >>"$STUB/calls"
+    db=${*: -1} sql=$(cat)
+    [[ "$db $sql" != ${STUB_FAIL-*} ]] || exit 3
+    case "$sql" in
+      *server_version_num*) echo 'server|17|17.12' ;;
+      *pg_database*) printf '%s\n' langfuse postgres runtime ;;
+      *relkind*) echo "rows|$db|public.items|1" ;;
+    esac ;;
   *) echo "$*" >>"$STUB/calls"; exit 1 ;;
 esac
 SH
@@ -148,6 +158,39 @@ SH
   attempt '준비된 상태가 아님' "$major" '.status.readyInstances = 2' || return 1
   attempt '메이저는 내릴 수 없음' "${minor/:17./:16.}" . || return 1
   attempt '이미지' "${minor%@*}" . || return 1
+}
+
+# DB는 이름순으로 기록함. 마지막이 아닌 DB의 실패도 이미지 변경과 대조를 막아야 함.
+# 가짜 kubectl과 정상 상태의 클러스터는 앞 단계의 것
+incomplete_record_stops_upgrade() {
+  local stub="$tmp/stub" fail
+  image=$minor yq -i -p=json -o=json '.spec.imageName = strenv(image) | .status.readyInstances = 3 |
+    .status.conditions[0].status = "True"' "$stub/cluster.json" || return 1
+
+  # run_with <실패시킬 「DB SQL」의 글롭> <인자...>
+  run_with() {
+    local fail=$1
+    shift
+    : >"$stub/calls"
+    STUB_FAIL=$fail STUB=$stub PATH="$stub/bin:$PATH" docs/runbooks/postgres-upgrade.sh "$@"
+  }
+  rm -f "$stub/record"
+  run_with none start "$pg" "$first" "$stub/record" >"$tmp/out" 2>&1
+  grep -q '^patch cluster' "$stub/calls" || { echo "기록이 온전한데 이미지를 바꾸지 않음"; cat "$tmp/out"; return 1; }
+  sed "s#^image|.*#image|$minor|$minor#" "$stub/record" >"$stub/finish"
+  run_with none finish "$pg" "$stub/finish" >"$tmp/out" 2>&1 && grep -q '표 3개, 3행' "$tmp/out" ||
+    { echo "기록이 온전한데 대조하지 못함"; cat "$tmp/out"; return 1; }
+
+  for fail in 'postgres *server_version_num*' 'postgres *pg_database*' \
+    'langfuse *relkind*' 'postgres *relkind*' 'runtime *relkind*'; do
+    rm -f "$stub/record"
+    refused '전 상태를 기록하지 못함' run_with "$fail" start "$pg" "$first" "$stub/record" || return 1
+    ! grep -q '^patch' "$stub/calls" || { echo "$fail: 불완전한 기록으로 이미지를 바꿈"; return 1; }
+    [ ! -e "$stub/record" ] || { echo "$fail: 불완전한 기록 파일이 남음"; return 1; }
+  done
+  for fail in 'langfuse *relkind*' 'postgres *relkind*' 'runtime *relkind*'; do
+    refused '후 상태를 기록하지 못해' run_with "$fail" finish "$pg" "$stub/finish" || return 1
+  done
 }
 
 # --- kind 리허설
@@ -207,7 +250,9 @@ create_cluster() {
   k wait "cluster/$pg" --for=condition=ContinuousArchiving --timeout=180s || return 1
   sql "$pg" "SET ROLE $db; CREATE TABLE items (id bigserial PRIMARY KEY, note text);
     INSERT INTO items (note) SELECT 'row ' || i FROM generate_series(1, 20000) i;
-    CREATE TABLE commits (id text PRIMARY KEY)" || return 1
+    CREATE TABLE commits (id text PRIMARY KEY);
+    CREATE MATERIALIZED VIEW filled AS SELECT id FROM items;
+    CREATE MATERIALIZED VIEW unfilled AS SELECT id FROM items WITH NO DATA" || return 1
   start_writer
 }
 
@@ -337,7 +382,9 @@ logical_replication_moves_to_new_major() {
     "SELECT bool_and(replay_lsn >= '$lsn') FROM pg_stat_replication WHERE application_name = 'next'" || return 1
   sql "$pg" "SELECT format('SELECT setval(%L, %s);', format('%I.%I', schemaname, sequencename), last_value)
     FROM pg_sequences WHERE last_value IS NOT NULL" >"$tmp/sequences" || return 1
-  sql "$pg-next" "$(cat "$tmp/sequences")" >/dev/null || return 1
+  sql "$pg" "SELECT format('REFRESH MATERIALIZED VIEW %s;', oid::regclass)
+    FROM pg_class WHERE relkind = 'm' AND relispopulated ORDER BY oid" >"$tmp/views" || return 1
+  sql "$pg-next" "$(cat "$tmp/sequences" "$tmp/views")" >/dev/null || return 1
   upgrade record "$pg" >"$tmp/origin" && upgrade record "$pg-next" >"$tmp/next" &&
     upgrade compare "$tmp/origin" "$tmp/next" || return 1
   write_to "$pg-next" switched || return 1
@@ -388,6 +435,8 @@ in_place_major_keeps_rows_and_updates_extensions() {
   wait "$sampler" 2>/dev/null
   [ "$rc" = 0 ] && write_to "$pg" after && stop_writes || return 1
   verify_commits "$pg" before && verify_commits "$pg" after || return 1
+  grep -q '^rows|runtime|public.filled|20000$' "$tmp/major.after" || { echo "구체화 뷰를 세지 않음"; return 1; }
+  ! grep -q '|public.unfilled|' "$tmp/major.after" || { echo "채우지 않은 구체화 뷰를 셈"; return 1; }
   grep -q '|pgaudit|18' "$tmp/major.after" || { echo "pgaudit이 새 버전이 아님"; return 1; }
   awk -v t="$began" '
     $2 == "down" { fell = 1; next }
@@ -455,6 +504,7 @@ step() {
 step archive_folder_follows_major
 step comparison_reports_rows_and_extensions
 step upgrade_stops_without_recent_backup
+step incomplete_record_stops_upgrade
 if [ "$mode" = render ]; then
   echo "${run}개 실행, 0개 실패. 클러스터 테스트는 돌리지 않음(render)"
   exit 0

@@ -40,7 +40,7 @@ get() { k get cluster "$1" -o json | yq -p=json -oy "$2"; }
 # sql <클러스터> <DB>: 표준 입력의 SQL을 주 서버에서 superuser로 실행
 sql() {
   local primary
-  primary=$(get "$1" .status.currentPrimary)
+  primary=$(get "$1" .status.currentPrimary) || return 1
   k exec -i "$primary" -c postgres -- psql -qXAt -v ON_ERROR_STOP=1 -d "$2"
 }
 
@@ -111,19 +111,21 @@ check_backup() {
   echo "백업 확인 ${server}: ${age}초 전"
 }
 
+# 명령 치환 안에서는 set -e가 꺼지므로 실패를 하나씩 돌려줌. 빠진 DB가 있는 기록으로는 대조할 수 없음.
+# 채우지 않은 구체화 뷰(WITH NO DATA)는 읽을 수 없고 행도 없어 세지 않음
 record() {
   local dbs db
-  sql "$1" postgres <<'SQL'
+  sql "$1" postgres <<'SQL' || return 1
 SELECT 'server', current_setting('server_version_num')::int / 10000, split_part(current_setting('server_version'), ' ', 1);
 SQL
-  dbs=$(sql "$1" postgres <<<"SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate ORDER BY 1")
+  dbs=$(sql "$1" postgres <<<"SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate ORDER BY 1") || return 1
   for db in $dbs; do
-    sql "$1" "$db" <<'SQL'
+    sql "$1" "$db" <<'SQL' || return 1
 SELECT 'ext', current_database(), extname, extversion, coalesce(default_version, '이미지에 없음')
 FROM pg_extension LEFT JOIN pg_available_extensions ON name = extname ORDER BY extname;
 SELECT format('SELECT ''rows'', current_database(), %L, count(*) FROM %I.%I', nspname || '.' || relname, nspname, relname)
 FROM pg_class c JOIN pg_namespace n ON n.oid = relnamespace
-WHERE relkind IN ('r', 'm') AND nspname NOT IN ('pg_catalog', 'information_schema') AND relpersistence <> 't'
+WHERE relkind IN ('r', 'm') AND relispopulated AND nspname NOT IN ('pg_catalog', 'information_schema') AND relpersistence <> 't'
 ORDER BY nspname, relname \gexec
 SQL
   done
@@ -187,7 +189,7 @@ start() {
   settled "$cluster" "$from" || die "중단: ${cluster}의 모든 인스턴스가 준비된 상태가 아님"
   check_backup "$cluster"
 
-  before=$(record "$cluster")
+  before=$(record "$cluster") || die "중단: ${cluster}의 전 상태를 기록하지 못함. 이미지는 바꾸지 않음"
   if [ "$new" -gt "$old" ]; then
     target=$(sql "$cluster" postgres \
       <<<"SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') || '+00:00'")
@@ -223,7 +225,7 @@ SQL
     k exec "$(get "$cluster" .status.currentPrimary)" -c postgres -- \
       vacuumdb --all --analyze-in-stages --missing-stats-only --quiet
   fi
-  after=$(record "$cluster")
+  after=$(record "$cluster") || die "중단: ${cluster}의 후 상태를 기록하지 못해 대조하지 않음. 원인을 고친 뒤 finish를 다시 실행"
   printf '%s\n' "$after" >"$file.after"
   compare "$file" "$file.after"
 }

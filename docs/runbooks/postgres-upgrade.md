@@ -30,6 +30,9 @@
 | WAL 아카이브 | `ContinuousArchiving`이 `True` |
 | 인스턴스 | 모두 준비되고 지금 이미지로 떠 있음 |
 | 버전 | 같은 메이저이거나 더 높은 메이저 |
+| 전 상태 기록 | 모든 DB의 표와 확장을 읽음. 한 DB라도 실패하면 멈춤 |
+
+행 수는 표와 구체화 뷰를 셈. 채우지 않은 구체화 뷰(`WITH NO DATA`)는 읽으면 오류가 나고 행도 없어 빼며, 전에 채워져 있던 것이 비면 「없어진 표」로 실패함.
 
 ## 마이너
 
@@ -53,7 +56,7 @@ docs/runbooks/postgres-upgrade.sh finish langfuse-pg langfuse-pg.record
 | 리허설의 쓰기 중단 | 87초. 새 주 서버 접속까지 45초, 첫 동기 대기까지 65초 | 3초 |
 | 되돌리기 | 새 버전이 쓰기 시작하면 직전 백업에서 복구 | 전환하기 전까지는 옛 클러스터가 그대로 |
 | 디스크 | 지금 볼륨 안에서 | 한 벌 더 |
-| 옮기지 않는 것 | 없음 | DDL, 시퀀스 값, 큰 객체, 로그인 역할과 `GRANT`, 앱 비밀번호 |
+| 옮기지 않는 것 | 없음 | DDL, 시퀀스 값, 구체화 뷰의 내용, 큰 객체, 로그인 역할과 `GRANT`, 앱 비밀번호 |
 | 전환 뒤 | 이름과 접속 정보가 그대로 | 클러스터 이름이 `<클러스터>-next`가 되어 접속 대상, 인증서, 백업 예약, 네트워크 정책을 함께 바꿔야 함 |
 
 첫 대기를 기다리는 이유: 동기 복제가 `dataDurability: required`라 대기가 하나도 없으면 커밋이 끝나지 않음. CNPG는 메이저를 올린 뒤 대기의 볼륨을 지우고 새로 복제함.
@@ -170,16 +173,18 @@ docs/runbooks/postgres-upgrade.sh record runtime-pg-restore
    psql_on <주 서버 파드> <<<"SELECT replay_lsn >= '$LSN' FROM pg_stat_replication WHERE application_name = 'next'"
    ```
 
-4. 시퀀스를 옮기고 전후를 대조
+4. 시퀀스를 옮기고 구체화 뷰를 채운 뒤 전후를 대조
 
    ```sh
    psql_on <주 서버 파드> <<'SQL' | psql_on runtime-pg-next-1
    SELECT format('SELECT setval(%L, %s);', format('%I.%I', schemaname, sequencename), last_value)
-   FROM pg_sequences WHERE last_value IS NOT NULL
+   FROM pg_sequences WHERE last_value IS NOT NULL;
+   SELECT format('REFRESH MATERIALIZED VIEW %s;', oid::regclass)
+   FROM pg_class WHERE relkind = 'm' AND relispopulated ORDER BY oid;
    SQL
-   docs/runbooks/postgres-upgrade.sh record runtime-pg >origin.record
-   docs/runbooks/postgres-upgrade.sh record runtime-pg-next >next.record
-   docs/runbooks/postgres-upgrade.sh compare origin.record next.record
+   docs/runbooks/postgres-upgrade.sh record runtime-pg >origin.record &&
+     docs/runbooks/postgres-upgrade.sh record runtime-pg-next >next.record &&
+     docs/runbooks/postgres-upgrade.sh compare origin.record next.record
    ```
 
 5. [서비스 역할](../design/roles.md)을 새 클러스터에 만들고 권한을 다시 줌. 차트의 `DatabaseRole`은 `runtime-pg`를 가리키므로 `runtime-pg-next`로 바꾼 것을 따로 적용하고, 권한은 `bot-migrate up`을 새 클러스터에 실행해 줌. 역할을 옮기는 이 단계는 리허설하지 않음
