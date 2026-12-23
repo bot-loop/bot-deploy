@@ -34,7 +34,8 @@
 | 파일 | 서비스 | `dp.compose.impl`이 하는 일 | 이후 소유 |
 |---|---|---|---|
 | `compose/compose.yaml` | 없음 | `name`, `include`, `networks`만 | #14 |
-| `compose/postgres.yaml` | `runtime-pg`, `ontology-pg`, `temporal-pg`, `langfuse-pg` | 구현 | #28 |
+| `compose/postgres.yaml` | `runtime-pg`, `ontology-pg`, `temporal-pg`, `langfuse-pg`. #28이 `<이름>-pg-backup` 넷, `backup-relay`, `pgbackrest-files`를 더함 | 구현 | #28 |
+| `compose/postgres/pair.yaml` | `postgres-peer`. 서버 2대 구성에서만 `-f`로 더함 | #28이 만듦 | #28 |
 | `compose/data.yaml` | `temporal-schema`, `temporal`, `temporal-ui`, `opensearch` | 구현 | #32, #33, #34 |
 | `compose/services.yaml` | `secrets-owner`, `pgbouncer` | 구현 | #14. 봇 서비스가 여기에 들어감 |
 | `compose/obs.yaml` | `otel-collector`, `langfuse-web`, `langfuse-worker`, `clickhouse`, `clickhouse-keeper`, `valkey`, `seaweedfs`, `obs-daily`, 일회성 `otel-probe`, `langfuse-buckets`([관측 구성](../obs.md)) | main에 있으면 아래 규칙에 맞게 고침, 없으면 빈 파일 | #13 |
@@ -69,6 +70,8 @@ networks:
   data: *internal
   app: *internal
   edge: {}
+  # backup-relay가 원격 백업 저장소로 나가는 길
+  backup: {}
   # 바깥 경로가 있는 egress에는 egress-* 프록시만 붙음. 봇 서비스는 자기 프록시의 네트워크 하나에만 붙음
   egress: {}
   egress-gateway: *internal
@@ -85,6 +88,8 @@ networks:
 | `data` | 없음(`internal`) | Postgres 넷, `pgbouncer`, `temporal`, `temporal-schema`, ClickHouse, Keeper, Valkey, SeaweedFS |
 | `app` | 없음(`internal`) | `pgbouncer`, `temporal`, `temporal-ui`, `opensearch`, `otel-collector`, Langfuse, 봇 서비스, `proxy` |
 | `edge` | 있음 | `proxy`만 |
+| `backup` | 있음 | `backup-relay`만. 원격 백업 저장소로 나가는 길 |
+| `replication` | 있음 | `postgres-peer`만. 서버 2대 구성(`compose/postgres/pair.yaml`)에만 있음 |
 | `egress` | 있음 | `egress-*` 프록시만 |
 | `egress-<구성요소>` 다섯 | 없음(`internal`) | 그 프록시와 그 구성요소의 봇 서비스. `egress-obs`는 `obs-daily` |
 
@@ -94,7 +99,7 @@ networks:
 
 ### 포트
 
-- 포트를 여는 서비스는 `proxy` 하나. 호스트 주소는 `PROXY_BIND_ADDRESS`이고 루프백이나 사설 대역만 허용. 주소를 생략하거나 `0.0.0.0`, `::`이면 거부
+- 포트를 여는 서비스는 `proxy` 하나. 서버 2대 구성에서는 `postgres-peer`가 `PG_REPLICATION_ADDRESS`의 15432~15435를 더 엶. 호스트 주소는 `PROXY_BIND_ADDRESS`이고 루프백이나 사설 대역만 허용. 주소를 생략하거나 `0.0.0.0`, `::`이면 거부
 - 디버깅은 `docker compose exec`로 함. 로컬에서도 다른 서비스의 포트를 열지 않음
 - Docker가 연 포트는 ufw 규칙보다 먼저 처리됨([Docker 문서](https://docs.docker.com/engine/network/packet-filtering-firewalls/)). 서버 방화벽만 믿지 않고 바인딩 주소로 막음
 - Langfuse와 Temporal UI는 OIDC 설정이 들어오기 전에는 프록시 경로를 만들지 않음. 경로를 여는 PR과 SSO를 켜는 PR이 같아야 함
@@ -112,7 +117,7 @@ networks:
 | 1000 | `temporal-pg-app`, `temporal-internode-tls`, `temporal-frontend-tls`, `temporal-web-tls`, `temporal-web-oidc`, `opensearch-admin` |
 | 1001 | `langfuse-app`, `langfuse-pg-app`, `langfuse-redis-auth`, `langfuse-clickhouse`, `langfuse-s3`, `langfuse-oidc` |
 | 101 | `edge-tls`(#11이 만드는 프록시 인증서) |
-| 바꾸지 않음 | `runtime-pg-app`, `ontology-pg-app`, `*-pg-server-tls`. root로 시작하는 컨테이너만 읽음 |
+| 바꾸지 않음 | `runtime-pg-app`, `ontology-pg-app`, `*-pg-server-tls`, `postgres-replication`, `postgres-backup-cipher`, `postgres-backup-s3`. root로 시작하는 컨테이너만 읽음 |
 
 - uid는 이미지 설정에서 읽은 값(Temporal·OpenSearch 1000, Langfuse 1001). 이미지를 올릴 때 다시 확인
 - 비밀값을 환경 변수로만 받는 이미지는 시작 명령에서 파일을 읽어 `export`한 뒤 `exec`. 그 변수는 `environment`에 빈 값으로 적음. 값은 `docker inspect`에 남지 않고 #15는 키 집합을 볼 수 있음
@@ -132,6 +137,8 @@ networks:
 - `stop_signal: SIGINT`(빠른 종료). 이 이미지에는 종료 신호 설정이 없어 Docker 기본값 SIGTERM이 가고 모든 접속이 끊길 때까지 기다림([PostgreSQL 문서](https://www.postgresql.org/docs/18/server-shutdown.html))
 - 빈 데이터 디렉터리 보호: `PG_INIT=deny`면 초기화를 거부. 디스크 마운트가 빠진 채 재부팅했을 때 빈 DB로 서비스가 시작되는 일을 막음. 데이터만 비고 WAL이 남아 있으면 `allow`여도 거부(둘 다 시제품 확인)
 - 초기화는 `pgdata.init`에서 끝낸 뒤 `pgdata`로 이름을 바꿈. 중간에 죽으면 다음 시작 때 지우고 처음부터 다시 함
+- `PG_INIT`은 빈 볼륨에만 쓰임. `allow`는 새 DB, `standby`는 상대 서버에서 복제, `restore`는 백업에서 복구, `deny`는 거부
+- `pg_hba.conf`는 시작할 때마다 진입 스크립트가 다시 씀. 손으로 고친 내용은 남지 않음
 - 비밀번호 파일을 바꿔도 이미 만든 역할의 비밀번호는 바뀌지 않음. 역할 관리는 #24
 
 ### Temporal
@@ -225,9 +232,10 @@ PG_INIT=allow docker compose --env-file env/company.env --env-file env/company.p
 | `LANGFUSE_RETENTION_DAYS` | `90` | `7` | #13 |
 | `EGRESS_PROXY_URL` | 빈 값 | `none` | #10 |
 | `EGRESS_NO_PROXY` | 빈 값 | `none` | #10 |
-| `POSTGRES_BACKUP_ENDPOINT_URL` | 빈 값 | `http://seaweedfs:8333` | #28 |
+| `POSTGRES_BACKUP_ENDPOINT_URL` | 빈 값 | `none` | #28 |
 | `POSTGRES_BACKUP_BUCKET` | 빈 값 | `postgres-backup` | #28 |
 | `POSTGRES_BACKUP_RETENTION_DAYS` | `35` | `7` | #28 |
+| `POSTGRES_BACKUP_DATA` | 빈 값 | `postgres-backup-data` | #28 |
 | `OTEL_COLLECTOR_CPUS`, `OTEL_COLLECTOR_MEMORY` | `1`, `512M` | `0.5`, `384M` | #13 |
 | `LANGFUSE_WEB_CPUS`, `LANGFUSE_WEB_MEMORY` | `2`, `2560M` | `1`, `1G` | #13 |
 | `LANGFUSE_WORKER_CPUS`, `LANGFUSE_WORKER_MEMORY` | `2`, `2560M` | `1`, `1G` | #13 |
@@ -239,6 +247,10 @@ PG_INIT=allow docker compose --env-file env/company.env --env-file env/company.p
 
 - `*_DATA`와 `*_WAL`은 볼륨 이름이나 절대 경로. 로컬은 이름 있는 볼륨, 사내는 데이터 디스크와 WAL 디스크의 경로(예: `/srv/bot-platform/wal/runtime-pg`). 짧은 문법 `${키:?}:<컨테이너 경로>`로 적으면 두 형식을 모두 받음(시제품 확인)
 - `EGRESS_PROXY_URL=none`은 직접 연결, `EGRESS_NO_PROXY=none`은 추가 예외 없음. 빈 값을 채우지 않은 값과 구분하려고 둠
+- `POSTGRES_BACKUP_ENDPOINT_URL=none`은 원격 저장소 없음. 처음에 정한 `http://seaweedfs:8333`은 같은 기기라 지키는 것이 없고 SeaweedFS가 없으면 `up --wait`가 실패해 바꿈. `check`는 `none`을 거부
+- `POSTGRES_BACKUP_DATA`는 데이터와 다른 디스크의 경로. 네 클러스터가 함께 씀
+- 서버 2대 구성의 `PG_PEER_ADDRESS`, `PG_PEER_SOURCE`, `PG_REPLICATION_ADDRESS`는 `pair.yaml`을 더할 때만 읽으므로 두 env에 두지 않고 `env/company.private.env`에 적음
+- 아래 합계에는 값이 같아 env에 없는 상한이 빠져 있음: `<이름>-pg-backup` 128M × 4, `backup-relay` 64M
 - 메모리 합계는 local 9,408MiB, company 26.75GiB. 상한은 local 10GiB(맥 VM), company 36GiB(48GiB에서 에이전트 8, 운영체제 2, 봇 서비스 2를 뺀 값)
 - 숫자는 `infra-sizing.md`의 1단계와 2단계 최소 열을 나눈 추정값. CPU 상한의 합계는 코어 수를 넘으며 예약이 아닌 최대치임
 
@@ -304,126 +316,22 @@ healthcheck:
   test: [CMD, /probe/ld.so, --library-path, /probe, /probe/busybox, wget, -q, -O, /dev/null, "http://127.0.0.1:13133/"]
 ```
 
-### `compose/postgres.yaml`
+### `compose/postgres.yaml`과 `compose/postgres/`
 
-`runtime-pg` 하나만 적음. 나머지 셋은 이름만 다르고 `temporal-pg`의 `PG_DATABASES`는 `temporal temporal_visibility`. 라벨 값은 따옴표로 감쌈. 숫자로 읽히는 해시(`1e1234567890`)가 다른 문자열로 바뀌는 것을 막음
+Postgres 넷은 이름과 자원만 다르고 `temporal-pg`의 `PG_DATABASES`는 `temporal temporal_visibility`. 라벨 값은 따옴표로 감쌈. 숫자로 읽히는 해시(`1e1234567890`)가 다른 문자열로 바뀌는 것을 막음
 
-```yaml
-x-logging: &logging
-  driver: json-file
-  options: {max-size: 10m, max-file: "5"}
+| 파일 | 내용 |
+|---|---|
+| `entrypoint.sh` | 볼륨 소유자, 첫 데이터(`PG_INIT`), `pg_hba.conf`, 인증서 사본, 공통 시작 인자(TLS, WAL 보관, pgAudit) |
+| `ops.sh` | 백업 컨테이너의 `pg-ops`. heartbeat, 경보, 백업, 동기 복제 켜고 끄기, 승격 |
+| `lib.sh` | 위 둘이 함께 읽음. pgBackRest 설정을 tmpfs에 만듦 |
+| `backup-relay.sh`, `backup-relay.cfg` | 원격 저장소로 가는 중계기 |
+| `pair.yaml`, `peer.cfg` | 서버 2대 구성 |
 
-x-postgres: &postgres
-  image: ghcr.io/cloudnative-pg/postgresql:18.7-202612210809-standard-trixie@sha256:098d55e73d851849dc7eb0cc4d7f2c93c33c57696bcccccedbde746641e21b54
-  user: root
-  entrypoint: [/usr/local/bin/bot-postgres]
-  restart: unless-stopped
-  stop_signal: SIGINT
-  stop_grace_period: 2m
-  shm_size: 256m
-  cap_drop: [ALL]
-  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
-  security_opt: ["no-new-privileges:true"]
-  logging: *logging
-
-services:
-  runtime-pg:
-    <<: *postgres
-    labels: {bot-platform.config: "9ff537dd839e"}
-    environment:
-      PG_ROLE: runtime
-      PG_DATABASES: runtime
-      PG_INIT: ${PG_INIT:?}
-    command:
-      - -clisten_addresses=*
-      - -cmax_connections=100
-      - -cshared_buffers=${RUNTIME_PG_SHARED_BUFFERS:?}
-      - -cshared_preload_libraries=pg_stat_statements,pgaudit
-    configs: [{source: postgres-entrypoint, target: /usr/local/bin/bot-postgres}]
-    secrets: [{source: runtime-pg-app-password, target: pg-app-password}]
-    volumes:
-      - ${RUNTIME_PG_DATA:?}:/var/lib/postgresql/data
-      - ${RUNTIME_PG_WAL:?}:/var/lib/postgresql/wal
-    networks:
-      data: {aliases: [runtime-pg-rw]}
-    healthcheck:
-      test: [CMD, pg_isready, -q, -h, 127.0.0.1, -U, runtime, -d, runtime]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-      start_period: 60s
-    deploy:
-      resources:
-        limits: {cpus: "${RUNTIME_PG_CPUS:?}", memory: "${RUNTIME_PG_MEMORY:?}", pids: 512}
-```
-
-- 최상위 `configs.postgres-entrypoint.file`은 `postgres/entrypoint.sh`, `secrets.<이름>-pg-app-password.file`은 `${BOT_SECRETS_DIR:?}/<이름>-pg-app/password`, `volumes`에는 볼륨 8개
-- Postgres 진입점은 `max_connections` 100을 받음. `runtime`과 `ontology`는 PgBouncer 풀 20과 10이 상한
-
-### `compose/postgres/entrypoint.sh`
-
-```sh
-#!/bin/sh
-# root로 시작해 볼륨 소유자를 맞추고 postgres로 내려감. 빈 볼륨이면 역할과 DB를 만듦
-# PG_ROLE, PG_DATABASES(공백 구분), PG_INIT(allow|deny). 비밀번호는 /run/secrets/pg-app-password
-set -eu
-
-root=/var/lib/postgresql
-data=$root/data/pgdata
-init=$root/data/pgdata.init
-wal=$root/wal/pg_wal
-sock=/var/run/postgresql
-
-die() {
-  echo "postgres: $*" >&2
-  exit 1
-}
-as_postgres() {
-  setpriv --reuid=postgres --regid=postgres --init-groups "$@"
-}
-
-chown postgres:postgres "$root/data" "$root/wal" "$sock"
-chmod 0700 "$root/data" "$root/wal"
-
-if [ ! -s "$data/PG_VERSION" ]; then
-  if [ -d "$init" ]; then
-    rm -rf "${init:?}" "${wal:?}"
-  fi
-  [ ! -e "$wal" ] || die "WAL 볼륨에 기록이 있는데 데이터 볼륨이 비어 있음. 디스크 마운트를 확인"
-  [ "$PG_INIT" = allow ] || die "데이터 볼륨이 비어 있음. 첫 설치면 PG_INIT=allow로 실행"
-  [ -s /run/secrets/pg-app-password ] || die "비밀번호 파일이 비어 있음"
-
-  as_postgres mkdir "$init"
-  as_postgres initdb -D "$init" --waldir="$wal" --encoding=UTF8 --locale=C \
-    --auth-local=peer --auth-host=scram-sha-256
-  for db in $PG_DATABASES; do
-    echo "host $db $PG_ROLE samenet scram-sha-256"
-  done >>"$init/pg_hba.conf"
-
-  as_postgres pg_ctl -D "$init" -w -o "-c listen_addresses=" start
-  PG_APP_PASSWORD=$(cat /run/secrets/pg-app-password)
-  export PG_APP_PASSWORD
-  as_postgres psql -v ON_ERROR_STOP=1 -v role="$PG_ROLE" -d postgres <<'SQL'
-\getenv password PG_APP_PASSWORD
-CREATE ROLE :"role" LOGIN PASSWORD :'password';
-SQL
-  unset PG_APP_PASSWORD
-  for db in $PG_DATABASES; do
-    as_postgres psql -v ON_ERROR_STOP=1 -v role="$PG_ROLE" -v db="$db" -d postgres <<'SQL'
-CREATE DATABASE :"db" OWNER :"role";
-\connect :"db"
-CREATE EXTENSION pg_stat_statements;
-SQL
-  done
-  as_postgres pg_ctl -D "$init" -w -m fast stop
-  mv "$init" "$data"
-fi
-
-exec setpriv --reuid=postgres --regid=postgres --init-groups postgres -D "$data" "$@"
-```
-
-- 실행 권한 0755로 커밋. 바인드 마운트라 Compose의 `mode`가 무시되고 파일 권한이 그대로 쓰임
+- 실행하는 파일은 권한 0755로 커밋. 바인드 마운트라 Compose의 `mode`가 무시되고 파일 권한이 그대로 쓰임
 - 내려간 뒤 프로세스의 유효 권한은 0(`CapEff` 0, 시제품 확인)
+- Postgres 진입점은 `max_connections` 100을 받음. `runtime`과 `ontology`는 PgBouncer 풀 20과 10이 상한
+- 백업 방식과 경보는 [Postgres 구성](../postgres.md#compose의-pgbackrest), 서버 2대의 절차는 [수동 승격 런북](../../runbooks/postgres-manual-promote.md)
 
 ### `compose/services.yaml`
 
@@ -550,7 +458,7 @@ configs:
 ### 규칙 검사 `tests/compose.sh`
 
 - `tests/compose.sh`: 전체 테스트. 컨테이너와 네트워크를 쓰지 않고 `docker compose config --format json`의 결과를 검사
-- `tests/compose.sh check <env 파일>...`: 실제 배포에 줄 env 파일로 렌더링해 아래 규칙만 검사. 사내 배포 전에 실행
+- `tests/compose.sh check [--pair] <env 파일>...`: 실제 배포에 줄 env 파일로 렌더링해 아래 규칙만 검사. 사내 배포 전에 실행
 - 규칙을 어긴 곳마다 stderr에 `<서비스>: <문구>` 한 줄. 끝까지 검사한 뒤 하나라도 있으면 1로 끝남
 - 도구는 `docker compose`, `yq`(mikefarah v4), `python3`. bash 3.2에서 동작
 - `--profile '*'`로 렌더링. 주지 않으면 `profiles`가 붙은 서비스가 결과에서 빠져 규칙을 피함
@@ -571,10 +479,12 @@ configs:
 | 재시작 정책이 다르거나 아무도 기다리지 않는 일회성 서비스 | 규칙 검사 | `재시작 정책이 unless-stopped가 아님` | 같음 |
 | 환경 변수의 비밀값 | 규칙 검사 | `환경 변수에 비밀값: <키>`. 값은 출력하지 않음 | 같음 |
 | `cap_drop`·`no-new-privileges` 누락, `privileged`·`pid`·`ipc` 공유, `docker.sock`이나 그 상위 폴더 마운트, `use_api_socket` | 규칙 검사 | `cap_drop ALL 없음`, `no-new-privileges 없음`, `privileged·pid·ipc 공유 금지`, `docker.sock 마운트 금지` | 같음 |
-| 네트워크 규칙 위반 | 규칙 검사 | `네트워크를 지정하지 않음`, `edge 네트워크는 proxy만`, `네트워크 <이름>: internal 아님` | 같음 |
+| 네트워크 규칙 위반 | 규칙 검사 | `네트워크를 지정하지 않음`, `<edge, backup, replication> 네트워크는 <서비스>만`, `네트워크 <이름>: internal 아님` | 같음 |
 | 로그 회전 누락, 헬스 조건 없는 의존, 같은 데이터·WAL 볼륨(다른 Postgres와 같은 경로 포함) | 규칙 검사 | `로그 회전 없음`, `depends_on <이름>: 헬스 조건 없음`, `데이터·WAL 볼륨이 나뉘지 않음` | 같음 |
 | 라벨을 고치지 않은 설정 변경 | 규칙 검사 | `bot-platform.config 라벨이 설정 내용과 다름. 기대값 <12자리>` | 같음 |
 | 빈 데이터 볼륨, `PG_INIT=deny` | 진입 스크립트 | `데이터 볼륨이 비어 있음` | 컨테이너가 1로 끝나고 재시작을 반복. 기록하지 않음 |
+| 시점 복구 결과가 목표 시각과 다름 | 진입 스크립트 | `복구한 시각이 목표와 다름` | 컨테이너가 1로 끝남. 데이터를 쓰지 않음 |
+| 원격 저장소가 `none`인 배포 값 | `check` | `원격 백업 저장소 없음` | 1로 끝남 |
 | WAL만 남은 볼륨 | 진입 스크립트 | `WAL 볼륨에 기록이 있는데 데이터 볼륨이 비어 있음` | 같음 |
 | Temporal 스키마 실패 | Compose | `service "temporal-schema" didn't complete successfully` | `temporal`이 시작하지 않고 `up`이 1로 끝남 |
 | 상시 서비스 프로세스 종료 | Docker | 없음 | 자동 재시작. Postgres 프로세스를 SIGKILL로 끝낸 뒤 5초 안에 헬스 복귀(시제품 확인) |
@@ -594,13 +504,13 @@ configs:
 | 외부에 열린 포트 거부(주소) | 주소 검사 삭제 | `rejects_proxy_port_without_host_ip`, `rejects_proxy_port_on_any_address`, `rejects_proxy_port_on_public_address` |
 | 자원 상한 없는 서비스 거부 | 상한 검사 삭제 | `rejects_missing_cpus_limit`, `rejects_missing_memory_limit`, `rejects_missing_pids_limit` |
 | host 네트워크 금지 | `network_mode` 검사 삭제 | `rejects_host_network` |
-| 바깥 경로 차단 | `internal` 검사, `edge` 검사, 기본 네트워크 검사 삭제 | `rejects_external_network`, `rejects_edge`, `rejects_default_network` |
+| 바깥 경로 차단 | `internal` 검사, `edge`·`backup`·`replication`의 서비스 검사, 기본 네트워크 검사 삭제 | `rejects_external_network`, `rejects_edge`, `rejects_backup_network`, `rejects_replication_network`, `rejects_default_network` |
 | 컨테이너 권한 축소 | `cap_drop` 검사, `no-new-privileges` 검사, `privileged`·`pid`·`ipc` 검사, `docker.sock` 검사 삭제 | `rejects_missing_cap_drop`, `rejects_new_privileges`, `rejects_privileged`, `rejects_host_pid`, `rejects_host_ipc`, `rejects_docker_socket` |
 | 고정한 이미지만 허용 | 이미지 목록 대조, `build` 검사 삭제 | `rejects_unknown_image`, `rejects_build` |
 | 재시작 정책 | 정책 검사 삭제 | `rejects_restart`, `rejects_unwaited_one_shot` |
 | 로그 회전 | 드라이버 조건, 옵션 조건 삭제 | `rejects_other_log_driver`, `rejects_unrotated_logs` |
 | 환경 변수의 비밀값 거부 | 키 이름 검사 삭제 | `rejects_plain_secret` |
-| 데이터·WAL 볼륨 분리 | 두 출처 비교, 볼륨 누락 검사 삭제 | `rejects_shared_data_and_wal`, `check_command`, `rejects_missing_wal_volume` |
+| 데이터·WAL 볼륨 분리 | 두 출처 비교, 볼륨 누락 검사 삭제 | `rejects_shared_data_and_wal`, `rejects_backup_of_other_postgres`, `check_command`, `rejects_missing_wal_volume` |
 | `profiles`가 붙은 서비스 검사 | `--profile '*'` 삭제 | `rejects_profiled_port` |
 | 설정 변경 때 재생성 | 라벨 비교 삭제 | `rejects_stale_config_label` |
 | 헬스 조건 없는 의존 거부 | 조건 검사 삭제 | `rejects_started_dependency` |

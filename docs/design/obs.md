@@ -49,7 +49,7 @@
 | 휴대전화, 유선전화, 인터넷전화 | `010-1234-5678`, `+82 10-1234-5678`, `02-123-4567` |
 | 주민등록번호, 외국인등록번호 | `900101-1234567` |
 | 이메일, 카드번호 | `name@example.com`, `4111-1111-1111-1111` |
-| API 키와 토큰 | `sk-`, `ghp_`, `glpat-`, `AKIA`, JWT, `Bearer`, PEM 개인 키 |
+| API 키와 토큰 | `sk-`, `ghp_`, `github_pat_`, `glpat-`, `xoxb-`, `AKIA`, `AIza`, JWT, `Bearer`, PEM 개인 키 |
 | 이름이 `password`, `secret`, `api_key`, `authorization` 등인 속성 | 값 전체 |
 
 - 리소스, scope, span, 이벤트의 속성과 span 이름, 상태 메시지, 이벤트 이름을 봄. `redaction` 프로세서는 속성만 보므로 이름은 속성으로 옮겨 가린 뒤 되돌림
@@ -72,11 +72,11 @@
 | 보관 기간 | ClickHouse 테이블 다섯 개의 TTL을 보관 일수로 맞춤 | 바꾼 뒤에도 다름 |
 | 대시보드 | 정의 파일대로 위젯과 대시보드를 만들거나 고침 | API 오류 |
 | LLM 연결 | Langfuse에 저장된 공급사 연결을 셈 | 1개 이상 |
-| 개인정보 가림 | 가짜 전화번호, 주민등록번호, 이메일, 카드번호와 이름이 `password`, `secret`, `api_key`, `authorization`인 속성이 든 trace를 SDK 없이 Collector로 보내고 ClickHouse에서 읽음 | 원래 값이 남아 있음, 도착하지 않음, 내용이 비어 있음 |
+| 개인정보 가림 | 가짜 전화번호, 주민등록번호, 이메일, 카드번호, PEM 개인 키와 이름이 `password`, `secret`, `api_key`, `authorization`인 속성이 든 trace를 SDK 없이 Collector로 보내고 ClickHouse에서 읽음 | 원래 값이 남아 있음, 도착하지 않음, 내용이 비어 있음 |
 
 - CronJob 대신 계속 떠 있는 파드 하나. 설치 직후에 바로 돌고, 통과해야 준비 상태가 되고, Compose와 스크립트와 주기가 같음
 - 25시간 안에 통과한 적이 없으면 준비 상태에서 빠짐
-- 실패하면 `OBS_ALERT_WEBHOOK_URL`로 `{"text": "..."}`를 POST. 알림에는 개인정보 종류나 속성 이름과 trace ID만 적음. 값이 `none`이면 로그에만 남음
+- 실패하면 `OBS_ALERT_WEBHOOK_URL`로 `{"text": "..."}`를 POST. 알림에는 개인정보나 키의 종류, 속성 이름, trace ID만 적음. 값이 `none`이면 로그에만 남음
 - 알림은 프록시 `egress-obs`로만 나감. 웹훅 주소는 `https://`이고 호스트가 `egress-allow.yaml`의 `obs`에 있어야 함. 기본은 `hooks.slack.com`. 다른 호스트면 프록시가 거부하고 로그에 `알림 전송 실패`가 남음. 쿠버네티스는 `values-company.private.yaml`의 `egress.allow.obs`로 바꿈. Compose는 바꾸는 환경 변수가 없음
 - 확인용 trace는 환경 이름이 `canary`이고 확인 뒤 지움. 대시보드의 집계에서 빠짐
 - 손으로 한 번 돌리기: `kubectl exec deploy/bot-platform-obs-daily -- node /opt/obs/daily.mjs once`, Compose는 `docker compose ... run --rm obs-daily once`. 실패하면 종료 코드 1

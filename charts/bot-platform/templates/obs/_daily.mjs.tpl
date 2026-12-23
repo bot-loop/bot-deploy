@@ -170,8 +170,13 @@ function fakePersonalData() {
     email: `canary-${randomBytes(4).toString("hex")}@example.com`,
     card: `4000-0000-0000-${card}`,
     cardDigits: `400000000000${card}`,
+    // 개인 키 본문의 마지막 줄. JSON으로 저장되면 줄바꿈이 \n으로 바뀌므로 한 줄만 찾고, /가 \/로 바뀌지 않게 16진수로 둠
+    privateKey: randomBytes(32).toString("hex"),
   };
 }
+
+const pem = (lastLine) =>
+  ["-----BEGIN PRIVATE KEY-----", `MIIE${"A".repeat(60)}`, lastLine, "-----END PRIVATE KEY-----"].join("\n");
 
 // 값에는 가릴 형식이 없고 속성 이름 때문에 가려져야 하는 값. 이름마다 달라 알림에서 어느 이름이 샜는지 보임
 const SENSITIVE_NAMES = ["password", "secret", "api_key", "authorization"];
@@ -199,9 +204,10 @@ function canaryTrace(traceId, marker, fake, named) {
           endTimeUnixNano: String(now),
           attributes: attributes({
             "langfuse.environment": CANARY_ENVIRONMENT,
-            "langfuse.observation.input": JSON.stringify({ marker, text: `연락처\n${fake.phone}\n${fake.phoneDigits}` }),
+            "langfuse.observation.input": JSON.stringify({ marker, text: `연락처\n${fake.phone}\n${fake.phoneDigits}\n${pem(fake.privateKey)}` }),
             "langfuse.observation.output": `${marker} ${fake.email} ${fake.rrn} +82 ${fake.phoneNational}`,
             "langfuse.observation.metadata.contact": fake.phone,
+            "langfuse.observation.metadata.pem": pem(fake.privateKey),
             "canary.card": { intValue: fake.cardDigits },
             "canary.list": { arrayValue: { values: [{ stringValue: fake.card }] } },
             ...Object.fromEntries(Object.entries(named).map(([name, value]) => [`canary.${name}`, value])),

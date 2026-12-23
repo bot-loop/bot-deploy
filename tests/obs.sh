@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 
 CHART = "charts/bot-platform"
@@ -273,6 +274,7 @@ def endpoint_comes_from_values():
     check("endpoint: https://trace.example.com/otel" in out.stdout, "내보낼 곳이 바뀌지 않음")
 
 
+PEM = "\n".join(["-----BEGIN PRIVATE KEY-----", "a1" * 32, "a1" * 32, "a1+/" * 5 + "==", "-----END PRIVATE KEY-----"])
 # Collector는 RE2, 여기는 Python. 쓰는 문법이 겹치는 범위라 결과가 같음. 실제 Collector의 결과는 tests/obs-live.sh
 MASKED = {
     "휴대전화": ["010-1234-5678", "01012345678", "010 1234 5678", "010.1234.5678", "010)1234-5678", "+82 10-1234-5678",
@@ -282,9 +284,14 @@ MASKED = {
     "주민등록번호": ["900101-1234567", "9001011234567", "000101-3123456"],
     "이메일": ["hong.gildong@example.co.kr", r"\nfoo@example.com"],
     "카드번호": ["4111-1111-1111-1111", "4111111111111111", "5500 0000 0000 0004", "340000000000009"],
-    "키와 토큰": ["sk-" + "a1" * 12, "ghp_" + "a1" * 15, "glpat-" + "a1" * 10, "AKIA" + "A1" * 8,
-              "Bearer " + "a1" * 6, "eyJhbGciOi.eyJzdWIi.c2ln"],
+    "키와 토큰": ["sk-" + "a1" * 12, "ghp_" + "a1" * 15, "github_pat_" + "a1" * 15, "glpat-" + "a1" * 10,
+              "xoxb-" + "a1" * 8, "AKIA" + "A1" * 8, "AIza" + "a1" * 17, "Bearer " + "a1" * 6, "eyJhbGciOi.eyJzdWIi.c2ln"],
+    # 줄바꿈이 있는 원문, JSON 문자열 안에서 \n으로 적힌 것, 끝이 잘린 것
+    "PEM 개인 키": [PEM, json.dumps({"key": PEM}), json.dumps({"key": PEM.replace(" PRIVATE", " RSA PRIVATE")}),
+                PEM.split("-----END")[0]],
 }
+# 가린 뒤에 하나라도 남으면 안 되는 조각. a1, A1은 키와 토큰 표본의 본문이고 KEY는 PEM의 첫 줄과 끝 줄
+LEFTOVER = r"\d{4}|gildong|foo|[aA]1|eyJ|c2ln|KEY"
 KEPT = ["1766450123456789012", "1766450123456", "0.0234567891", "2026-12-23T05:46:30.123Z", "192.168.0.1", "v1.2.3",
         "PROJ-1", "a01012345678b9f0a01012345678b9f0", "task-implementation-of-something-long", "review-bot", "1234567890",
         "github.com/bot-loop/bot-deploy"]
@@ -296,8 +303,13 @@ KEPT_NAMES = ["gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "gen_ai
               "langfuse.observation.input", "langfuse.session.id", "service.name", "author", "redact.name", "redact.status"]
 
 
-def mask(text):
-    for pattern in compose_collector()["processors"]["redaction"]["blocked_values"]:
+def mask(text, without=""):
+    """without가 들어 있는 규칙은 빼고 가림"""
+    patterns = compose_collector()["processors"]["redaction"]["blocked_values"]
+    if without:
+        check(any(without in p for p in patterns), f"규칙이 없음: {without}")
+        patterns = [p for p in patterns if without not in p]
+    for pattern in patterns:
         text = re.sub(pattern, "****", text, flags=re.ASCII)
     return text
 
@@ -328,8 +340,9 @@ def redaction_masks_sensitive_names():
 def redaction_patterns_mask_personal_data():
     for kind, samples in MASKED.items():
         for sample in samples:
+            check(re.search(LEFTOVER, sample), f"{kind}: 가려지지 않아도 알 수 없는 표본: {sample}")
             left = mask(sample)
-            check("****" in left and not re.search(r"\d{4}|gildong|foo", left), f"{kind}: {sample} -> {left}")
+            check("****" in left and not re.search(LEFTOVER, left), f"{kind}: {sample} -> {left}")
 
 
 def redaction_patterns_keep_ordinary_values():
@@ -506,9 +519,11 @@ class Fake:
         self.ttl = {t: "" for t in ("events_full", "events_core", "observations", "traces", "scores")}
         self.ttl_works = True
         self.mask = True
+        self.mask_without = ""
         self.mask_names = True
         self.arrives = True
-        self.drop_content = False
+        # 저장되는 내용을 바꾸는 함수
+        self.rewrite = lambda stored: stored
         self.connections = 0
         self.ready = True
         self.webhook_status = 200
@@ -582,28 +597,29 @@ class Fake:
         trace = urllib.parse.parse_qs(url.query).get("param_trace", [""])[0]
         if not self.arrives or not self.trace or trace not in self.trace:
             return 200, ""
-        if self.drop_content:
-            return 200, json.dumps({"trace_id": trace})
         stored = self.trace
         if self.mask_names:
             stored = json.dumps(mask_named(json.loads(stored)), ensure_ascii=False)
         if self.mask:
-            stored = mask(stored)
-        return 200, json.dumps({"trace_id": trace, "row": stored}, ensure_ascii=False)
+            stored = mask(stored, self.mask_without)
+        return 200, json.dumps({"trace_id": trace, "row": self.rewrite(stored)}, ensure_ascii=False)
+
+    def env(self, webhook="/hook-secret-path"):
+        return {
+            "PATH": os.environ["PATH"], "LANGFUSE_URL": self.url, "LANGFUSE_PUBLIC_KEY": "pk-lf-test",
+            "LANGFUSE_SECRET_KEY": "sk-lf-test", "OTEL_COLLECTOR_URL": self.url, "CLICKHOUSE_URL": self.url,
+            "CLICKHOUSE_USER": "default", "CLICKHOUSE_PASSWORD": "test", "RETENTION_DAYS": "7",
+            "DASHBOARDS_FILE": f"{CHART}/templates/obs/_dashboards.json.tpl",
+            "READY_TIMEOUT_SECONDS": "2", "ARRIVE_TIMEOUT_SECONDS": "2",
+            "ALERT_WEBHOOK_URL": self.url + webhook if webhook.startswith("/") else webhook,
+        }
 
     def daily(self, webhook="/hook-secret-path", **extra):
         """스크립트를 한 번 돌리고 (종료 코드, 출력)을 돌려줌"""
         with tempfile.TemporaryDirectory() as tmp:
             script = os.path.join(tmp, "daily.mjs")
             shutil.copy(f"{CHART}/templates/obs/_daily.mjs.tpl", script)
-            out = run(["node", script, "once"], timeout=60, env={
-                "PATH": os.environ["PATH"], "LANGFUSE_URL": self.url, "LANGFUSE_PUBLIC_KEY": "pk-lf-test",
-                "LANGFUSE_SECRET_KEY": "sk-lf-test", "OTEL_COLLECTOR_URL": self.url, "CLICKHOUSE_URL": self.url,
-                "CLICKHOUSE_USER": "default", "CLICKHOUSE_PASSWORD": "test", "RETENTION_DAYS": "7",
-                "DASHBOARDS_FILE": f"{CHART}/templates/obs/_dashboards.json.tpl",
-                "READY_TIMEOUT_SECONDS": "2", "ARRIVE_TIMEOUT_SECONDS": "2",
-                "ALERT_WEBHOOK_URL": self.url + webhook if webhook.startswith("/") else webhook, **extra,
-            })
+            out = run(["node", script, "once"], timeout=60, env={**self.env(webhook), **extra})
         return out.returncode, out.stdout + out.stderr
 
 
@@ -648,8 +664,16 @@ def daily_alerts_when_trace_does_not_arrive():
     fails_with_alert("확인용 trace가 events_full에 저장되지 않음", arrives=False)
 
 
+def daily_alerts_on_unmasked_private_key():
+    fake, out = fails_with_alert("events_full에 저장됨: privateKey (", mask_without="PRIVATE KEY")
+    sent = re.findall(r"[0-9a-f]{64}", fake.trace)
+    check(len(sent) == 2 and not any(s in fake.alerts[0] + out for s in sent), "알림이나 출력에 개인 키가 있음")
+
+
 def daily_alerts_when_content_is_dropped():
-    fails_with_alert("확인용 trace의 내용이 저장되지 않음", drop_content=True)
+    # 비어 있음, 표시 없이 통째로 가려짐, 표시만 남고 가린 자리가 없음
+    for rewrite in (lambda s: "", lambda s: "****", lambda s: s.replace("****", "")):
+        fails_with_alert("확인용 trace의 내용이 저장되지 않음", rewrite=rewrite)
 
 
 def daily_alerts_on_stored_llm_key():
@@ -662,6 +686,65 @@ def daily_alerts_when_retention_is_not_applied():
 
 def daily_alerts_when_langfuse_is_down():
     fails_with_alert("Langfuse가 준비되지 않음", ready=False)
+
+
+def readiness_probe():
+    """배포되는 준비 상태 명령. Helm과 Compose가 같음"""
+    found = set()
+    for target in TARGETS:
+        container = render(target)["Deployment/bot-platform-obs-daily"]["spec"]["template"]["spec"]["containers"][0]
+        # docker compose config는 $를 $$로 적음
+        found |= {container["readinessProbe"]["exec"]["command"][-1],
+                  compose(target)["obs-daily"]["healthcheck"]["test"][-1].replace("$$", "$")}
+    check(len(found) == 1, f"Helm과 Compose의 준비 상태 명령이 다름: {found}")
+    return found.pop()
+
+
+def daily_is_ready_only_after_passing():
+    """once 없이 계속 도는 모드. 실패하면 준비 상태가 되지 않고, 한 시간 뒤 다시 해서 통과하면 준비 상태가 됨"""
+    fake = Fake()
+    fake.connections = 1
+    with tempfile.TemporaryDirectory() as tmp:
+        ok_file, script = os.path.join(tmp, "ok"), os.path.join(tmp, "daily.mjs")
+        with open(f"{CHART}/templates/obs/_daily.mjs.tpl", encoding="utf-8") as f:
+            source = f.read()
+        # 시험용 사본에서 준비 파일의 자리와 한 시간의 길이만 바꿈
+        for old, new in (('"/tmp/obs-daily.ok"', json.dumps(ok_file)), ("const HOUR = 60 * 60 * 1000;", "const HOUR = 1000;")):
+            check(source.count(old) == 1, f"스크립트에 없음: {old}")
+            source = source.replace(old, new)
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(source)
+        probe = readiness_probe()
+        check("/tmp/obs-daily.ok" in probe, f"준비 상태가 보는 파일이 다름: {probe}")
+
+        def ready():
+            return run(["sh", "-c", probe.replace("/tmp/obs-daily.ok", ok_file)]).returncode == 0
+
+        def wait(what, done):
+            deadline = time.monotonic() + 120
+            while not done():
+                check(daily.poll() is None, f"스크립트가 끝남: {daily.returncode}")
+                check(time.monotonic() < deadline, f"120초 안에 {what}")
+                time.sleep(0.1)
+
+        with open(os.path.join(tmp, "log"), "w+", encoding="utf-8") as log:
+            daily = subprocess.Popen(["node", script], env=fake.env(), stdout=log, stderr=log)
+            try:
+                # 두 번째 알림은 첫 실행이 끝까지 간 뒤에만 나옴
+                wait("다시 확인하지 않음", lambda: len(fake.alerts) >= 2)
+                check(not os.path.exists(ok_file) and not ready(), "확인에 실패했는데 준비 상태가 됨")
+                fake.connections = 0
+                wait("준비 상태가 되지 않음", ready)
+                os.utime(ok_file, (time.time() - 26 * 3600,) * 2)
+                check(not ready(), "26시간 전에 통과한 것을 준비 상태로 봄")
+                daily.terminate()
+                check(daily.wait(10) == 0, f"SIGTERM 뒤 종료 코드 {daily.returncode}")
+            except AssertionError as e:
+                log.seek(0)
+                raise AssertionError(f"{e}\n{log.read()}") from None
+            finally:
+                daily.kill()
+                daily.wait()
 
 
 def daily_reports_failed_alert_without_url():
@@ -758,7 +841,8 @@ TESTS = [
     collector_config_is_same_in_compose, schema_rejects_unsafe_collector, endpoint_comes_from_values, redaction_patterns_mask_personal_data,
     redaction_masks_sensitive_names, redaction_patterns_keep_ordinary_values, langfuse_images_are_patched, template_rejects_old_langfuse,
     compose_env_matches_helm, worker_waits_for_clickhouse, migration_is_not_killed_by_liveness, login_is_sso_only, retention_is_same_everywhere, template_rejects_bad_retention,
-    daily_passes_and_is_idempotent, daily_alerts_on_unmasked_data, daily_alerts_on_unmasked_names, daily_alerts_when_trace_does_not_arrive,
+    daily_passes_and_is_idempotent, daily_alerts_on_unmasked_data, daily_alerts_on_unmasked_names, daily_alerts_on_unmasked_private_key,
+    daily_is_ready_only_after_passing, daily_alerts_when_trace_does_not_arrive,
     daily_alerts_when_content_is_dropped, daily_alerts_on_stored_llm_key, daily_alerts_when_retention_is_not_applied,
     daily_alerts_when_langfuse_is_down, daily_reports_failed_alert_without_url, daily_fails_without_webhook,
     network_policy_allows_obs_paths, daily_alert_goes_through_egress_proxy,

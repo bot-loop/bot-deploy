@@ -237,8 +237,9 @@ daily_job_alerts_when_masking_is_off() {
   dc logs --no-log-prefix alert-receiver | tee "$tmp/alerts"
   [ "$rc" -eq 1 ] || { echo "종료 코드 $rc"; return 1; }
   [ "$(grep -c '^ALERT ' "$tmp/alerts")" -eq 1 ] && grep -q '^ALERT .*가려지지 않은 개인정보가 events_full에 저장됨' "$tmp/alerts" || return 1
-  # 이름으로 가리는 속성도 가림이 없으면 저장되는 자리에 있어야 확인이 됨
-  grep -q 'password, secret, api_key, authorization (trace' "$tmp/alerts" || { echo "이름으로 가리는 속성이 알림에 없음"; return 1; }
+  # 개인 키와 이름으로 가리는 속성도 가림이 없으면 저장되는 자리에 있어야 확인이 됨
+  grep -q 'privateKey, password, secret, api_key, authorization (trace' "$tmp/alerts" ||
+    { echo "개인 키나 이름으로 가리는 속성이 알림에 없음"; return 1; }
   dc logs --no-log-prefix egress-obs | grep -F '"host":"hooks.slack.com:443"' || { echo "알림이 egress-obs를 거치지 않음"; return 1; }
   dc run --rm -T --no-deps obs-daily once
 }
