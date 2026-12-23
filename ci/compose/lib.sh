@@ -117,6 +117,8 @@ make_secrets() {
     case $var in
       LANGFUSE_PROJECT_PUBLIC_KEY) echo "$var=pk-lf-$(openssl rand -hex 16)" ;;
       LANGFUSE_PROJECT_SECRET_KEY) echo "$var=sk-lf-$(openssl rand -hex 16)" ;;
+      # OpenSearch는 대문자, 소문자, 숫자, 특수문자가 모두 없으면 시작하지 않음
+      OPENSEARCH_ADMIN_PASSWORD) echo "$var=Aa1!$(openssl rand -hex 32)" ;;
       OBS_ALERT_WEBHOOK_URL) echo "$var=https://hooks.slack.com/hook" ;;
       *) echo "$var=$(openssl rand -hex 32)" ;;
     esac
