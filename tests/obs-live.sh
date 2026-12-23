@@ -138,9 +138,10 @@ emit() {
 stored() { [ "$(clickhouse "SELECT uniqExact(span_id) FROM events_full WHERE trace_id = '$1'")" = 3 ]; }
 
 stack_becomes_healthy() {
-  dc up -d --quiet-pull otel-collector langfuse-worker obs-daily alert-receiver || return 1
+  # langfuse-pg-backup이 pgBackRest 저장소를 만들기 전에는 WAL 보관이 실패하고, 그때마다 Postgres가 모든 연결을 끊고 다시 시작함
+  dc up -d --quiet-pull otel-collector langfuse-worker langfuse-pg-backup obs-daily alert-receiver || return 1
   local service
-  for service in otel-collector langfuse-web langfuse-worker; do wait_for 300 healthy "$service" || return 1; done
+  for service in langfuse-pg-backup otel-collector langfuse-web langfuse-worker; do wait_for 300 healthy "$service" || return 1; done
 }
 
 # 첫 실행이 보관 기간, 대시보드, LLM 연결, 개인정보 가림을 모두 통과해야 healthy가 됨
