@@ -48,6 +48,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
+# shellcheck source=tests/lib/cnpg-backup.sh
+. tests/lib/cnpg-backup.sh
+
 render_checks() {
   PYTHONUTF8=1 python3 - <<'PY'
 import copy
@@ -283,18 +286,6 @@ sys.exit(1 if failed else 0)
 PY
 }
 
-k() { kubectl -n "$ns" "$@"; }
-
-# wait_until <초> <설명> <명령...>
-wait_until() {
-  local limit=$1 what=$2 start=$SECONDS
-  shift 2
-  until "$@"; do
-    [ $((SECONDS - start)) -lt "$limit" ] || { echo "${limit}초 안에 끝나지 않음: ${what}"; return 1; }
-    sleep 1
-  done
-}
-
 primary() { k get cluster "$pg" -o jsonpath='{.status.currentPrimary}'; }
 # sql <구문>: 주 서버에서 superuser로
 sql() { k exec "$(primary)" -c postgres -- psql -qXAt -v ON_ERROR_STOP=1 -d "$db" -c "$1"; }
@@ -322,15 +313,8 @@ create_cluster() {
     'nodes: [{role: control-plane}, {role: worker}, {role: worker}, {role: worker}]' >"$tmp/kind.yaml"
   kind create cluster --name "$kind_name" --image "$node_image" --config "$tmp/kind.yaml" --wait 180s || return 1
 
-  names='cloudnative-pg postgresql opensearch busybox opentelemetry-collector-contrib' yq '{"images": [.images[] |
-    select(.name as $n | (strenv(names) | split(" ")) | contains([$n]))], "prerequisites": .prerequisites}' \
-    versions.yaml >"$tmp/images.yaml"
-  local/preload.sh --kind "$kind_name" "$tmp/images.yaml" || return 1
-
-  helm install cert-manager oci://quay.io/jetstack/charts/cert-manager \
-    --version "$(yq '.prerequisites[] | select(.name == "cert-manager") | .version' versions.yaml)" \
-    -n cert-manager --create-namespace -f charts/cert-manager-values.yaml --wait --timeout 300s >/dev/null || return 1
-  kubectl apply -f compose/tls/clusterissuer-local.yaml >/dev/null || return 1
+  preload_images cloudnative-pg postgresql opensearch busybox opentelemetry-collector-contrib || return 1
+  install_cert_manager || return 1
   operator=$(yq '.dependencies[] | select(.name == "cloudnative-pg") | "cloudnative-pg-" + .version + ".tgz"' \
     "$chart/Chart.yaml")
   yq '.["cloudnative-pg"]' "$chart/values.yaml" >"$tmp/operator.yaml"
@@ -338,12 +322,13 @@ create_cluster() {
     -f "$tmp/operator.yaml" --wait --timeout 180s >/dev/null
 }
 
-# 로컬 값에서 ontology-pg만 3인스턴스로 바꿔 복제까지 봄
+# 로컬 값에서 ontology-pg만 3인스턴스로 바꿔 복제까지 봄. 백업은 tests/cnpg-pitr.sh가 보므로 뺌
 install() {
   helm template bot-platform "$chart" -n "$ns" -f values-local.yaml --set postgres.clusters.ontology.instances=3 \
     --set postgres.clusters.ontology.resources.requests.memory=256Mi |
     yq 'select((.metadata.name | test("^(ontology-pg|pg-selfsigned|pg-audit|opensearch-cluster-master)")) and
-      .kind != "NetworkPolicy")' >"$tmp/install.yaml" || return 1
+      .kind != "NetworkPolicy" and .kind != "ScheduledBackup") |
+      del(select(.kind == "Cluster") | .spec.plugins, select(.kind == "Cluster") | .spec.backup)' >"$tmp/install.yaml" || return 1
   printf 'Aa1-%s' "$(openssl rand -hex 16)" >"$tmp/password"
   k create secret generic opensearch-admin --from-file="password=$tmp/password" >/dev/null || return 1
   wait_until 60 "리소스 적용" k apply -f "$tmp/install.yaml" || return 1
@@ -468,7 +453,7 @@ stored() {
 }
 retained() {
   os '_plugins/_ism/explain/pg-audit-*' >"$tmp/explain" 2>/dev/null || return 1
-  yq -p=json -e '[to_entries[] | select(.key | test("^pg-audit-")) | .value.policy_id] | . == ["pg-audit"]' \
+  yq -p=json -e '[to_entries[] | select(.key | test("^pg-audit-")) | .value.policy_id] | unique | join(",") | . == "pg-audit"' \
     "$tmp/explain" >/dev/null 2>&1
 }
 

@@ -1,0 +1,60 @@
+{{- /* 조용한 시간에도 WAL을 만들어 아카이브 나이가 쓰기량과 상관없게 하고, 복구한 시각의 기준이 됨 */ -}}
+{{- if .Values.tags.data }}
+{{- range $key, $_ := .Values.postgres.clusters }}
+{{- $name := printf "%s-pg-heartbeat" $key }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels: &labels
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: *labels
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 1
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 26
+        runAsGroup: 26
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: heartbeat
+          image: {{ include "bot-platform.image" $.Values.postgres.image }}
+          env:
+            - {name: PGHOST, value: {{ $key }}-pg-rw}
+            - {name: PGDATABASE, value: postgres}
+            - {name: PGUSER, value: {{ $key }}}
+            - {name: PGSSLMODE, value: require}
+            - {name: PGCONNECT_TIMEOUT, value: "5"}
+            # 동기 대기가 없어 쓰기가 멈춘 동안에도 WAL을 만듦
+            - {name: PGOPTIONS, value: -c synchronous_commit=local}
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: {{ $key }}-pg-app, key: password}}
+          command:
+            - bash
+            - -c
+            - |
+              while :; do
+                timeout 15 psql -XAtq -v ON_ERROR_STOP=1 -c 'UPDATE ops.heartbeat SET at = clock_timestamp()'
+                sleep 20
+              done
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+{{- end }}
+{{- end }}

@@ -117,10 +117,28 @@ k8s_and_files_hold_same_keys() {
   grep -qF -- '--context fake apply --server-side' "$tmp/apply.args" || { cat "$tmp/apply.args"; return 1; }
   local s k
   while IFS=/ read -r s k; do
+    [ "$k" != seaweedfs_s3_config ] || continue
     S=$s K=$k yq -r 'select(.metadata.name == strenv(S)) | .data[strenv(K)]' "$tmp/apply.yaml" |
       base64 -d | cmp -s - "$tmp/out/$s/$k" || { echo "값이 다름: $s/$k"; return 1; }
   done < <(k8s_keys)
   [ "$(yq -N -r '.metadata.namespace' "$tmp/apply.yaml" | sort -u)" = bot-platform ]
+}
+
+# 로컬 쿠버네티스의 SeaweedFS에만 백업 버킷만 쓰는 계정이 더 있음
+k8s_s3_config_adds_backup_account() {
+  generate && secrets k8s --context fake --env "$tmp/good.env" >/dev/null || return 1
+  yq -r 'select(.metadata.name == "langfuse-s3") | .data.seaweedfs_s3_config' "$tmp/apply.yaml" |
+    base64 -d >"$tmp/k8s-s3.json"
+  AK=$(value POSTGRES_BACKUP_S3_ACCESS_KEY) SK=$(value POSTGRES_BACKUP_S3_SECRET_KEY) python3 -c '
+import json, os, sys
+files, k8s = (json.load(open(p))["identities"] for p in sys.argv[1:])
+assert k8s[:-1] == files, k8s
+assert k8s[-1] == {
+    "name": "postgres-backup",
+    "credentials": [{"accessKey": os.environ["AK"], "secretKey": os.environ["SK"]}],
+    "actions": [f"{a}:postgres-backup" for a in ("Read", "Write", "List", "Tagging")],
+}
+' "$tmp/out/langfuse-s3/seaweedfs_s3_config" "$tmp/k8s-s3.json"
 }
 
 external_and_k8s_hold_same_keys() {
@@ -164,6 +182,7 @@ chart_refs() {
   {
     yq -N -r '.. | select(tag == "!!map" and has("secretKeyRef")) | .secretKeyRef | .name + " " + .key' "$tmp/no-crd.yaml"
     yq -N -r '.. | select(tag == "!!map" and has("secretRef")) | .secretRef.name + " *"' "$tmp/no-crd.yaml"
+    yq -N -r 'select(.kind == "ObjectStore") | .spec.configuration.s3Credentials[] | .name + " " + .key' "$tmp/no-crd.yaml"
     yq -N -r 'select(.kind == "ClickHouseCluster") | .spec.settings.defaultUserPassword.secret | .name + " " + .key' "$tmp/no-crd.yaml"
     yq -N -r '.. | select(tag == "!!map" and has("volumes")) | .volumes[] | select(has("secret")) | .secret.secretName + " *"' "$tmp/no-crd.yaml"
     yq -N -r 'select(.kind == "Deployment" or .kind == "StatefulSet" or .kind == "Job") |
@@ -351,7 +370,7 @@ secret_files_are_ignored_by_git() {
 
 ran=0 failed=0
 for t in files_hold_every_schema_key files_hold_env_values seaweedfs_config_matches_keys \
-  files_and_folders_are_private k8s_and_files_hold_same_keys external_and_k8s_hold_same_keys \
+  files_and_folders_are_private k8s_and_files_hold_same_keys k8s_s3_config_adds_backup_account external_and_k8s_hold_same_keys \
   external_template_builds_same_s3_config external_options_apply chart_refs_are_in_schema \
   compose_refs_are_in_schema schema_keys_are_read_by_chart \
   missing_keys_are_rejected env_file_must_be_0600 check_rejects_bad_files \

@@ -362,8 +362,24 @@ def schema_rejects_plaintext_secret():
 
 
 def schema_rejects_proxy_credentials():
-    rejected_lines(["--set-string", "egress.proxyURL=http://user:example@proxy.example.com:3128"],
-                   [("egress.proxyURL", "does not match pattern")])
+    urls = [("egress.proxyURL", "http://user:example@proxy.example.com:3128"),
+            ("oidc.issuerURL", "https://user:example@idp.example.com"),
+            ("postgres.backup.endpointURL", "https://user:example@s3.example.com")]
+    rejected_lines(sets("--set-string", urls), [(p, "does not match pattern") for p, _ in urls])
+
+
+def schema_rejects_malformed_size():
+    paths = [f"postgres.clusters.{c}.{k}" for c in CLUSTERS
+             for k in ("storageSize", "walStorageSize", "resources.requests.memory", "resources.limits.memory")]
+    for value in ("10", "10G", "0Gi"):
+        rejected_lines(sets("--set-string", [(p, value) for p in paths]),
+                       [(p, "does not match pattern") for p in paths])
+
+
+def schema_rejects_malformed_retention():
+    path = "postgres.backup.retentionPolicy"
+    for value in ("35", "5w", "0d"):
+        rejected_lines(["--set-string", f"{path}={value}"], [(path, "does not match pattern")])
 
 
 def schema_rejects_mtls_off():
@@ -400,7 +416,8 @@ TESTS = [
     rendered_differences_allowed, unlisted_difference_is_reported, missing_resource_is_reported,
     allow_rules_all_used, overlay_keys_take_effect, renders_no_secret_values,
     rendered_env_has_no_inline_secret, schema_rejects_plaintext_secret,
-    schema_rejects_proxy_credentials, schema_rejects_mtls_off, schema_rejects_raw_temporal_tls,
+    schema_rejects_proxy_credentials, schema_rejects_malformed_size, schema_rejects_malformed_retention,
+    schema_rejects_mtls_off, schema_rejects_raw_temporal_tls,
     schema_rejects_two_instances, schema_rejects_unknown_platform_key, private_values_ignored,
 ]
 failed = 0

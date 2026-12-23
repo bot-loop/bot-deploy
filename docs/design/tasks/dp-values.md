@@ -82,9 +82,13 @@ helm template bot-platform charts/bot-platform -n bot-platform \
 |---|---|---|---|
 | `postgres.storageClass` | `postgres-storage-class.invalid` | `standard` | #19 |
 | `postgres.clusters.<이름>` | 아래 표 | 아래 표 | #19 |
-| `postgres.backup.endpointURL` | `https://postgres-backup-endpoint.invalid` | `http://bot-platform-s3-all-in-one:8333` | #20 |
-| `postgres.backup.bucket` | `postgres-backup-bucket.invalid` | `postgres-backup` | #20 |
-| `postgres.backup.retentionPolicy` | `35d` | `7d` | #20 |
+| `postgres.backup.endpointURL` | `https://postgres-backup-endpoint.invalid` | `http://bot-platform-s3-all-in-one:8333` | 백업 저장소 주소([CloudNativePG 백업](../postgres.md#cloudnativepg-백업)) |
+| `postgres.backup.bucket` | `postgres-backup-bucket.invalid` | `postgres-backup` | 백업 버킷 |
+| `postgres.backup.retentionPolicy` | `35d` | `7d` | 시점 복구 범위 |
+| `postgres.backup.volumeSnapshotClass` | `postgres-snapshot-class.invalid` | `none`(스냅샷 백업을 멈춤) | 볼륨 스냅샷 종류 |
+| `postgres.backup.endpointCIDRs` | `[postgres-backup-address.invalid]` | `[]` | Postgres 파드가 클러스터 밖으로 나갈 수 있는 저장소 주소 |
+| `postgres.backup.sidecarResources` | 500m, 1Gi(요청과 상한이 같음) | 50m, 128Mi / 상한 1 CPU, 512Mi | 백업 사이드카의 자원 |
+| `postgres.backup.endpointCASecret`, `postgres.backup.snapshotsToKeep` | 공통 값. 오버레이에 두지 않음 | 공통 값 | 저장소 인증서의 CA, 남길 스냅샷 수 |
 | `tls.clusterIssuer` | `tls-cluster-issuer.invalid` | `local-ca` | `Certificate`의 발급자 |
 | `tls.certificates.<이름>` | 공통 값. 오버레이에 두지 않음 | 공통 값 | `Certificate`와 Secret 이름, SAN(`dnsNames`), 용도(`usages`). `compose/tls/certs.sh`도 읽음([TLS 인증서](../tls.md)) |
 | `ingress.className` | `ingress-class.invalid` | `none` | `Ingress`의 컨트롤러([웹훅 인바운드](../ingress.md)) |
@@ -200,14 +204,16 @@ temporal:
 | `size` | `^[1-9][0-9]*(Mi\|Gi\|Ti)$` |
 | `emptyPlaintext` | 문자열이나 null, `maxLength: 0` |
 | `s3Upload` | `accessKeyId.value`와 `secretAccessKey.value`가 `emptyPlaintext`. 다른 키는 검사하지 않음 |
-| `pgCluster` | `instances`는 `enum: [1, 3]`, `storageSize`·`walStorageSize`는 `size`, `resources`의 `cpu`는 `name`, `memory`는 `size` |
+| `pgCluster` | `instances`는 `enum: [1, 3]`, `storageSize`·`walStorageSize`는 `size`, `resources`는 `pgResources` |
+| `pgResources` | `requests`와 `limits` 모두 `cpu`(`name`)와 `memory`(`size`)가 있어야 함 |
 
 - 경로별 규칙
   - `postgres.backup.endpointURL`, `oidc.issuerURL`: `url`. `postgres.backup.retentionPolicy`: `^[1-9][0-9]*d$`
   - `egress.proxyURL`: `^(http://[A-Za-z0-9.-]+:[0-9]+)?$`. `egress.noProxy`와 `egress.allow.<구성요소>`: `egressHost`(소문자 호스트 이름)의 배열
   - `tls.certificates`: 인증서가 하나 이상. 항목마다 `dnsNames`(`name`의 배열)와 `usages`(`server auth`, `client auth`)가 비어 있지 않아야 하고 다른 키는 거부
   - `ingress.trustedProxies`, `ingress.allow.*`: `cidrs`. 하나 이상의 `<주소>/<1 이상의 길이>`나 `<이름>.invalid`. 전체를 여는 `/0`은 거부
-  - `tls`, `ingress`, `oidc.groups`의 나머지와 `postgres.storageClass`, `postgres.backup.bucket`: `name`
+  - `tls`, `ingress`, `oidc.groups`의 나머지와 `postgres.storageClass`, `postgres.backup.bucket`, `postgres.backup.volumeSnapshotClass`: `name`
+  - `postgres.backup.endpointCIDRs`: `cidrs`나 빈 배열. `postgres.backup.endpointCASecret`: 문자열. `postgres.backup.snapshotsToKeep`: 1 이상의 정수. `postgres.backup.sidecarResources`: `pgResources`
   - `temporal.server.tls.{internode,frontend}`: `enabled`와 `requireClientAuth`가 `const: true`, `secretName`과 `serverName` 필수. `temporal.web.tls`: `enabled`와 `enableHostVerification`이 `const: true`, 나머지는 같음
   - `temporal.server.config.tls`: 값과 관계없이 거부. 하위 차트가 `temporal.server.tls`로 만든 설정 위에 이 값을 덮어쓰므로 `requireClientAuth: false`가 위 `const`를 거치지 않음
   - `emptyPlaintext`를 쓰는 `langfuse` 아래 19곳: `langfuse.salt.value`, `langfuse.encryptionKey.value`, `langfuse.nextauth.secret.value`, `langfuse.licenseKey.value`, `langfuse.smtp.connectionUrl`, `postgresql.auth.password`, `postgresql.directUrl`, `postgresql.shadowDatabaseUrl`, `redis.auth.password`, `clickhouse.auth.password`, `s3.auth.rootPassword`, `s3.accessKeyId.value`, `s3.secretAccessKey.value`, `s3Upload`를 쓰는 `s3.eventUpload`·`s3.mediaUpload`·`s3.batchExport`의 `accessKeyId.value`와 `secretAccessKey.value`
@@ -252,7 +258,6 @@ rendered:
 pending:
   - {key: postgres.storageClass, issues: [19]}
   - {key: postgres.clusters, issues: [19]}
-  - {key: postgres.backup, issues: [20]}
   - {key: ingress.hosts.temporal, issues: [32]}
   - {key: ingress.hosts.codec, issues: [35]}
   - {key: oidc, issues: [13, 32]}
@@ -305,7 +310,9 @@ pending:
 | `renders_no_secret_values` | 두 렌더링에서 값이 든 Secret이 `bot-platform-s3-sftp-secret` 하나뿐 |
 | `rendered_env_has_no_inline_secret` | 이름에 비밀값 낱말이 든 환경 변수에 평문 `value`가 없음. 주소에 `사용자:비밀번호@`가 없음. 평문을 넣은 사본은 보고됨 |
 | `schema_rejects_plaintext_secret` | 위 19곳에 값을 주면 19곳 모두 거부 |
-| `schema_rejects_proxy_credentials` | 프록시 URL의 `@` 거부 |
+| `schema_rejects_proxy_credentials` | `egress.proxyURL`, `oidc.issuerURL`, `postgres.backup.endpointURL`의 `사용자:비밀번호@` 거부 |
+| `schema_rejects_malformed_size` | 클러스터 네 곳의 저장 용량과 메모리에 `10`, `10G`, `0Gi`를 주면 모두 거부 |
+| `schema_rejects_malformed_retention` | `postgres.backup.retentionPolicy`의 `35`, `5w`, `0d` 거부 |
 | `schema_rejects_mtls_off` | 불리언 여섯 개를 `false`로 주면 모두 거부 |
 | `schema_rejects_raw_temporal_tls` | `temporal.server.config.tls`에 끄는 값, 켜는 값, 빈 객체를 하나씩 주면 모두 거부 |
 | `schema_rejects_two_instances` | `instances: 2` 거부 |
@@ -324,6 +331,9 @@ pending:
 | 비밀값 금지(스키마) | `emptyPlaintext.maxLength` 삭제 | `schema_rejects_plaintext_secret` |
 | 비밀값 금지(S3 업로드 키) | `langfuse.s3`의 `eventUpload`, `mediaUpload`, `batchExport`나 `s3Upload`의 두 키 중 하나 삭제 | `schema_rejects_plaintext_secret` |
 | 비밀값 금지(프록시) | `egress.proxyURL.pattern` 삭제 | `schema_rejects_proxy_credentials` |
+| 비밀값 금지(주소) | `definitions.url.pattern` 삭제 | `schema_rejects_proxy_credentials` |
+| 용량 형식 | `definitions.size.pattern` 삭제 | `schema_rejects_malformed_size` |
+| 보관 기간 형식 | `postgres.backup.retentionPolicy.pattern` 삭제 | `schema_rejects_malformed_retention` |
 | 비밀값 금지(환경 변수 값) | 기본값의 `langfuse.langfuse.additionalEnv`에 평문 `AUTH_CUSTOM_CLIENT_SECRET` 추가 | `rendered_env_has_no_inline_secret` |
 | 비밀값 금지(환경 변수 검사기) | 이름 검사 조건을 항상 거짓으로 바꿈 | `rendered_env_has_no_inline_secret` |
 | 비밀값 금지(Secret 리소스) | 기본값의 `langfuse.extraManifests`에 값이 든 Secret 추가 | `renders_no_secret_values` |

@@ -87,9 +87,41 @@
 | 암호화 | 저장소 서버 측 암호화와 TLS | 저장소 암호화와 TLS |
 | 검증 | 주간 복구 리허설 | 매일 `verify`, 주간 복구 리허설 |
 
-- `archive_timeout`은 60초다. 쓰기가 전혀 없으면 WAL 세그먼트가 바뀌지 않으므로 클러스터마다 1분에 한 번 이상 heartbeat 행을 쓴다(C는 20초마다 `postgres` DB의 `ops.heartbeat`). 아카이브 나이 경보가 조용한 시간에 잘못 울리지 않게 하고, 복구한 시각을 이 행으로 확인한다
+- `archive_timeout`은 60초다. 쓰기가 전혀 없으면 WAL 세그먼트가 바뀌지 않으므로 클러스터마다 1분에 한 번 이상 heartbeat 행을 쓴다(A와 C 모두 20초마다 `postgres` DB의 `ops.heartbeat`). 아카이브 나이 경보가 조용한 시간에 잘못 울리지 않게 하고, 복구한 시각을 이 행으로 확인한다
 - A와 C의 백업 형식은 서로 읽지 못한다. C에서 A로 옮길 때는 논리 복제나 `pg_dump`를 쓴다
 - 액션 기록은 매일 논리 덤프를 Object Lock(compliance 모드) 저장소에 5년 둔다. 제품은 Object Lock 지원을 확인하고 고른다(Ceph RGW는 S3 API 문서에 GOVERNANCE·COMPLIANCE 모드가 있음). MinIO 커뮤니티판은 유지보수가 끝나 쓰지 않는다
+
+### CloudNativePG 백업
+
+`charts/bot-platform/templates/pg-backup/`과 `templates/postgres/cluster.yaml`의 `plugins`, `backup`.
+
+| 항목 | 설정 | 이유 |
+|---|---|---|
+| 저장 위치 | `s3://<버킷>/barman/<클러스터>` | `ObjectStore` 하나를 네 클러스터가 함께 씀 |
+| 기본 백업 | 매일 UTC 17~20시에 클러스터마다 한 시간씩, 만들자마자 한 번 | C와 같은 시각 |
+| 볼륨 스냅샷 | 같은 시각의 30분. 완료된 것 셋을 남기고 매일 22:30에 지움 | CNPG는 스냅샷의 보관 기간을 관리하지 않음 |
+| 압축 | WAL과 기본 백업 모두 `zstd` | 플러그인 문서의 측정에서 `gzip`은 395MB 백업에 116초 |
+| 보관 기간 | 사내 35일, 로컬 7일 | 백업이 끝날 때 플러그인이 지움 |
+| 사이드카 자원 | 사내는 요청과 상한이 같음 | 다르면 Postgres 파드가 Guaranteed 등급을 잃음 |
+
+- 저장소 쪽에서 준비할 것: 버킷의 서버 측 암호화, 버전 관리와 Object Lock. 플러그인이 만료된 백업을 지우므로 잠금 기간은 보관 기간보다 길지 않게 둠. 액션 기록의 5년 보관은 다른 버킷
+- 저장소 주소는 `postgres.backup.endpointCIDRs`에 적은 대역만 열림. 비우면 Postgres 파드는 클러스터 밖으로 나가지 못함. 저장소가 사내 CA의 인증서를 쓰면 그 CA가 든 Secret 이름을 `endpointCASecret`에 적음
+- 로컬은 클러스터 안의 SeaweedFS에 백업함. 같은 기기라 지키는 것은 없고 같은 경로를 실행해 보는 용도. 버킷 하나만 쓰는 계정을 `local/secrets.sh k8s`가 만듦
+- `heartbeat`는 클러스터마다 Deployment 하나. 앱 역할로 접속하고 `ops.heartbeat`의 `SELECT`, `UPDATE`만 받음. `synchronous_commit=local`이라 동기 대기가 없어도 WAL을 만듦
+- 표와 권한은 클러스터를 처음 만들 때 `postInitSQL`이 만듦. 이미 있는 클러스터에는 적용되지 않음
+- 사내 클러스터에는 `VolumeSnapshot` CRD가 CNPG 운영자보다 먼저 있어야 함. 없으면 웹훅이 스냅샷 예약을 거부해 2단계 설치가 실패. 나중에 넣었으면 운영자를 재시작
+- `volumeSnapshotClass`가 `none`이면 스냅샷 예약을 멈춰 두고 방식을 `plugin`으로 적음. 웹훅은 멈춘 예약의 `volumeSnapshot`도 거부함
+- 스냅샷 정리는 `Backup`을 지우고 `VolumeSnapshot`은 소유 관계로 함께 지워짐. `VolumeSnapshotClass`의 `deletionPolicy`가 `Delete`여야 디스크의 스냅샷도 지워짐
+- 저장소가 오래 멈추면 WAL 볼륨이 차고 쓰기가 멈춤. C와 같이 WAL을 버리지 않고 경보로 먼저 알림
+
+| 경보(`bot-platform-postgres-backup-alerts`) | 조건 |
+|---|---|
+| `PostgresWalArchiveStale` | 마지막 WAL 아카이브가 5분을 넘김 |
+| `PostgresWalArchiveNeverSucceeded` | 주 서버가 된 뒤 5분 동안 아카이브가 한 번도 성공하지 않음. 이때 나이 지표는 `-1`이라 위 규칙에 걸리지 않음 |
+
+- 실패 횟수(`failed_count`)로는 경보를 걸지 않음. 저장소가 응답하지 않으면 업로드가 재시도를 마칠 때까지 실패로 세지 않음. 저장소를 멈춘 측정에서 나이는 304초에 5분을 넘었고 실패 횟수는 357초에 처음 늘었음. 저장소를 다시 띄우고 31초 뒤 아카이브가 이어짐([CI 실행](https://github.com/bot-loop/bot-deploy/actions/runs/51238386232))
+- 지표는 CNPG 내장 exporter의 `cnpg_pg_stat_archiver_*`. 기본 백업 나이는 플러그인의 `barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`로 잴 수 있음. 지표 수집과 나머지 경보는 #26
+- 절차는 [시점 복구 런북](../runbooks/postgres-cnpg-restore.md)
 
 ### Compose의 pgBackRest
 
@@ -243,7 +275,7 @@ GRANT INSERT, UPDATE, DELETE ON <표> TO action_audit;
 | WAL 아카이브 실패 | A, C |
 | 디스크 가득 참 | A, C |
 | 연결 고갈 | A, B, C |
-| 잘못된 쓰기와 시점 복구 | A, B, C |
+| [잘못된 쓰기와 시점 복구](../runbooks/postgres-cnpg-restore.md) | A. B, C는 따로 |
 | 데이터센터 전환 | A, C |
 | 인증서 만료 | A, B, C |
 | CNPG 운영자 장애 | A |
@@ -253,6 +285,8 @@ GRANT INSERT, UPDATE, DELETE ON <표> TO action_audit;
 
 - PostgreSQL: https://www.postgresql.org/support/versioning/, https://www.postgresql.org/docs/current/runtime-config-replication.html, https://www.postgresql.org/docs/current/runtime-config-wal.html
 - CloudNativePG: https://github.com/cloudnative-pg/cloudnative-pg/tree/release-1.31/docs/src
+- Barman Cloud Plugin: https://github.com/cloudnative-pg/plugin-barman-cloud/tree/v0.16.0/web/docs
+- CNPG 볼륨 스냅샷: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.31.0/docs/src/appendixes/backup_volumesnapshot.md
 - pgBackRest: https://pgbackrest.org/user-guide.html, https://pgbackrest.org/configuration.html
 - HAProxy: https://docs.haproxy.org/3.4/configuration.html
 - CNPG 장애 조치 정족수 판정: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.31.0/internal/controller/replicas_quorum.go
