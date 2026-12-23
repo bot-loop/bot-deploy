@@ -432,11 +432,12 @@ records_restore_points() {
 
 # 두 서버를 모두 버리고 원격 저장소만으로 새 서버를 만듦
 remote_restore_recovers_latest() {
-  local t0=$SECONDS p
+  local t0 p
   for p in a b; do
     docker network disconnect "$id-${p}_backup" "$id-s3"
     dc "$p" down -v >/dev/null 2>&1
   done
+  t0=$SECONDS
   start c restore runtime-pg || return 1
   logs c runtime-pg | grep '복구 완료'
   echo "측정: 빈 서버에서 원격 복구를 마치고 접속을 받기까지 $((SECONDS - t0))초, DB $(sql c -c "SELECT pg_size_pretty(sum(pg_database_size(oid))) FROM pg_database")"
