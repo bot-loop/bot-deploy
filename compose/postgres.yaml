@@ -1,4 +1,4 @@
-# Postgres 넷. 이름, DB 목록, 자원만 다름
+# Postgres 넷과 백업. 이름, DB 목록, 자원, 백업 시각만 다름. 서버 2대면 postgres/pair.yaml을 함께 줌
 x-logging: &logging
   driver: json-file
   options: {max-size: 10m, max-file: "5"}
@@ -6,21 +6,101 @@ x-logging: &logging
 x-postgres: &postgres
   image: ghcr.io/cloudnative-pg/postgresql:18.7-202612210809-standard-trixie@sha256:098d55e73d851849dc7eb0cc4d7f2c93c33c57696bcccccedbde746641e21b54
   user: root
-  entrypoint: [/usr/local/bin/bot-postgres]
   restart: unless-stopped
-  stop_signal: SIGINT
-  stop_grace_period: 2m
-  shm_size: 256m
   cap_drop: [ALL]
   cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
   security_opt: ["no-new-privileges:true"]
   logging: *logging
+  # 비밀값에서 만든 pgBackRest 설정과 인증서 사본
+  tmpfs: [/run/bot-postgres]
+
+x-server: &server
+  <<: *postgres
+  entrypoint: [/usr/local/bin/bot-postgres]
+  stop_signal: SIGINT
+  stop_grace_period: 2m
+  shm_size: 256m
+  depends_on:
+    pgbackrest-files: {condition: service_completed_successfully}
+    # 빈 볼륨을 복구할 때 원격 저장소를 읽음
+    backup-relay: {condition: service_healthy}
+
+x-backup: &backup
+  <<: *postgres
+  entrypoint: [/usr/local/bin/pg-ops]
+  command: [run]
+  init: true
+  healthcheck:
+    test: [CMD, /usr/local/bin/pg-ops, health]
+    interval: 10s
+    timeout: 5s
+    retries: 6
+    start_period: 60s
+  deploy: {resources: {limits: {cpus: "1", memory: 128M, pids: 128}}}
+
+x-environment: &environment
+  PG_PEER: none
+  POSTGRES_BACKUP_ENDPOINT_URL: ${POSTGRES_BACKUP_ENDPOINT_URL:?}
+  POSTGRES_BACKUP_BUCKET: ${POSTGRES_BACKUP_BUCKET:?}
+  POSTGRES_BACKUP_RETENTION_DAYS: "${POSTGRES_BACKUP_RETENTION_DAYS:?}"
 
 services:
-  runtime-pg:
-    <<: *postgres
-    labels: {bot-platform.config: "9ff537dd839e"}
+  # Postgres 이미지에 없는 pgBackRest와 libssh2를 볼륨으로 넘김
+  pgbackrest-files:
+    image: docker.io/percona/percona-pgbackrest:2.60.1-6@sha256:268364d588efddc24a22e40b7e96064f88b8ee0977ea3b531208a19187f0be41
+    user: root
+    entrypoint:
+      - sh
+      - -euc
+      - |
+        cp /usr/bin/pgbackrest /opt/pgbackrest/new.bin
+        cp -L /usr/lib64/libssh2.so.1 /opt/pgbackrest/new.lib
+        printf '#!/bin/sh\nLD_LIBRARY_PATH=/opt/pgbackrest exec /opt/pgbackrest/pgbackrest.bin "$$@"\n' >/opt/pgbackrest/new.sh
+        chmod 0555 /opt/pgbackrest/new.*
+        # 쓰고 있는 파일을 덮어쓰지 않고 이름만 바꿈
+        mv -f /opt/pgbackrest/new.lib /opt/pgbackrest/libssh2.so.1
+        mv -f /opt/pgbackrest/new.bin /opt/pgbackrest/pgbackrest.bin
+        mv -f /opt/pgbackrest/new.sh /opt/pgbackrest/pgbackrest
+    restart: "no"
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    volumes: ["pgbackrest-files:/opt/pgbackrest"]
+    deploy: {resources: {limits: {cpus: "0.25", memory: 32M, pids: 16}}}
+
+  # Postgres는 internal 네트워크에만 있고 원격 백업 저장소로는 이 중계를 거침
+  backup-relay:
+    labels: {bot-platform.config: "253b833857c0"}
+    image: docker.io/library/haproxy:3.4.10@sha256:83dffabaa2d52b0df01eb1c5bfb1e09e0264091324a9cdcc05bc2ea732b9d4ee
+    user: root
     environment:
+      POSTGRES_BACKUP_ENDPOINT_URL: ${POSTGRES_BACKUP_ENDPOINT_URL:?}
+    entrypoint: [/usr/local/bin/backup-relay]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    configs:
+      - {source: backup-relay-config, target: /usr/local/etc/haproxy/haproxy.cfg}
+      - {source: backup-relay-entrypoint, target: /usr/local/bin/backup-relay}
+    secrets: [{source: runtime-pg-server-tls-ca, target: platform-ca}]
+    tmpfs: [/run/backup-relay]
+    networks: [data, backup]
+    healthcheck:
+      test: [CMD, bash, -c, ": </dev/tcp/127.0.0.1/8443"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    deploy: {resources: {limits: {cpus: "0.5", memory: 64M, pids: 64}}}
+
+  runtime-pg:
+    <<: *server
+    labels: {bot-platform.config: "5f2e273fa67b"}
+    environment:
+      <<: *environment
       PG_ROLE: runtime
       PG_DATABASES: runtime
       PG_INIT: ${PG_INIT:?}
@@ -29,11 +109,24 @@ services:
       - -cmax_connections=100
       - -cshared_buffers=${RUNTIME_PG_SHARED_BUFFERS:?}
       - -cshared_preload_libraries=pg_stat_statements,pgaudit
-    configs: [{source: postgres-entrypoint, target: /usr/local/bin/bot-postgres}]
-    secrets: [{source: runtime-pg-app-password, target: pg-app-password}]
+    configs:
+      - {source: postgres-entrypoint, target: /usr/local/bin/bot-postgres}
+      - {source: postgres-lib, target: /usr/local/lib/bot-postgres.sh}
+    secrets:
+      - {source: runtime-pg-app-password, target: pg-app-password}
+      - {source: runtime-pg-server-tls-crt, target: pg-tls-crt}
+      - {source: runtime-pg-server-tls-key, target: pg-tls-key}
+      - {source: runtime-pg-server-tls-ca, target: pg-tls-ca}
+      - postgres-replication-password
+      - postgres-backup-cipher
+      - postgres-backup-s3-access-key
+      - postgres-backup-s3-secret-key
     volumes:
       - ${RUNTIME_PG_DATA:?}:/var/lib/postgresql/data
       - ${RUNTIME_PG_WAL:?}:/var/lib/postgresql/wal
+      - ${POSTGRES_BACKUP_DATA:?}:/var/lib/pgbackrest
+      - runtime-pg-socket:/var/run/postgresql
+      - pgbackrest-files:/opt/pgbackrest:ro
     networks:
       data: {aliases: [runtime-pg-rw]}
     healthcheck:
@@ -46,10 +139,37 @@ services:
       resources:
         limits: {cpus: "${RUNTIME_PG_CPUS:?}", memory: "${RUNTIME_PG_MEMORY:?}", pids: 512}
 
-  ontology-pg:
-    <<: *postgres
-    labels: {bot-platform.config: "9ff537dd839e"}
+  runtime-pg-backup:
+    <<: *backup
+    labels: {bot-platform.config: "b7cb78a4fdb8"}
     environment:
+      <<: *environment
+      PG_ROLE: runtime
+      # UTC. 넷이 한꺼번에 디스크를 읽지 않게 나눔
+      PG_BACKUP_HOUR: "17"
+    configs:
+      - {source: postgres-ops, target: /usr/local/bin/pg-ops}
+      - {source: postgres-lib, target: /usr/local/lib/bot-postgres.sh}
+    secrets:
+      - postgres-backup-cipher
+      - postgres-backup-s3-access-key
+      - postgres-backup-s3-secret-key
+    volumes:
+      - ${RUNTIME_PG_DATA:?}:/var/lib/postgresql/data:ro
+      - ${RUNTIME_PG_WAL:?}:/var/lib/postgresql/wal:ro
+      - ${POSTGRES_BACKUP_DATA:?}:/var/lib/pgbackrest
+      - runtime-pg-socket:/var/run/postgresql
+      - pgbackrest-files:/opt/pgbackrest:ro
+    depends_on:
+      runtime-pg: {condition: service_healthy}
+      backup-relay: {condition: service_healthy}
+    networks: [data]
+
+  ontology-pg:
+    <<: *server
+    labels: {bot-platform.config: "5f2e273fa67b"}
+    environment:
+      <<: *environment
       PG_ROLE: ontology
       PG_DATABASES: ontology
       PG_INIT: ${PG_INIT:?}
@@ -58,11 +178,24 @@ services:
       - -cmax_connections=100
       - -cshared_buffers=${ONTOLOGY_PG_SHARED_BUFFERS:?}
       - -cshared_preload_libraries=pg_stat_statements,pgaudit
-    configs: [{source: postgres-entrypoint, target: /usr/local/bin/bot-postgres}]
-    secrets: [{source: ontology-pg-app-password, target: pg-app-password}]
+    configs:
+      - {source: postgres-entrypoint, target: /usr/local/bin/bot-postgres}
+      - {source: postgres-lib, target: /usr/local/lib/bot-postgres.sh}
+    secrets:
+      - {source: ontology-pg-app-password, target: pg-app-password}
+      - {source: ontology-pg-server-tls-crt, target: pg-tls-crt}
+      - {source: ontology-pg-server-tls-key, target: pg-tls-key}
+      - {source: ontology-pg-server-tls-ca, target: pg-tls-ca}
+      - postgres-replication-password
+      - postgres-backup-cipher
+      - postgres-backup-s3-access-key
+      - postgres-backup-s3-secret-key
     volumes:
       - ${ONTOLOGY_PG_DATA:?}:/var/lib/postgresql/data
       - ${ONTOLOGY_PG_WAL:?}:/var/lib/postgresql/wal
+      - ${POSTGRES_BACKUP_DATA:?}:/var/lib/pgbackrest
+      - ontology-pg-socket:/var/run/postgresql
+      - pgbackrest-files:/opt/pgbackrest:ro
     networks:
       data: {aliases: [ontology-pg-rw]}
     healthcheck:
@@ -75,10 +208,37 @@ services:
       resources:
         limits: {cpus: "${ONTOLOGY_PG_CPUS:?}", memory: "${ONTOLOGY_PG_MEMORY:?}", pids: 512}
 
-  temporal-pg:
-    <<: *postgres
-    labels: {bot-platform.config: "9ff537dd839e"}
+  ontology-pg-backup:
+    <<: *backup
+    labels: {bot-platform.config: "b7cb78a4fdb8"}
     environment:
+      <<: *environment
+      PG_ROLE: ontology
+      # UTC. 넷이 한꺼번에 디스크를 읽지 않게 나눔
+      PG_BACKUP_HOUR: "18"
+    configs:
+      - {source: postgres-ops, target: /usr/local/bin/pg-ops}
+      - {source: postgres-lib, target: /usr/local/lib/bot-postgres.sh}
+    secrets:
+      - postgres-backup-cipher
+      - postgres-backup-s3-access-key
+      - postgres-backup-s3-secret-key
+    volumes:
+      - ${ONTOLOGY_PG_DATA:?}:/var/lib/postgresql/data:ro
+      - ${ONTOLOGY_PG_WAL:?}:/var/lib/postgresql/wal:ro
+      - ${POSTGRES_BACKUP_DATA:?}:/var/lib/pgbackrest
+      - ontology-pg-socket:/var/run/postgresql
+      - pgbackrest-files:/opt/pgbackrest:ro
+    depends_on:
+      ontology-pg: {condition: service_healthy}
+      backup-relay: {condition: service_healthy}
+    networks: [data]
+
+  temporal-pg:
+    <<: *server
+    labels: {bot-platform.config: "5f2e273fa67b"}
+    environment:
+      <<: *environment
       PG_ROLE: temporal
       PG_DATABASES: temporal temporal_visibility
       PG_INIT: ${PG_INIT:?}
@@ -87,11 +247,24 @@ services:
       - -cmax_connections=100
       - -cshared_buffers=${TEMPORAL_PG_SHARED_BUFFERS:?}
       - -cshared_preload_libraries=pg_stat_statements,pgaudit
-    configs: [{source: postgres-entrypoint, target: /usr/local/bin/bot-postgres}]
-    secrets: [{source: temporal-pg-app-password, target: pg-app-password}]
+    configs:
+      - {source: postgres-entrypoint, target: /usr/local/bin/bot-postgres}
+      - {source: postgres-lib, target: /usr/local/lib/bot-postgres.sh}
+    secrets:
+      - {source: temporal-pg-app-password, target: pg-app-password}
+      - {source: temporal-pg-server-tls-crt, target: pg-tls-crt}
+      - {source: temporal-pg-server-tls-key, target: pg-tls-key}
+      - {source: temporal-pg-server-tls-ca, target: pg-tls-ca}
+      - postgres-replication-password
+      - postgres-backup-cipher
+      - postgres-backup-s3-access-key
+      - postgres-backup-s3-secret-key
     volumes:
       - ${TEMPORAL_PG_DATA:?}:/var/lib/postgresql/data
       - ${TEMPORAL_PG_WAL:?}:/var/lib/postgresql/wal
+      - ${POSTGRES_BACKUP_DATA:?}:/var/lib/pgbackrest
+      - temporal-pg-socket:/var/run/postgresql
+      - pgbackrest-files:/opt/pgbackrest:ro
     networks:
       data: {aliases: [temporal-pg-rw]}
     healthcheck:
@@ -104,10 +277,37 @@ services:
       resources:
         limits: {cpus: "${TEMPORAL_PG_CPUS:?}", memory: "${TEMPORAL_PG_MEMORY:?}", pids: 512}
 
-  langfuse-pg:
-    <<: *postgres
-    labels: {bot-platform.config: "9ff537dd839e"}
+  temporal-pg-backup:
+    <<: *backup
+    labels: {bot-platform.config: "b7cb78a4fdb8"}
     environment:
+      <<: *environment
+      PG_ROLE: temporal
+      # UTC. 넷이 한꺼번에 디스크를 읽지 않게 나눔
+      PG_BACKUP_HOUR: "19"
+    configs:
+      - {source: postgres-ops, target: /usr/local/bin/pg-ops}
+      - {source: postgres-lib, target: /usr/local/lib/bot-postgres.sh}
+    secrets:
+      - postgres-backup-cipher
+      - postgres-backup-s3-access-key
+      - postgres-backup-s3-secret-key
+    volumes:
+      - ${TEMPORAL_PG_DATA:?}:/var/lib/postgresql/data:ro
+      - ${TEMPORAL_PG_WAL:?}:/var/lib/postgresql/wal:ro
+      - ${POSTGRES_BACKUP_DATA:?}:/var/lib/pgbackrest
+      - temporal-pg-socket:/var/run/postgresql
+      - pgbackrest-files:/opt/pgbackrest:ro
+    depends_on:
+      temporal-pg: {condition: service_healthy}
+      backup-relay: {condition: service_healthy}
+    networks: [data]
+
+  langfuse-pg:
+    <<: *server
+    labels: {bot-platform.config: "5f2e273fa67b"}
+    environment:
+      <<: *environment
       PG_ROLE: langfuse
       PG_DATABASES: langfuse
       PG_INIT: ${PG_INIT:?}
@@ -116,11 +316,24 @@ services:
       - -cmax_connections=100
       - -cshared_buffers=${LANGFUSE_PG_SHARED_BUFFERS:?}
       - -cshared_preload_libraries=pg_stat_statements,pgaudit
-    configs: [{source: postgres-entrypoint, target: /usr/local/bin/bot-postgres}]
-    secrets: [{source: langfuse-pg-app-password, target: pg-app-password}]
+    configs:
+      - {source: postgres-entrypoint, target: /usr/local/bin/bot-postgres}
+      - {source: postgres-lib, target: /usr/local/lib/bot-postgres.sh}
+    secrets:
+      - {source: langfuse-pg-app-password, target: pg-app-password}
+      - {source: langfuse-pg-server-tls-crt, target: pg-tls-crt}
+      - {source: langfuse-pg-server-tls-key, target: pg-tls-key}
+      - {source: langfuse-pg-server-tls-ca, target: pg-tls-ca}
+      - postgres-replication-password
+      - postgres-backup-cipher
+      - postgres-backup-s3-access-key
+      - postgres-backup-s3-secret-key
     volumes:
       - ${LANGFUSE_PG_DATA:?}:/var/lib/postgresql/data
       - ${LANGFUSE_PG_WAL:?}:/var/lib/postgresql/wal
+      - ${POSTGRES_BACKUP_DATA:?}:/var/lib/pgbackrest
+      - langfuse-pg-socket:/var/run/postgresql
+      - pgbackrest-files:/opt/pgbackrest:ro
     networks:
       data: {aliases: [langfuse-pg-rw]}
     healthcheck:
@@ -133,9 +346,43 @@ services:
       resources:
         limits: {cpus: "${LANGFUSE_PG_CPUS:?}", memory: "${LANGFUSE_PG_MEMORY:?}", pids: 512}
 
+  langfuse-pg-backup:
+    <<: *backup
+    labels: {bot-platform.config: "b7cb78a4fdb8"}
+    environment:
+      <<: *environment
+      PG_ROLE: langfuse
+      # UTC. 넷이 한꺼번에 디스크를 읽지 않게 나눔
+      PG_BACKUP_HOUR: "20"
+    configs:
+      - {source: postgres-ops, target: /usr/local/bin/pg-ops}
+      - {source: postgres-lib, target: /usr/local/lib/bot-postgres.sh}
+    secrets:
+      - postgres-backup-cipher
+      - postgres-backup-s3-access-key
+      - postgres-backup-s3-secret-key
+    volumes:
+      - ${LANGFUSE_PG_DATA:?}:/var/lib/postgresql/data:ro
+      - ${LANGFUSE_PG_WAL:?}:/var/lib/postgresql/wal:ro
+      - ${POSTGRES_BACKUP_DATA:?}:/var/lib/pgbackrest
+      - langfuse-pg-socket:/var/run/postgresql
+      - pgbackrest-files:/opt/pgbackrest:ro
+    depends_on:
+      langfuse-pg: {condition: service_healthy}
+      backup-relay: {condition: service_healthy}
+    networks: [data]
+
 configs:
   postgres-entrypoint:
     file: postgres/entrypoint.sh
+  postgres-lib:
+    file: postgres/lib.sh
+  postgres-ops:
+    file: postgres/ops.sh
+  backup-relay-config:
+    file: postgres/backup-relay.cfg
+  backup-relay-entrypoint:
+    file: postgres/backup-relay.sh
 
 secrets:
   runtime-pg-app-password:
@@ -146,13 +393,51 @@ secrets:
     file: ${BOT_SECRETS_DIR:?}/temporal-pg-app/password
   langfuse-pg-app-password:
     file: ${BOT_SECRETS_DIR:?}/langfuse-pg-app/password
+  runtime-pg-server-tls-crt:
+    file: ${BOT_SECRETS_DIR:?}/runtime-pg-server-tls/tls.crt
+  runtime-pg-server-tls-key:
+    file: ${BOT_SECRETS_DIR:?}/runtime-pg-server-tls/tls.key
+  runtime-pg-server-tls-ca:
+    file: ${BOT_SECRETS_DIR:?}/runtime-pg-server-tls/ca.crt
+  ontology-pg-server-tls-crt:
+    file: ${BOT_SECRETS_DIR:?}/ontology-pg-server-tls/tls.crt
+  ontology-pg-server-tls-key:
+    file: ${BOT_SECRETS_DIR:?}/ontology-pg-server-tls/tls.key
+  ontology-pg-server-tls-ca:
+    file: ${BOT_SECRETS_DIR:?}/ontology-pg-server-tls/ca.crt
+  temporal-pg-server-tls-crt:
+    file: ${BOT_SECRETS_DIR:?}/temporal-pg-server-tls/tls.crt
+  temporal-pg-server-tls-key:
+    file: ${BOT_SECRETS_DIR:?}/temporal-pg-server-tls/tls.key
+  temporal-pg-server-tls-ca:
+    file: ${BOT_SECRETS_DIR:?}/temporal-pg-server-tls/ca.crt
+  langfuse-pg-server-tls-crt:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-pg-server-tls/tls.crt
+  langfuse-pg-server-tls-key:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-pg-server-tls/tls.key
+  langfuse-pg-server-tls-ca:
+    file: ${BOT_SECRETS_DIR:?}/langfuse-pg-server-tls/ca.crt
+  postgres-replication-password:
+    file: ${BOT_SECRETS_DIR:?}/postgres-replication/password
+  postgres-backup-cipher:
+    file: ${BOT_SECRETS_DIR:?}/postgres-backup-cipher/passphrase
+  postgres-backup-s3-access-key:
+    file: ${BOT_SECRETS_DIR:?}/postgres-backup-s3/access-key
+  postgres-backup-s3-secret-key:
+    file: ${BOT_SECRETS_DIR:?}/postgres-backup-s3/secret-key
 
 volumes:
+  postgres-backup-data:
+  pgbackrest-files:
   runtime-pg-data:
   runtime-pg-wal:
+  runtime-pg-socket:
   ontology-pg-data:
   ontology-pg-wal:
+  ontology-pg-socket:
   temporal-pg-data:
   temporal-pg-wal:
+  temporal-pg-socket:
   langfuse-pg-data:
   langfuse-pg-wal:
+  langfuse-pg-socket:
