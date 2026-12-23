@@ -14,7 +14,7 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `compose/tls/` | cert-manager `ClusterIssuer`와 Compose용 인증서 발급·검사([TLS 인증서](docs/design/tls.md)) | 있음 |
 | `compose/proxy/` | Compose 프록시의 인증서 발급·검사([웹훅 인바운드](docs/design/ingress.md)) | 있음 |
 | `tools/images.sh` | `versions.yaml`에서 뽑은 이미지 목록 | 있음 |
-| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `compose-pg.sh`(Compose Postgres의 백업·승격·복구, docker 필요), `cnpg-failover.sh`(Postgres 클러스터 렌더링, kind 장애 조치), `cnpg-pitr.sh`(CNPG 백업 렌더링, kind 시점 복구와 아카이브 경보), `migrate.sh`·`migrate-kind.sh`(마이그레이션 도구와 실패했을 때의 배포), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `egress.sh`(아웃바운드 허용 목록, 프록시와 정책을 띄운 접속 확인), `egress-components.sh`(차트를 kind에 설치해 정책 아래에서 구성요소 기동 확인), `ingress.sh`(웹훅 프록시의 경로·발신 IP·크기·속도 제한, docker와 kind 필요), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
+| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `compose-pg.sh`(Compose Postgres의 백업·승격·복구, docker 필요), `cnpg-failover.sh`(Postgres 클러스터 렌더링, kind 장애 조치), `cnpg-pitr.sh`(CNPG 백업 렌더링, kind 시점 복구와 아카이브 경보), `cnpg-upgrade.sh`(업그레이드 스크립트의 중단 조건과 대조, kind 마이너·메이저 리허설), `migrate.sh`·`migrate-kind.sh`(마이그레이션 도구와 실패했을 때의 배포), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `egress.sh`(아웃바운드 허용 목록, 프록시와 정책을 띄운 접속 확인), `egress-components.sh`(차트를 kind에 설치해 정책 아래에서 구성요소 기동 확인), `ingress.sh`(웹훅 프록시의 경로·발신 IP·크기·속도 제한, docker와 kind 필요), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
 | `values-company.yaml`, `values-local.yaml` | 두 대상에서 다른 Helm 값([계약](docs/design/tasks/dp-values.md)) | 있음 |
 | `compose/`, `env/company.env`, `env/local.env` | Compose 파일과 환경별 값([계약](docs/design/tasks/dp-compose.md)). `deploy.sh`는 마이그레이션이 성공한 뒤 서비스를 올림. `compose/postgres/`는 Postgres의 백업·승격 스크립트와 서버 2대 구성. 관측 파일은 비어 있음 | 일부 있음 |
 | `egress-allow.yaml` | 구성요소별 외부 호스트 허용 목록([아웃바운드와 네트워크 정책](docs/design/egress.md)) | 있음 |
@@ -77,7 +77,11 @@ tests/cnpg-failover.sh          # 렌더링 검사, 주 파드 삭제, 주 노�
 tests/cnpg-failover.sh render   # 렌더링 검사만
 tests/cnpg-pitr.sh              # 백업, 임의 시각 복구와 행 대조, 스냅샷 정리, 저장소를 멈춘 아카이브 경보. 노드 1개
 tests/cnpg-pitr.sh render       # 렌더링 검사만
+tests/cnpg-upgrade.sh           # 마이너, 논리 복제, 실패한 메이저, in-place 메이저와 이전 백업 복구. 노드 3개
+tests/cnpg-upgrade.sh render    # 클러스터가 필요 없는 검사만
 ```
+
+사내 클러스터의 Postgres 이미지는 [업그레이드 런북](docs/runbooks/postgres-upgrade.md)대로 스크립트로 먼저 올리고 버전 PR을 나중에 병합한다. 차트의 정책이 다른 경로의 이미지 변경을 거부한다.
 
 ## 값 파일
 

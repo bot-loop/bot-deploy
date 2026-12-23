@@ -15,10 +15,11 @@
 2. 복구할 수 있는 범위 안인지 확인. 목표가 `firstRecoverabilityPoint`보다 앞이면 복구할 수 없음
 
    ```sh
-   kubectl -n bot-platform get objectstore postgres-backup -o yaml | yq '.status.serverRecoveryWindow."runtime-pg"'
+   kubectl -n bot-platform get objectstore postgres-backup -o yaml | yq '.status.serverRecoveryWindow."runtime-pg-18"'
    kubectl -n bot-platform exec -c postgres runtime-pg-1 -- psql -c 'SELECT last_archived_time FROM pg_stat_archiver'
    ```
 
+   - `runtime-pg-18`은 보관 폴더 이름 `<클러스터>-<메이저 버전>`. 메이저를 올리기 전의 시점은 [업그레이드 런북](postgres-upgrade.md#새-버전으로-시작한-뒤의-되돌리기)
    - 두 번째 명령은 주 서버 파드에서 실행(`kubectl get cluster`의 `PRIMARY`). 이 시각이 목표보다 뒤여야 함. 저장소에 있는 WAL이 목표에 못 미치면 복구가 실패함
 
 3. 복구용 클러스터를 만듦. 운영과 같은 크기의 볼륨 한 벌이 더 필요함

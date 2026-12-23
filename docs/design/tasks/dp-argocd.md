@@ -64,6 +64,7 @@ argocd app sync bot-platform
 2. 사람이 검토하고 병합. 자동 병합은 쓰지 않음
 3. `bot-platform-services`가 `main`을 읽어 맞춤
 
+- Postgres 이미지를 바꾸는 PR은 클러스터를 먼저 올린 뒤 병합함([업그레이드 런북](../../runbooks/postgres-upgrade.md#이미지를-바꾸는-순서)). 먼저 병합하면 `bot-platform-data`의 동기화가 정책에 막혀 실패함
 - 서비스를 처음 더하는 PR은 `dp-umbrella.md`의 「서비스 차트 추가」를 따름
 - 서비스 저장소 CI의 PR 생성은 아직 없음. 서비스 차트가 나온 뒤 서비스 저장소에서 만듦
 
