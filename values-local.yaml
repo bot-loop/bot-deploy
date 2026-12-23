@@ -52,6 +52,15 @@ postgres:
     endpointURL: http://bot-platform-s3-all-in-one:8333
     bucket: postgres-backup
     retentionPolicy: 7d
+    volumeSnapshotClass: none
+    endpointCIDRs: []
+    sidecarResources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
 
 tls:
   clusterIssuer: local-ca
@@ -190,6 +199,7 @@ langfuse:
         createBuckets:
           - {name: langfuse}
           - {name: langfuse-events, ttl: 7d}
+          - {name: postgres-backup}
       data:
         size: 5Gi
       resources:

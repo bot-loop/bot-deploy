@@ -52,6 +52,15 @@ postgres:
     endpointURL: https://postgres-backup-endpoint.invalid
     bucket: postgres-backup-bucket.invalid
     retentionPolicy: 35d
+    volumeSnapshotClass: postgres-snapshot-class.invalid
+    endpointCIDRs: [postgres-backup-address.invalid]
+    sidecarResources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+      limits:
+        cpu: 500m
+        memory: 1Gi
 
 tls:
   clusterIssuer: tls-cluster-issuer.invalid
@@ -190,6 +199,7 @@ langfuse:
         createBuckets:
           - {name: langfuse}
           - {name: langfuse-events, ttl: 90d}
+          - {name: postgres-backup}
       data:
         size: 1200Gi
       resources:

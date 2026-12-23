@@ -457,8 +457,10 @@ def template_rejects_bad_retention():
 # --- NetworkPolicy. default-deny 아래에서는 보내는 쪽과 받는 쪽 정책이 모두 열어야 닿음
 
 def selects(selector, labels):
-    check(set(selector) <= {"matchLabels"}, f"읽지 못하는 셀렉터: {selector}")
-    return (selector.get("matchLabels") or {}).items() <= labels.items()
+    expressions = selector.get("matchExpressions") or []
+    check(set(selector) <= {"matchLabels", "matchExpressions"} and all(e["operator"] == "Exists" for e in expressions),
+          f"읽지 못하는 셀렉터: {selector}")
+    return (selector.get("matchLabels") or {}).items() <= labels.items() and all(e["key"] in labels for e in expressions)
 
 
 def policy_allows(target, direction, pod_labels, peer_labels, port):

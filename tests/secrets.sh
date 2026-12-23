@@ -81,7 +81,8 @@ files_hold_env_values() {
   generate || return 1
   local s k var
   while read -r s k var; do
-    [ "$(cat "$tmp/out/$s/$k")" = "$(value "$var")" ] || { echo "값이 다름: $s/$k"; return 1; }
+    # 끝 줄바꿈까지 바이트 단위로 비교
+    printf '%s' "$(value "$var")" | cmp -s - "$tmp/out/$s/$k" || { echo "값이 다름: $s/$k"; return 1; }
   done < <(yq -r '.secrets[] | .name as $s | .keys[] | select(has("env")) | $s + " " + .key + " " + .env' secrets.schema.yaml)
 }
 
@@ -93,7 +94,8 @@ c = json.load(open(sys.argv[1]))["identities"]
 assert len(c) == 1 and c[0]["name"] == os.environ["AK"]
 assert c[0]["credentials"] == [{"accessKey": os.environ["AK"], "secretKey": os.environ["SK"]}]
 assert c[0]["actions"] == ["Admin", "Read", "Write", "List", "Tagging"]
-' "$tmp/out/langfuse-s3/seaweedfs_s3_config"
+' "$tmp/out/langfuse-s3/seaweedfs_s3_config" || return 1
+  [ "$(tail -c1 "$tmp/out/langfuse-s3/seaweedfs_s3_config")" = '}' ] || { echo "끝에 줄바꿈이 있음"; return 1; }
 }
 
 files_and_folders_are_private() {
@@ -117,10 +119,28 @@ k8s_and_files_hold_same_keys() {
   grep -qF -- '--context fake apply --server-side' "$tmp/apply.args" || { cat "$tmp/apply.args"; return 1; }
   local s k
   while IFS=/ read -r s k; do
+    [ "$k" != seaweedfs_s3_config ] || continue
     S=$s K=$k yq -r 'select(.metadata.name == strenv(S)) | .data[strenv(K)]' "$tmp/apply.yaml" |
       base64 -d | cmp -s - "$tmp/out/$s/$k" || { echo "값이 다름: $s/$k"; return 1; }
   done < <(k8s_keys)
   [ "$(yq -N -r '.metadata.namespace' "$tmp/apply.yaml" | sort -u)" = bot-platform ]
+}
+
+# 로컬 쿠버네티스의 SeaweedFS에만 백업 버킷만 쓰는 계정이 더 있음
+k8s_s3_config_adds_backup_account() {
+  generate && secrets k8s --context fake --env "$tmp/good.env" >/dev/null || return 1
+  yq -r 'select(.metadata.name == "langfuse-s3") | .data.seaweedfs_s3_config' "$tmp/apply.yaml" |
+    base64 -d >"$tmp/k8s-s3.json"
+  AK=$(value POSTGRES_BACKUP_S3_ACCESS_KEY) SK=$(value POSTGRES_BACKUP_S3_SECRET_KEY) python3 -c '
+import json, os, sys
+files, k8s = (json.load(open(p))["identities"] for p in sys.argv[1:])
+assert k8s[:-1] == files, k8s
+assert k8s[-1] == {
+    "name": "postgres-backup",
+    "credentials": [{"accessKey": os.environ["AK"], "secretKey": os.environ["SK"]}],
+    "actions": [f"{a}:postgres-backup" for a in ("Read", "Write", "List", "Tagging")],
+}
+' "$tmp/out/langfuse-s3/seaweedfs_s3_config" "$tmp/k8s-s3.json"
 }
 
 external_and_k8s_hold_same_keys() {
@@ -164,6 +184,7 @@ chart_refs() {
   {
     yq -N -r '.. | select(tag == "!!map" and has("secretKeyRef")) | .secretKeyRef | .name + " " + .key' "$tmp/no-crd.yaml"
     yq -N -r '.. | select(tag == "!!map" and has("secretRef")) | .secretRef.name + " *"' "$tmp/no-crd.yaml"
+    yq -N -r 'select(.kind == "ObjectStore") | .spec.configuration.s3Credentials[] | .name + " " + .key' "$tmp/no-crd.yaml"
     yq -N -r 'select(.kind == "ClickHouseCluster") | .spec.settings.defaultUserPassword.secret | .name + " " + .key' "$tmp/no-crd.yaml"
     yq -N -r '.. | select(tag == "!!map" and has("volumes")) | .volumes[] | select(has("secret")) | .secret.secretName + " *"' "$tmp/no-crd.yaml"
     yq -N -r 'select(.kind == "Deployment" or .kind == "StatefulSet" or .kind == "Job") |
@@ -281,10 +302,80 @@ check_rejects_bad_files() {
   fails "일반 파일이 아님: $f" check --out "$tmp/out"
 }
 
-folder_in_place_of_file_is_rejected() {
-  rm -rf "$tmp/out"
-  mkdir -p "$tmp/out/langfuse-app/salt"
-  fails '파일 자리에 폴더가 있음' files --env "$tmp/good.env" --out "$tmp/out"
+check_rejects_open_folders() {
+  local d mode
+  generate || return 1
+  for d in "$tmp/out" "$tmp/out/langfuse-app"; do
+    for mode in 755 750 701 500; do
+      chmod "$mode" "$d"
+      fails "권한 0700인 폴더가 아님: $d" check --out "$tmp/out" || { chmod 700 "$d"; return 1; }
+      chmod 700 "$d"
+    done
+  done
+  chmod g+s "$tmp/out" "$tmp/out/langfuse-app"
+  secrets check --out "$tmp/out" >/dev/null
+}
+
+# 비밀값 파일마다 "<체크섬> <크기> <경로>"
+snapshot() { (cd "$tmp/out" && find . -type f -exec cksum {} + | sort -k3); }
+
+# 마지막 대상이 막혀 있어도 앞의 파일이 바뀌지 않음
+blocked_target_changes_nothing() {
+  local last before
+  last=$(yq -r '.secrets[] | .name as $s | .keys[] | $s + "/" + .key' secrets.schema.yaml | tail -n 1)
+  sed 's/$/-new/' "$tmp/good.env" >"$tmp/new.env"
+  chmod 600 "$tmp/new.env"
+
+  # 파일 자리에 폴더
+  generate || return 1
+  rm "$tmp/out/$last" && mkdir "$tmp/out/$last" || return 1
+  before=$(snapshot)
+  fails '파일 자리에 폴더가 있음' files --env "$tmp/new.env" --out "$tmp/out" || return 1
+  same "$before" "$(snapshot)" "파일이 바뀜" || return 1
+
+  # 폴더 자리에 파일
+  generate || return 1
+  rm -rf "$tmp/out/${last%/*}" && : >"$tmp/out/${last%/*}" || return 1
+  before=$(snapshot)
+  fails "${last%/*}" files --env "$tmp/new.env" --out "$tmp/out" || return 1
+  same "$before" "$(snapshot)" "파일이 바뀜"
+}
+
+# 저장소 복사본에서 돌려 실제 작업 폴더에는 아무것도 만들지 않음
+out_inside_repo_must_be_ignored() {
+  local repo=$tmp/repo msg='git이 무시하는 경로로 확인되지 않음'
+  rm -rf "$repo" "$tmp/link" "$tmp/outer" "$tmp/repolink"
+  mkdir -p "$repo/local" "$repo/docs" "$repo/out" "$tmp/outer"
+  cp local/secrets.sh "$repo/local/"
+  cp secrets.schema.yaml .gitignore "$repo/"
+  git init -q "$repo" || return 1
+  ln -s "$repo/docs" "$tmp/link"
+  ln -s "$repo/docs" "$tmp/outer/langfuse-app"
+  ln -s "$repo" "$tmp/repolink"
+  (
+    cd "$repo" || exit 1
+    for out in leak "$repo/leak" "$repo" leak/ out/../leak "$tmp/link" "$tmp/link/new" "$tmp/outer"; do
+      fails "$msg" files --env "$tmp/good.env" --out "$out" || exit 1
+      fails "$msg" check --out "$out" || exit 1
+    done
+    fails '없는 폴더 뒤에 ..이 있음' files --env "$tmp/good.env" --out out/none/../../leak || exit 1
+    # 링크 경로로 실행해 저장소 루트와 --out의 표기가 달라도 거부
+    (cd "$tmp/repolink" && fails "$msg" files --env "$tmp/good.env" --out "$repo/leak") || exit 1
+    [ -z "$(find "$repo" "$tmp/outer" -name salt)" ] || { echo "거부하고도 파일을 만듦"; exit 1; }
+    for out in out/secrets "$repo/out/new/" ./out/./dot; do
+      if ! secrets files --env "$tmp/good.env" --out "$out" >/dev/null ||
+        ! secrets check --out "$out" >/dev/null; then
+        echo "무시하는 경로를 거부함: $out"
+        exit 1
+      fi
+    done
+    # 무시 규칙에 걸려도 이미 추적 중인 파일이면 커밋됨
+    git add -f out/secrets/langfuse-app/salt || exit 1
+    fails "$msg" files --env "$tmp/good.env" --out out/secrets || exit 1
+    # git 저장소가 아닌 복사본은 커밋될 곳이 없어 막지 않음
+    rm -rf .git
+    secrets files --env "$tmp/good.env" --out leak >/dev/null
+  )
 }
 
 # bad_line <줄> <메시지>
@@ -351,11 +442,12 @@ secret_files_are_ignored_by_git() {
 
 ran=0 failed=0
 for t in files_hold_every_schema_key files_hold_env_values seaweedfs_config_matches_keys \
-  files_and_folders_are_private k8s_and_files_hold_same_keys external_and_k8s_hold_same_keys \
+  files_and_folders_are_private k8s_and_files_hold_same_keys k8s_s3_config_adds_backup_account external_and_k8s_hold_same_keys \
   external_template_builds_same_s3_config external_options_apply chart_refs_are_in_schema \
   compose_refs_are_in_schema schema_keys_are_read_by_chart \
   missing_keys_are_rejected env_file_must_be_0600 check_rejects_bad_files \
-  folder_in_place_of_file_is_rejected malformed_env_is_rejected output_never_contains_values \
+  check_rejects_open_folders blocked_target_changes_nothing out_inside_repo_must_be_ignored \
+  malformed_env_is_rejected output_never_contains_values \
   bad_arguments_are_rejected secret_files_are_ignored_by_git; do
   ran=$((ran + 1))
   if "$t"; then echo "ok $t"; else echo "FAIL $t"; failed=$((failed + 1)); fi

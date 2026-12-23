@@ -8,6 +8,9 @@ values:
   - {key: "postgres.backup.endpointURL", why: "외부 의존 주소: 원격지 백업 저장소"}
   - {key: "postgres.backup.bucket", why: "외부 의존 주소: 원격지 백업 저장소"}
   - {key: "postgres.backup.retentionPolicy", why: "보관 기간"}
+  - {key: "postgres.backup.volumeSnapshotClass", why: "자원: 스냅샷 종류"}
+  - {key: "postgres.backup.endpointCIDRs", why: "외부 의존 주소: 원격지 백업 저장소"}
+  - {key: "postgres.backup.sidecarResources.*.*", why: "자원"}
   - {key: "tls.clusterIssuer", why: "인증서 발급자"}
   - {key: "ingress.className", why: "도메인: 그 도메인을 받는 인그레스 컨트롤러"}
   - {key: "ingress.hosts.*", why: "도메인"}
@@ -69,6 +72,16 @@ rendered:
   - {resource: "Cluster/*-pg", path: "spec/*torage/size", why: 디스크 크기}
   - {resource: "Cluster/*-pg", path: "spec/*torage/storageClass", why: 디스크 종류}
   - {resource: "Cluster/*-pg", path: spec/postgresql/parameters/max_slot_wal_keep_size, why: 템플릿이 WAL 볼륨 크기에서 계산}
+  - {resource: "Cluster/*-pg", path: spec/backup/volumeSnapshot/className, why: 스냅샷 종류}
+  - {resource: ObjectStore/postgres-backup, path: spec/configuration/endpointURL, why: 원격지 백업 저장소}
+  - {resource: ObjectStore/postgres-backup, path: spec/configuration/destinationPath, why: 원격지 백업 저장소}
+  - {resource: ObjectStore/postgres-backup, path: spec/retentionPolicy, why: 보관 기간}
+  - {resource: ObjectStore/postgres-backup, path: "spec/instanceSidecarConfiguration/resources/*/*", why: 자원}
+  - {resource: NetworkPolicy/postgres-backup-external, path: "spec/egress/*/to/*/ipBlock/cidr", why: 원격지 백업 저장소의 주소}
+  - {resource: NetworkPolicy/postgres-backup-external, path: "spec/egress/*/ports/*/*", why: 원격지 백업 저장소의 포트}
+  - {resource: "ScheduledBackup/*-pg-snapshot", path: spec/suspend, why: 로컬에는 스냅샷 클래스가 없음}
+  - {resource: "ScheduledBackup/*-pg-snapshot", path: spec/method, why: 위와 같음. 멈춰 둔 예약}
+  - {resource: "ScheduledBackup/*-pg-snapshot", path: spec/pluginConfiguration/name, why: 위와 같음. 멈춰 둔 예약}
   - {resource: Secret/bot-platform-s3-sftp-secret, path: "stringData/*", why: 렌더링마다 무작위. 읽는 파드 없음}
   - {resource: "Certificate/*", path: spec/issuerRef/name, why: 인증서 발급자}
   - {resource: Certificate/edge-tls, path: "spec/dnsNames/*", why: 도메인}
@@ -80,7 +93,6 @@ rendered:
   - {resource: Deployment/edge-proxy, path: "spec/template/spec/containers/*/env/[WEBHOOK_JIRA_ALLOW]/value", why: Jira 주소}
 # 아직 읽는 템플릿이 없는 오버레이 키. 템플릿을 만드는 이슈가 지움
 pending:
-  - {key: postgres.backup, issues: [20]}
   - {key: ingress.hosts.temporal, issues: [32]}
   - {key: ingress.hosts.codec, issues: [35]}
   - {key: oidc.groups, issues: [32]}

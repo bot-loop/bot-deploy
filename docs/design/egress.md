@@ -41,7 +41,8 @@ egress-<구성요소>(Envoy, 허용 목록) ──▶ 외부 호스트:443      
 
 - `default-deny`가 네임스페이스의 모든 파드에서 들어오고 나가는 통신을 막음. 라벨이 없는 파드는 DNS 말고 아무 데도 닿지 않음
 - 구성요소 사이 경로는 `templates/network/_network.tpl`의 `paths` 한 줄이 보내는 쪽과 받는 쪽 정책을 함께 만듦
-- 바깥 주소를 여는 정책은 `egress-proxy-external` 하나이고 프록시 파드만 고름. 직접 나갈 때는 443과 공인 주소만, 사내 프록시가 있으면 그 포트(사설 주소 포함)
+- 인터넷으로 나가는 정책은 `egress-proxy-external` 하나이고 프록시 파드만 고름. 직접 나갈 때는 443과 공인 주소만, 사내 프록시가 있으면 그 포트(사설 주소 포함)
+- 원격 백업 저장소는 S3 프로토콜이라 프록시를 거치지 않음. `postgres-backup-external`이 Postgres 파드에 `postgres.backup.endpointCIDRs`의 주소와 저장소 포트만 엶
 - API 서버는 라벨로 고를 수 없어 운영자와 Postgres 파드에만 사설 대역의 443, 6443을 엶. 웹훅(9443)은 받는 쪽을 제한하지 않음
 - 정책을 지원하는 CNI가 필요. 지원하지 않는 CNI에서는 오류 없이 아무것도 막지 않으므로 설치 뒤 확인함. kind 0.33.0의 kindnet은 지원함(`tests/egress.sh`가 정책 전에는 열리고 뒤에는 막히는 것을 확인)
 - DNS는 `kube-system`의 `k8s-app: kube-dns` 파드만. NodeLocal DNSCache를 쓰는 클러스터는 `allow-dns`를 고쳐야 함
