@@ -112,9 +112,12 @@ docs/runbooks/postgres-upgrade.sh finish langfuse-pg langfuse-pg.record
    kubectl -n bot-platform exec -c postgres <주 서버 파드> -- vacuumdb --all --analyze-only
    ```
 
+- `backup`이 끝났는데 `start`가 백업이 없다고 멈추면 `backup`을 다시 실행. 플러그인은 다른 클러스터의 백업과 겹쳐 상태 갱신이 충돌하면 기록을 건너뜀(0.16.0 소스에서 확인)
 - 표를 세는 시간도 쓰기 중단에 들어감. 큰 표가 있으면 스테이징에서 `record`의 시간을 재 둠
 - `runtime-pg`가 멈춘 동안의 웹훅은 저장되지 않음. GitHub는 실패한 전송을 자동으로 다시 보내지 않으므로 끝난 뒤 저장소의 웹훅 전송 기록에서 다시 보냄
 - 보관 폴더를 메이저마다 나누는 이유: `pg_upgrade`는 타임라인을 1로 되돌림. 같은 폴더에 이어 쓰면 옛 WAL을 덮어쓸 수 있음
+- 이전 메이저의 폴더는 저절로 지워지지 않음. 플러그인의 보관 정책은 지금 쓰는 폴더에만 적용됨. 되돌릴 일이 없다고 정하고 `retentionPolicy`(7일)가 지나면 저장소에서 `barman/<클러스터>-<이전 메이저>`를 손으로 지움
+- 이전 메이저의 `Backup` 객체는 업그레이드 직후 플러그인이 쿠버네티스에서 지움. 저장소의 백업은 남아 있고 복구에는 객체가 필요 없음
 
 ### `pg_upgrade`가 실패했을 때
 

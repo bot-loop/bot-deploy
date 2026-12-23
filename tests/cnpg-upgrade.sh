@@ -413,7 +413,7 @@ manifest_matches_upgraded_cluster() {
 upgraded_cluster_writes_to_its_own_folder() {
   upgrade backup "$pg" || return 1
   k get objectstore postgres-backup -o yaml |
-    yq -e '.status.serverRecoveryWindow | has("runtime-pg-17") and has("runtime-pg-18")' >/dev/null
+    yq -e '.status.serverRecoveryWindow | (has("runtime-pg-17") and has("runtime-pg-18"))' >/dev/null
 }
 
 # 메이저 뒤의 되돌리기는 이전 폴더의 백업에서 복구
