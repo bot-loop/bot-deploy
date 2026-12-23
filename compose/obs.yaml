@@ -334,7 +334,7 @@ services:
   # 보관 기간·대시보드 적용과 개인정보 가림 확인. Helm과 같은 스크립트를 하루 한 번 돌림
   obs-daily:
     <<: *common
-    labels: {bot-platform.config: "2bdc265d4691"}
+    labels: {bot-platform.config: "131b00edb1fb"}
     image: docker.io/langfuse/langfuse-worker:4.98.0@sha256:b1bfe08d18ca8e5347e21750228a0440e9178e5436ff25f0b0ac98ce548daf86
     environment:
       LANGFUSE_URL: http://bot-platform-langfuse-web:3000
