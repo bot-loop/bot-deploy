@@ -373,9 +373,11 @@ YAML
 
 # 규칙이 읽는 CNPG와 플러그인의 지표 이름이 실제 exporter에 있는지. 이름이 틀리면 경보가 조용히 울리지 않음
 rule_metrics_are_exported() {
-  local name missing=
+  local name names missing=
   scrape || return 1
-  for name in $(grep -oE '\b(cnpg|barman_cloud)_[a-z_]+' alerts/postgres.yaml | sort -u); do
+  names=$(grep -oE '\b(cnpg|barman_cloud)_[a-z_]+' alerts/postgres.yaml | sort -u)
+  [ -n "$names" ] || return 1
+  for name in $names; do
     grep -qE "^$name(\{| )" "$tmp/metrics" || missing="$missing $name"
   done
   for name in 'cnpg_collector_sync_replicas{value="observed"}' 'cnpg_collector_sync_replicas{value="expected"}' \

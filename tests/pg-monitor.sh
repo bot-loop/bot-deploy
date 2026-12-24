@@ -188,16 +188,18 @@ starts_without_other_postgres() {
   local/secrets.sh files --env "$tmp/dotenv" --out "$tmp/secrets" >/dev/null &&
     compose/tls/certs.sh issue "$tmp/secrets" >/dev/null || return 1
   echo "BOT_SECRETS_DIR=$tmp/secrets" >"$tmp/live.env"
-  dc up --no-start --quiet-pull alertmanager && webhook_starts &&
-    dc up -d --wait --wait-timeout 180 --quiet-pull runtime-pg-backup runtime-pg-exporter node-exporter prometheus alertmanager ||
+  dc up --no-start --quiet-pull alertmanager && webhook_starts || return 1
+  dc up -d --wait --wait-timeout 180 --quiet-pull runtime-pg-backup runtime-pg-exporter node-exporter prometheus alertmanager ||
     { dc logs --tail 30; return 1; }
 }
 
 # 규칙이 읽는 이름을 postgres_exporter, node_exporter, 백업 컨테이너가 실제로 내는지. 대기 서버에만 있는 이름은 뺌
 rule_metrics_are_exported() {
-  local name missing=
+  local name names missing=
   until_ok 180 has 'bot_platform_pg_last_backup_timestamp_seconds > 0' || return 1
-  for name in $(grep -oE '\b(bot_platform_pg|pg|node_filesystem)_[a-z_]+' alerts/postgres.yaml | sort -u); do
+  names=$(grep -oE '\b(bot_platform_pg|pg|node_filesystem)_[a-z_]+' alerts/postgres.yaml | sort -u)
+  [ -n "$names" ] || return 1
+  for name in $names; do
     [ "$name" != bot_platform_pg_wal_receiver_up ] || continue
     has "$name" || missing="$missing $name"
   done
