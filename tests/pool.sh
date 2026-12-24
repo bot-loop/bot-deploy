@@ -695,7 +695,8 @@ kind_pool_survives_primary_node_isolation() {
   local old node fault
   old=$(status currentPrimary)
   node=$(k get pod "$old" -o jsonpath='{.spec.nodeName}')
-  echo "주 노드 ${node}, 풀의 파드 노드 $(k get pods -l cnpg.io/podRole=pooler -o jsonpath='{.items[*].spec.nodeName}')"
+  echo "차단할 노드의 풀 파드: $(k get pods -l cnpg.io/podRole=pooler --field-selector "spec.nodeName=$node" \
+    -o jsonpath='{.items[*].metadata.labels.cnpg\.io/poolerName}')" | tee -a "$tmp/measured"
   fault=$(now_ms) && net -I "$node" && after_fault "주 노드 차단" "$old" "$fault" && net -D "$node" &&
     wait_until 420 "옛 주 서버의 재합류" healthy && wait_until 120 "Pooler" poolers_ready
 }
