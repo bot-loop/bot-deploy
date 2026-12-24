@@ -116,8 +116,8 @@ Postgres 클러스터마다 키는 `instances`, `storageSize`, `walStorageSize`,
 
 | 이름 | company 인스턴스 | company 데이터 / WAL | company 자원 | local |
 |---|---|---|---|---|
-| `runtime` | 3 | `100Gi` / `20Gi` | 요청과 상한 모두 CPU `"2"`, 메모리 `4Gi` | 넷 모두 1인스턴스, `2Gi` / `1Gi`, 요청 `100m`·`512Mi`, 상한 `"1"`·`512Mi` |
-| `ontology` | 3 | `400Gi` / `20Gi` | 같음 | 같음 |
+| `runtime` | 3 | `120Gi` / `20Gi` | 요청과 상한 모두 CPU `"2"`, 메모리 `4Gi` | 넷 모두 1인스턴스, `2Gi` / `1Gi`, 요청 `100m`·`512Mi`, 상한 `"1"`·`512Mi` |
+| `ontology` | 3 | `450Gi` / `20Gi` | 같음 | 같음 |
 | `temporal` | 3 | `600Gi` / `50Gi` | 같음 | 같음 |
 | `langfuse` | 3 | `50Gi` / `10Gi` | 같음 | 같음 |
 

@@ -216,10 +216,10 @@
 | 트랜잭션 ID 나이 | 10억 초과 | 티켓 | `PostgresTransactionIdAgeHigh` |
 | 지표 없음 | 위 규칙이 읽는 지표가 15분 동안 없음 | 티켓 | `PostgresMetricsMissing` |
 | 복구 리허설 | 실패 1회 / 연속 2회 | 티켓 / 호출 | #39 |
-| 디스크 가득 참 예상 | 14일 추세로 30일 안 | 티켓 | #27 |
+| 디스크 가득 참 예상 | 14일 추세로 30일 안. 자료가 14일에 못 미치면 예측하지 않음 | 티켓 | `PostgresVolumeFullWithin30Days`([산정과 비교](../measurements/postgres-capacity.md#증가-추세-경보)) |
 
 - 임계값은 시작값이다. 첫 달 운영 기록으로 고친다
-- 규칙은 `alerts/postgres.yaml`, 테스트는 `alerts/tests/postgres_test.yaml`. 경보마다 울리는 경우와 울리지 않는 경우를 임계값의 양쪽에서 본다
+- 규칙은 `alerts/postgres.yaml`과 `alerts/capacity.yaml`(증가 추세), 테스트는 `alerts/tests/`. 경보마다 울리는 경우와 울리지 않는 경우를 임계값의 양쪽에서 본다
 - 차트는 자기 폴더 밖의 파일을 읽지 못해 `charts/bot-platform/alerts/`에 `alerts/`의 파일을 가리키는 심볼릭 링크를 둔다. Helm은 렌더링할 때 링크를 따라갔다고 INFO 줄을 남긴다
 
 ### 수집
@@ -315,8 +315,9 @@ Compose에서 다른 점
 
 ## 용량
 
-- 산정 가정과 월 증가량은 `docs/design/infra-sizing.md`에 있다
-- 3단계 인스턴스당 볼륨: `temporal-pg` 600GB, `ontology-pg` 400GB, `runtime-pg` 100GB, `langfuse-pg` 50GB. 2단계는 합쳐서 100GB로 시작한다
+- 규모별 부하 가정은 `docs/design/infra-sizing.md`, 표별 행 크기와 첫해 산정표는 [Postgres 첫해 용량](../measurements/postgres-capacity.md)에 있다
+- 볼륨은 산정값의 3배로 잡고 WAL 볼륨을 나눈다. `values-company.yaml`의 볼륨이 이보다 작으면 `go test ./tools/pg-capacity/...`가 실패한다
+- 3단계 인스턴스당 볼륨: `temporal-pg` 600GB, `ontology-pg` 450GB, `runtime-pg` 120GB, `langfuse-pg` 50GB. 2단계는 합쳐서 100GB로 시작한다
 - 복제 슬롯이 WAL을 무한히 붙잡지 않게 `max_slot_wal_keep_size`를 WAL 볼륨의 절반으로 둔다
 
 ## 사내 공용 PG 요구 조건

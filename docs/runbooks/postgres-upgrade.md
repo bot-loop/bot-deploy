@@ -64,8 +64,8 @@ docs/runbooks/postgres-upgrade.sh finish langfuse-pg langfuse-pg.record
 | 클러스터 | 방식 | 3단계 볼륨 | 첫 대기를 복제하는 시간(초당 200MB, 추정) |
 |---|---|---|---|
 | `langfuse-pg` | in-place | 50GB | 4분 |
-| `runtime-pg` | in-place | 100GB | 9분 |
-| `ontology-pg` | in-place | 400GB | 34분 |
+| `runtime-pg` | in-place | 120GB | 11분 |
+| `ontology-pg` | in-place | 450GB | 40분 |
 | `temporal-pg` | in-place | 600GB | 51분 |
 
 - 넷 다 in-place. 2단계는 네 클러스터를 합쳐 100GB라 가장 길어도 9분이고, 이름이 바뀌지 않아 차트와 서비스를 고칠 것이 없음

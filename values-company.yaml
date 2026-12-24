@@ -6,7 +6,7 @@ postgres:
   clusters:
     runtime:
       instances: 3
-      storageSize: 100Gi
+      storageSize: 120Gi
       walStorageSize: 20Gi
       resources:
         requests:
@@ -17,7 +17,7 @@ postgres:
           memory: 4Gi
     ontology:
       instances: 3
-      storageSize: 400Gi
+      storageSize: 450Gi
       walStorageSize: 20Gi
       resources:
         requests:

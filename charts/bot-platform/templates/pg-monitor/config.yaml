@@ -8,6 +8,8 @@ metadata:
 data:
   postgres.yaml: |
     {{- .Files.Get "alerts/postgres.yaml" | required "alerts/postgres.yaml이 없음" | nindent 4 }}
+  capacity.yaml: |
+    {{- .Files.Get "alerts/capacity.yaml" | required "alerts/capacity.yaml이 없음" | nindent 4 }}
 ---
 apiVersion: v1
 kind: ConfigMap

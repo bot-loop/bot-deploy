@@ -119,7 +119,7 @@ Langfuse v4 유휴 측정값(맥 한 대, `docker stats`, 2026-12-22)
 | 온톨로지 BotRun(건당 2KB) | 0.01GB/월 | 0.1GB/월 | 3.6GB/월 | 13개월 |
 | 감사 로그(액션 기록 + pgAudit) | 0.01GB 미만 | 0.3GB/월 | 6.6GB/월 | DB 13개월, WORM 5년 |
 
-- 3단계 인스턴스당 볼륨: temporal-pg 600GB, ontology-pg 400GB, runtime-pg 100GB, langfuse-pg 50GB, ClickHouse 800GB, OpenSearch 100GB. 합계 2,050GB가 세 벌이라 약 6.2TB
+- 3단계 인스턴스당 볼륨: temporal-pg 600GB, ontology-pg 450GB, runtime-pg 120GB, langfuse-pg 50GB, ClickHouse 800GB, OpenSearch 100GB. 합계 2,120GB가 세 벌이라 약 6.4TB. Postgres 볼륨은 [표별 산정](../measurements/postgres-capacity.md)의 3배
 - 디스크 종류: Postgres WAL과 etcd는 SSD 이상이어야 한다. HDD와 네트워크 파일 시스템에는 두지 않는다
 - IOPS: 3단계 액션은 평균 초당 21건, 피크 10배면 초당 약 210건이다. 액션 하나에 DB 커밋 5번을 가정하면 초당 약 1,000 커밋이라 temporal-pg 볼륨에 3,000 IOPS와 fsync p99 10ms 아래를 요구한다(추정). 2단계는 500 IOPS면 된다(추정). etcd는 순차 50 IOPS 이상, 부하가 크면 500 IOPS(공식)
 
@@ -129,9 +129,9 @@ Langfuse v4 유휴 측정값(맥 한 대, `docker stats`, 2026-12-22)
 |---|---|---|
 | 1 | 5GB | 맥 디스크. 원격 백업 없음 |
 | 2 | 200GB | 원격지 S3 호환 저장소. 전체 주 1회 + 차등 매일 + WAL 35일 |
-| 3 | 2TB(기본 백업 주 1회) 또는 6TB(매일) | 원격지 S3 호환 저장소. DB 약 330GB가 절반으로 압축된다고 보고 기본 백업 한 벌 165GB, WAL 35일 약 350GB |
+| 3 | 약 7.4TB(기본 백업 매일) | 원격지 S3 호환 저장소. [표별 산정](../measurements/postgres-capacity.md): DB 약 374GB가 절반으로 압축된다고 보고 기본 백업 한 벌 187GB, WAL 35일 약 700GB |
 
-- 3단계에서 기본 백업을 매일 받으면 복구 때 재생할 WAL이 줄고 용량이 세 배 든다. 매일로 시작하고 복구 리허설 시간을 본 뒤 정한다
+- 3단계에서 기본 백업을 매일 받으면 복구 때 재생할 WAL이 줄고 용량이 주 1회(약 1.8TB)의 네 배쯤 든다. 매일로 시작하고 복구 리허설 시간을 본 뒤 정한다
 - Langfuse 객체 저장소(3단계 90일 약 1.1TB)는 사내 S3 호환 저장소에 둔다. 백업 용량에는 넣지 않았다
 
 ## 쿠버네티스 자체 오버헤드
