@@ -1,0 +1,24 @@
+name: trial-mac
+on:
+  push:
+    branches: [trial/local-mac]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sysctl hw.memsize hw.ncpu; /bin/bash --version; df -h /
+      - run: |
+          brew install colima docker docker-compose yq crane openssl
+          mkdir -p ~/.docker/cli-plugins
+          ln -sfn "$(brew --prefix)/opt/docker-compose/bin/docker-compose" ~/.docker/cli-plugins/docker-compose
+      - run: colima start --cpu 4 --memory 10 --disk 60
+      - run: /bin/bash local/up.sh
+      - run: /bin/bash local/doctor.sh
+      - run: docker stats --no-stream; colima ssh -- free -m
+        if: always()
+      - run: /bin/bash local/up.sh && /bin/bash local/doctor.sh
+      - run: /bin/bash local/down.sh --volumes
