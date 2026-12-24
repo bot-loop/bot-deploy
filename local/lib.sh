@@ -71,7 +71,7 @@ store_keeps_digests() {
 use_openssl() {
   local prefix
   case $(openssl version) in OpenSSL*) return ;; esac
-  prefix=$(brew --prefix openssl@3) && [ -x "$prefix/bin/openssl" ] || die "OpenSSL 없음. brew install openssl@3"
+  if ! prefix=$(brew --prefix openssl@3) || [ ! -x "$prefix/bin/openssl" ]; then die "OpenSSL 없음. brew install openssl@3"; fi
   export PATH="$prefix/bin:$PATH"
 }
 
