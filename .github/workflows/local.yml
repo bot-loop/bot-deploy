@@ -1,0 +1,91 @@
+name: local
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: shellcheck local/*.sh tests/local.sh
+      - run: tests/local.sh
+
+  compose-up:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: GOBIN=/usr/local/bin go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
+      - name: docker의 containerd 이미지 저장소 켜기
+        run: |
+          sudo mkdir -p /etc/docker
+          [ -s /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json
+          sudo yq -i -o=json '.features["containerd-snapshotter"] = true' /etc/docker/daemon.json
+          sudo systemctl restart docker
+      - run: local/up.sh
+      - run: local/doctor.sh
+      - name: 정리한 뒤 남은 컨테이너와 볼륨
+        run: |
+          local/down.sh
+          [ -z "$(docker ps -aq)" ]
+          [ -n "$(docker volume ls -q --filter label=com.docker.compose.project=bot-platform)" ]
+          local/down.sh --volumes
+          [ -z "$(docker volume ls -q --filter label=com.docker.compose.project=bot-platform)" ]
+      - name: 실패한 기동의 로그
+        if: failure()
+        run: |
+          docker compose -p bot-platform ps -a
+          docker compose -p bot-platform logs --no-color --tail 50
+
+  kind-up:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.1
+      - name: 차트 저장소 등록
+        run: |
+          helm repo add temporal https://go.temporal.io/helm-charts
+          helm repo add langfuse https://langfuse.github.io/langfuse-k8s
+          helm repo add opensearch https://opensearch-project.github.io/helm-charts
+      - name: kind와 crane 설치
+        run: |
+          GOBIN=/usr/local/bin go install sigs.k8s.io/kind@v0.33.0
+          GOBIN=/usr/local/bin go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
+      - name: docker의 containerd 이미지 저장소 켜기
+        run: |
+          sudo mkdir -p /etc/docker
+          [ -s /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json
+          sudo yq -i -o=json '.features["containerd-snapshotter"] = true' /etc/docker/daemon.json
+          sudo systemctl restart docker
+      - run: local/kind-up.sh
+      - run: local/doctor.sh --kind
+      - name: 다시 실행
+        run: local/kind-up.sh && local/doctor.sh --kind
+      - name: 정리한 뒤 남은 클러스터
+        run: |
+          local/down.sh --kind
+          [ -z "$(docker ps -aq)" ]
+      - name: 실패한 설치의 상태
+        if: failure()
+        run: |
+          export KUBECONFIG=out/kind/kubeconfig
+          kubectl get pods -A -o wide
+          kubectl get events -A --field-selector type=Warning --sort-by=.lastTimestamp | tail -40

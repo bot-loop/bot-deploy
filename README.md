@@ -14,7 +14,7 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `compose/tls/` | cert-manager `ClusterIssuer`와 Compose용 인증서 발급·검사([TLS 인증서](docs/design/tls.md)) | 있음 |
 | `compose/proxy/` | Compose 프록시의 인증서 발급·검사([웹훅 인바운드](docs/design/ingress.md)) | 있음 |
 | `tools/images.sh` | `versions.yaml`에서 뽑은 이미지 목록 | 있음 |
-| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `compose-pg.sh`(Compose Postgres의 백업·승격·복구, docker 필요), `obs.sh`(관측 설정과 일일 작업), `obs-collector.sh`(Collector가 개인정보를 자리마다 가리는지, docker 필요), `obs-live.sh`(관측 구성요소 실제 기동), `cnpg-failover.sh`(Postgres 클러스터 렌더링, kind 장애 조치), `cnpg-pitr.sh`(CNPG 백업 렌더링, kind 시점 복구와 아카이브 경보), `cnpg-upgrade.sh`(업그레이드 스크립트의 중단 조건과 대조, kind 마이너·메이저 리허설), `cnpg-replica.sh`(원격지 replica cluster 렌더링, kind 둘의 데이터센터 전환), `pg-security.sh`(Postgres 접속 TLS와 감사 로그, kind와 Compose), `migrate.sh`·`migrate-kind.sh`(마이그레이션 도구와 실패했을 때의 배포), `pool.sh`(연결 풀 렌더링과 Compose 대조, 상한을 넘은 요청의 대기, 풀을 거친 장애 조치, docker와 kind 필요), `roles.sh`(서비스 역할마다 되는 동작과 거부되는 동작, TLS 검증, 비상 접속, docker 필요), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `egress.sh`(아웃바운드 허용 목록, 프록시와 정책을 띄운 접속 확인), `egress-components.sh`(차트를 kind에 설치해 정책 아래에서 구성요소 기동 확인), `kind-smoke.sh`(kind 스모크의 실패 처리), `ingress.sh`(웹훅 프록시의 경로·발신 IP·크기·속도 제한, docker와 kind 필요), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
+| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `compose-pg.sh`(Compose Postgres의 백업·승격·복구, docker 필요), `obs.sh`(관측 설정과 일일 작업), `obs-collector.sh`(Collector가 개인정보를 자리마다 가리는지, docker 필요), `obs-live.sh`(관측 구성요소 실제 기동), `cnpg-failover.sh`(Postgres 클러스터 렌더링, kind 장애 조치), `cnpg-pitr.sh`(CNPG 백업 렌더링, kind 시점 복구와 아카이브 경보), `cnpg-upgrade.sh`(업그레이드 스크립트의 중단 조건과 대조, kind 마이너·메이저 리허설), `cnpg-replica.sh`(원격지 replica cluster 렌더링, kind 둘의 데이터센터 전환), `pg-security.sh`(Postgres 접속 TLS와 감사 로그, kind와 Compose), `migrate.sh`·`migrate-kind.sh`(마이그레이션 도구와 실패했을 때의 배포), `pool.sh`(연결 풀 렌더링과 Compose 대조, 상한을 넘은 요청의 대기, 풀을 거친 장애 조치, docker와 kind 필요), `roles.sh`(서비스 역할마다 되는 동작과 거부되는 동작, TLS 검증, 비상 접속, docker 필요), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `egress.sh`(아웃바운드 허용 목록, 프록시와 정책을 띄운 접속 확인), `egress-components.sh`(차트를 kind에 설치해 정책 아래에서 구성요소 기동 확인), `kind-smoke.sh`(kind 스모크의 실패 처리), `local.sh`(맥 기동·정리·점검 스크립트의 거부 조건과 순서. 컨테이너는 띄우지 않음), `ingress.sh`(웹훅 프록시의 경로·발신 IP·크기·속도 제한, docker와 kind 필요), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
 | `ci/kind/smoke.sh` | `values-local.yaml`을 kind에 설치하는 스모크. 서비스를 거치는 확인은 bot-loop/bot-runtime#30에서 더함 | 일부 있음 |
 | `values-company.yaml`, `values-local.yaml` | 두 대상에서 다른 Helm 값([계약](docs/design/tasks/dp-values.md)) | 있음 |
 | `ci/compose/` | `env/local.env` 전체 구성의 기동 스모크([계약](docs/design/tasks/dp-compose.md#기동-스모크)). 판정 함수의 테스트는 `tests/compose-smoke.sh`(docker 필요) | 있음 |
@@ -26,9 +26,59 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `config/`, `tools/deploy-consistency` | 서비스별 환경 변수 키와 형식, Helm·Compose 이미지와 환경 변수 키 일치 검사 | 있음 |
 | `argocd/` | 사내 Argo CD Application. 동기화 단계, 버전 올림, 되돌림([계약](docs/design/tasks/dp-argocd.md)) | 있음. 적용은 못 해 봄 |
 | `secrets.schema.yaml` | Secret 이름·키 목록([비밀값](docs/design/secrets.md)) | 있음 |
-| `local/` | `preload.sh`(이미지 사전 적재), `secrets.sh`(비밀값 파일·Secret 생성). Compose·kind 기동은 계획 | 일부 있음 |
+| `local/` | 개인 맥의 기동·정리·점검([개인 맥에서 띄우기](#개인-맥에서-띄우기)). `preload.sh`(이미지 사전 적재), `secrets.sh`(비밀값 파일·Secret 생성), `random-env.sh`(무작위 `.env`) | 있음 |
 | `temporal-server/` | Authorizer·ClaimMapper를 넣은 Temporal 서버 빌드 | 계획 |
 | `docs/decisions/`, `docs/design/`, `docs/runbooks/`, `docs/measurements/` | 결정, 설계, 런북, 측정 | 일부 있음 |
+
+## 개인 맥에서 띄우기
+
+기본은 Compose다. 쿠버네티스 동작을 볼 때만 kind를 쓴다(ADR-0006).
+
+| | Compose | kind |
+|---|---|---|
+| VM 최소 | 4 vCPU, 메모리 10GiB | 4 vCPU, 메모리 12GiB |
+| 맥 메모리 | 18GB 이상, 권장 32GB | 권장 32GB |
+| SSD 여유 | 60GB 이상, 권장 100GB | 같음 |
+
+숫자의 근거는 [인프라 산정](docs/design/infra-sizing.md#1단계-로컬)이고 추정값이다. VM에 준 메모리가 모자라면 스크립트가 필요한 값을 알리고 시작하지 않는다. 다른 컨테이너가 이미 쓰는 메모리는 계산에 넣지 않는다.
+
+맥마다 한 번 설치한다.
+
+```sh
+brew install colima docker docker-compose yq crane openssl@3
+mkdir -p ~/.docker/cli-plugins
+ln -sfn "$(brew --prefix)/opt/docker-compose/bin/docker-compose" ~/.docker/cli-plugins/docker-compose
+colima start --cpu 4 --memory 10 --disk 60     # kind도 쓰면 --memory 12
+```
+
+Compose로 띄운다. 이미지 적재, 무작위 `.env`, 비밀값 파일, 인증서, 기동을 차례로 한다.
+
+```sh
+local/up.sh
+local/doctor.sh             # 메모리, 이미지 다이제스트, 컨테이너 헬스, 열린 포트. 비정상이면 1
+local/down.sh               # 데이터 볼륨은 남김. 지우려면 --volumes
+```
+
+kind에 `values-local.yaml`을 설치한다. 차트 저장소 등록은 「차트 검사」와 같다.
+
+```sh
+brew install kind kubernetes-cli helm
+helm repo add temporal https://go.temporal.io/helm-charts
+helm repo add langfuse https://langfuse.github.io/langfuse-k8s
+helm repo add opensearch https://opensearch-project.github.io/helm-charts
+local/kind-up.sh
+local/doctor.sh --kind
+export KUBECONFIG=$PWD/out/kind/kubeconfig     # ~/.kube/config는 바꾸지 않음
+local/down.sh --kind        # 클러스터와 그 안의 데이터를 지움
+```
+
+- 포트는 `127.0.0.1`에만 연다. 다른 주소로 열리는 설정이면 두 스크립트가 시작하지 않는다. 8443을 이미 쓰면 `PROXY_HTTPS_PORT=<번호> local/up.sh`
+- 스크립트는 colima를 시작하거나 다시 시작하지 않는다. 같은 VM의 다른 컨테이너가 멈추기 때문이다
+- docker가 containerd 이미지 저장소를 써야 한다. 예전 저장소를 쓰는 VM이면 두 스크립트가 시작하지 않는다. `~/.colima/default/colima.yaml`에 `docker: {features: {containerd-snapshotter: true}}`를 적고 colima를 다시 시작한다. 예전 저장소의 이미지와 컨테이너는 보이지 않게 된다
+- 맥에 들어 있는 `openssl`은 LibreSSL이라 인증서를 발급하지 못한다. `local/up.sh`는 Homebrew의 `openssl@3`을 찾아 쓴다
+- 데이터가 남아 있는데 `.env`가 없으면 멈춘다. 새 비밀번호로는 남은 데이터를 열 수 없다
+- `local/up.sh`가 끝나지 않으면 다른 터미널에서 `local/doctor.sh`로 비정상 서비스를 찾는다
+- 맥용이다. 리눅스에서는 비밀값 파일의 소유자가 컨테이너 사용자로 바뀌어 `local/up.sh`를 다시 실행하면 실패한다
 
 ## 차트 검사
 
@@ -127,6 +177,11 @@ helm template bot-platform charts/bot-platform -n bot-platform \
 ```sh
 docker compose --env-file env/local.env -f compose/compose.yaml config -q
 tests/compose.sh          # 규칙과 env 파일 검사. 컨테이너를 띄우지 않음
+```
+
+개인 맥은 `local/up.sh`가 아래를 차례로 한다.
+
+```sh
 local/preload.sh
 local/secrets.sh files
 compose/tls/certs.sh issue out/secrets

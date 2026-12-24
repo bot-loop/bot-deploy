@@ -30,16 +30,4 @@ PY
 }
 
 # random_env: secrets.schema.yaml의 변수마다 무작위 값을 넣은 .env를 출력
-random_env() {
-  local name prefix
-  yq '.secrets[].keys[].env | select(. != null)' secrets.schema.yaml | while read -r name; do
-    # OpenSearch는 대소문자, 숫자, 기호가 섞인 비밀번호만 받음
-    case $name in
-      OPENSEARCH_*) prefix=Aa1- ;;
-      LANGFUSE_PROJECT_PUBLIC_KEY) prefix=pk-lf- ;;
-      LANGFUSE_PROJECT_SECRET_KEY) prefix=sk-lf- ;;
-      *) prefix='' ;;
-    esac
-    echo "$name=$prefix$(openssl rand -hex 32)"
-  done
-}
+random_env() { local/random-env.sh; }
