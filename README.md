@@ -26,6 +26,7 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `argocd/` | 사내 Argo CD Application. 동기화 단계, 버전 올림, 되돌림([계약](docs/design/tasks/dp-argocd.md)) | 있음. 적용은 못 해 봄 |
 | `secrets.schema.yaml` | Secret 이름·키 목록([비밀값](docs/design/secrets.md)) | 있음 |
 | `local/` | `preload.sh`(이미지 사전 적재), `secrets.sh`(비밀값 파일·Secret 생성). Compose·kind 기동은 계획 | 일부 있음 |
+| `loadtest/temporal/persistence/` | Temporal persistence 부하 테스트와 Cassandra 문턱 판정([방법과 결과](docs/measurements/temporal-persistence.md)) | 있음. 사내 서버에서는 못 재 봄 |
 | `temporal-server/` | Authorizer·ClaimMapper를 넣은 Temporal 서버 빌드 | 계획 |
 | `docs/decisions/`, `docs/design/`, `docs/runbooks/`, `docs/measurements/` | 결정, 설계, 런북, 측정 | 일부 있음 |
 
@@ -97,6 +98,13 @@ tests/cnpg-replica.sh render    # 렌더링 검사만
 ```
 
 사내 클러스터의 Postgres 이미지는 [업그레이드 런북](docs/runbooks/postgres-upgrade.md)대로 스크립트로 먼저 올리고 버전 PR을 나중에 병합한다. 차트의 정책이 다른 경로의 이미지 변경을 거부한다.
+
+Temporal persistence 부하 테스트는 `docker`, Go, `openssl`, `yq`가 필요하다. `temporal-pg`와 Temporal을 새 Compose 프로젝트로 띄우고 끝나면 지운다.
+
+```sh
+loadtest/temporal/persistence/test.sh          # 두 저장소가 다른 DB인지 Helm과 Compose 렌더링으로 확인. helm과 docker compose도 필요. 컨테이너는 띄우지 않음
+loadtest/temporal/persistence/run.sh --smoke   # 짧은 부하로 도구를 확인. 문턱은 판정하지 않음
+```
 
 ## 값 파일
 

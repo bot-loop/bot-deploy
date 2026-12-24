@@ -604,6 +604,12 @@
                     "numHistoryShards": {
                       "const": 512
                     },
+                    "defaultStore": {
+                      "const": "default"
+                    },
+                    "visibilityStore": {
+                      "const": "visibility"
+                    },
                     "datastores": {
                       "type": "object",
                       "required": [
@@ -619,7 +625,18 @@
                           "additionalProperties": false,
                           "properties": {
                             "sql": {
-                              "$ref": "#/definitions/temporalSql"
+                              "allOf": [
+                                {
+                                  "$ref": "#/definitions/temporalSql"
+                                },
+                                {
+                                  "properties": {
+                                    "databaseName": {
+                                      "const": "temporal"
+                                    }
+                                  }
+                                }
+                              ]
                             }
                           }
                         },
@@ -631,7 +648,18 @@
                           "additionalProperties": false,
                           "properties": {
                             "sql": {
-                              "$ref": "#/definitions/temporalSql"
+                              "allOf": [
+                                {
+                                  "$ref": "#/definitions/temporalSql"
+                                },
+                                {
+                                  "properties": {
+                                    "databaseName": {
+                                      "const": "temporal_visibility"
+                                    }
+                                  }
+                                }
+                              ]
                             }
                           }
                         }
