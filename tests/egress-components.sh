@@ -95,5 +95,7 @@ targets=$(k exec statefulset/prometheus -- wget -q -O - 'http://127.0.0.1:9090/a
 [ "$(yq -p=json '[.data.activeTargets[] | select(.lastError | contains("x509"))] | length' <<<"$targets")" = 4 ] ||
   { echo "$targets"; die "Prometheus → 노드 넷의 kubelet"; }
 k exec statefulset/prometheus -- wget -q -O /dev/null http://alertmanager:9093/-/ready || die "Prometheus → Alertmanager"
-k exec statefulset/alertmanager -- wget -S -O /dev/null http://egress-obs:3128/ 2>&1 | grep -q 'HTTP/1' || die "Alertmanager → egress-obs"
+# 프록시는 CONNECT가 아닌 요청에 404로 답하고 그때 wget은 실패함. 응답이 왔는지만 봄
+answer=$(k exec statefulset/alertmanager -- wget -S -O /dev/null http://egress-obs:3128/ 2>&1)
+grep -q 'HTTP/1.1 404' <<<"$answer" || { echo "$answer"; die "Alertmanager → egress-obs"; }
 echo "ok Prometheus가 Postgres 지표를 모으고 Alertmanager가 프록시에 닿음"
