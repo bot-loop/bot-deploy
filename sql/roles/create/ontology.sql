@@ -13,6 +13,10 @@
 \set role ontology_sync
 \ir login.sql
 
+-- pgAudit의 객체 감사 기준(pgaudit.role). 권한만 받고 아무도 이 역할이 되지 못함
+SELECT 'CREATE ROLE action_audit' WHERE to_regrole('action_audit') IS NULL \gexec
+ALTER ROLE action_audit NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+
 -- 수집기는 출처마다 SET LOCAL ROLE로 하나를 골라 씀. 출처 목록은 ontology 저장소의 docs/design/domain-ontology.md
 \set login ontology_sync
 \set role ontology_sync_alert

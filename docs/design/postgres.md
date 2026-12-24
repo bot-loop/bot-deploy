@@ -266,11 +266,49 @@ A는 CNPG `Pooler`(`charts/bot-platform/templates/pooler/`), B와 C는 같은 �
 
 ## 보안
 
-- 연결: `hostssl`만 허용, `scram-sha-256`, 클라이언트 `sslmode=verify-full`. C의 `runtime-pg`와 `ontology-pg`는 `hostssl`만 받음. `temporal-pg`와 `langfuse-pg`의 앱 접속과 A의 `pg_hba`는 #21에서 바꿈. 인증서 유효 90일, 만료 14일 전 경보
+- 연결: `hostssl`만 허용, `scram-sha-256`, 클라이언트 `sslmode=verify-full`. 두 대상의 네 클러스터 모두 평문을 거부함. Temporal도 `verify-full`로 접속. 인증서 유효 90일, 만료 14일 전 경보
 - 역할: 서비스마다 로그인 역할 하나, 객체·열 단위 `GRANT`. DDL은 마이그레이션 역할만. 마이그레이션 역할은 DB 소유자(`runtime`, `ontology`)이고 superuser가 아니며 서비스는 이 역할로 접속하지 않는다([마이그레이션 계약](tasks/dp-migrate.md)). 액션 기록 표는 어떤 서비스 역할에도 `UPDATE`, `DELETE`를 주지 않는다. 역할 목록과 권한은 [역할과 비상 접속](roles.md)
-- 감사: pgAudit `pgaudit.log = 'ddl, role'`, 액션 기록 표는 객체 감사. 로그는 DB 서버 밖으로 보내 13개월 보관한다
+- 감사: pgAudit `pgaudit.log = 'ddl, role'`, 액션 기록 표는 객체 감사. 로그는 DB 서버 밖으로 보내 13개월 보관한다([감사 로그](#감사-로그))
 - 비상 접속: 시간 제한 역할을 두 사람 승인으로 발급하고 세션을 기록한다([절차](roles.md#비상-접속))
 - 비밀값: A는 Secret, C는 권한 0600 파일을 읽기 전용으로 붙인다
+
+### CloudNativePG의 인증서와 접속 규칙
+
+템플릿은 `charts/bot-platform/templates/pg-security/`, `Cluster`에 붙는 값은 그 폴더의 `_helpers.tpl`.
+
+| 값 | Secret | 발급자 |
+|---|---|---|
+| `serverTLSSecret`, `serverCASecret` | `<클러스터>-pg-server-tls` | `tls.clusterIssuer` |
+| `replicationTLSSecret`, `clientCASecret` | `<클러스터>-pg-replication-tls`(CN `streaming_replica`) | 클러스터마다 따로 둔 `<클러스터>-pg-client-ca` |
+| `Pooler`의 접속 인증서(이름은 CNPG가 정함) | `runtime-pg-pooler`, `ontology-pg-pooler`(CN `cnpg_pooler_pgbouncer`) | 같은 `<클러스터>-pg-client-ca` |
+
+- 복제용 CA를 플랫폼 CA와 나눔. Postgres는 `clientCASecret`의 CA가 서명한 CN만 보고 복제를 허용하므로, 플랫폼 CA를 넣으면 다른 용도로 발급한 `CN=streaming_replica` 인증서로 데이터 전체를 복제할 수 있음
+- CA 키는 `<클러스터>-pg-client-ca`에만 있고 `Cluster`는 이 Secret을 읽지 않음. 그래서 CNPG가 클라이언트 인증서를 대신 발급하는 기능(`kubectl cnpg certificate`, `DatabaseRole`의 `clientCertificate`, `Pooler`의 자동 인증서)은 쓸 수 없음. `Pooler`의 인증서는 `templates/pooler/certificates.yaml`이 이 CA의 `Issuer`로 발급. 이 Secret이 없으면 CNPG가 CA 키를 찾다가 실패하고 `Cluster` 조정까지 멈추므로 운영자 단계에서 먼저 발급
+- CA는 5년, 갱신해도 키가 같아 옛 CA로 발급한 복제 인증서가 그대로 통함. CA 키를 바꾸려면 `<클러스터>-pg-client-ca` Secret을 지우고 복제 인증서를 다시 발급. 그동안 복제가 끊길 수 있음
+- CNPG는 사용자 규칙 뒤에 `host all all all scram-sha-256`을 붙임. `pg_hba`의 마지막 `host all all all reject`가 없으면 평문 접속이 통과
+- Langfuse(Prisma)는 TLS로 접속하지만 서버 인증서를 검증하지 않음(기본값 `sslmode=prefer`)
+
+### 감사 로그
+
+- 비밀번호: 역할과 사용자 매핑 구문은 pgAudit이 `password` 뒤를 `<REDACTED>`로 바꿈. 접속 문자열을 받는 `CREATE SUBSCRIPTION` 같은 구문은 가리지 않으므로 비밀번호를 구문에 적지 않음
+- 액션 기록 표: `ontology`의 로그인할 수 없는 역할 `action_audit`이 `pgaudit.role`. `sql/roles/ontology.sql`이 배포마다 액션 기록 표 다섯에 `INSERT`, `UPDATE`, `DELETE`를 이 역할에 주고, pgAudit은 그 표의 쓰기를 누가 했든 남김. `TRUNCATE`는 객체 감사 대상이 아니고 서비스 역할에는 권한이 없음
+
+- 수집: 노드마다 `pg-audit` 파드(OpenTelemetry Collector)가 `/var/log/pods`에서 Postgres 로그의 pgAudit 기록만 골라 OpenSearch의 월별 색인 `pg-audit-YYYY.MM`(UTC)에 넣음
+- 보관: 월별 색인을 만든 지 428일 뒤 삭제. 월말 기록도 13개월(최대 397일)을 채우도록 31일을 더함
+- OpenSearch가 멈추면 읽기를 멈추고 기다렸다가 이어서 보냄. 읽은 위치는 노드의 `/var/lib/<네임스페이스>/pg-audit`에 저장. 다시 보낼 때 같은 기록이 두 번 들어갈 수 있음
+- 유실되는 경우: 전송이 밀린 동안 노드가 사라지거나, 파드가 지워지거나, kubelet이 로그 파일을 압축·삭제할 때(기본 10MiB 다섯 개)
+- `/var/log/pods`를 `hostPath`로 붙이고 root로 읽으므로 Pod Security `restricted`나 `baseline`을 강제하는 네임스페이스에서는 뜨지 않음. 권한은 모두 버리고 루트 파일 시스템은 읽기 전용
+- OpenSearch의 `admin`으로 씀. 이 비밀번호를 아는 사람은 감사 기록을 지울 수 있음. 쓰기만 하는 계정과 지울 수 없는 사본은 아직 없음
+- 대기 데이터센터에는 OpenSearch가 없어 `pg-audit`도 없음. 승격해 `workloads`를 켜면 노드에 남은 로그부터 보냄. OpenSearch는 데이터센터 사이에 복제하지 않으므로 데이터센터를 잃으면 그곳의 감사 기록도 잃음
+
+Compose에서 다른 점
+
+- `pg-audit` 컨테이너 하나가 `/var/lib/docker/containers`에서 이름이 `-pg`로 끝나는 서비스의 기록만 골라 보냄. 보내는 설정, 색인, 보관 정책은 Helm과 같은 파일이거나 같은 값(`tests/pg-security.sh`가 대조)
+- 공식 이미지의 텍스트 로그를 CNPG의 JSON 기록과 같은 필드(`record.audit.*`)로 나눔. `logging_pod`에는 서비스 이름. 나누지 못한 기록은 원문을 `unparsed`에 담아 보냄
+- 읽은 위치는 `PG_AUDIT_DATA`에 저장. 컨테이너를 다시 만들면 Docker가 옛 로그를 지우므로 그때까지 보내지 못한 기록은 사라짐
+- 같은 서버의 모든 컨테이너 로그를 root로 읽을 수 있음(읽기 전용). Docker의 데이터 폴더를 옮겼거나 rootless로 띄운 서버에서는 경로를 바꿔야 함
+- 처음 뜰 때 그 로그를 모두 한 번 읽으므로, 로그 회전이 없는 다른 컨테이너가 있으면 첫 기록이 늦게 도착
+- 한 서버에 같은 Compose 프로젝트를 둘 띄우면 서로의 감사 기록까지 보냄
 
 ## 업그레이드
 

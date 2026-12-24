@@ -199,6 +199,21 @@ def certificate_covers_every_pool():
             same(spec["pgbouncer"]["clientTLSSecret"], {"name": "pgbouncer-tls"}, f"{target} {name}")
 
 
+def pooler_has_its_client_certificate():
+    """Secret 이름, CN, CA가 어긋나면 CNPG가 CA 키로 새로 발급하려다 실패하고 Cluster 조정까지 멈춤"""
+    for target, args in TARGETS.items():
+        docs = DOCS[target]
+        certificates = {d["spec"]["secretName"]: d["spec"] for d in docs if d["kind"] == "Certificate"}
+        first_stage = named(docs_of([*args, "--set", "tags.data=false"]), "Certificate")
+        for name, spec in poolers(docs).items():
+            cluster = spec["cluster"]["name"]
+            ca = named(docs, "Cluster")[cluster]["spec"]["certificates"]["clientCASecret"]
+            got = certificates[f"{cluster}-pooler"]
+            same((got["commonName"], got["usages"], got["issuerRef"]),
+                 ("cnpg_pooler_pgbouncer", ["client auth"], certificates[ca]["issuerRef"]), f"{target} {name}")
+            check(f"{cluster}-pooler" in first_stage, f"{target} {name}: 인증서가 Cluster보다 먼저 만들어지지 않음")
+
+
 def owner_cannot_use_the_pool():
     for target, docs in DOCS.items():
         for name, spec in poolers(docs).items():
@@ -252,7 +267,7 @@ def chart_rejects_bad_pool_values():
 
 TESTS = [
     pools_reach_the_right_server, server_connections_have_the_same_total, settings_match_compose,
-    certificate_covers_every_pool, owner_cannot_use_the_pool, direct_clients_bypass_the_pool, pods_survive_a_node,
+    certificate_covers_every_pool, pooler_has_its_client_certificate, owner_cannot_use_the_pool, direct_clients_bypass_the_pool, pods_survive_a_node,
     standby_site_runs_no_pool, chart_rejects_bad_pool_values,
 ]
 failed = 0
@@ -423,7 +438,7 @@ kind_starts() {
   } >"$tmp/kind.yaml"
   kind create cluster --name "$kind_name" --image "$node_image" --config "$tmp/kind.yaml" --wait 180s &&
     preload_images cloudnative-pg plugin-barman-cloud plugin-barman-cloud-sidecar postgresql pgbouncer seaweedfs &&
-    install_cert_manager && kubectl apply -f compose/tls/clusterissuer-local.yaml &&
+    install_cert_manager &&
     install_operator cloudnative-pg && install_operator plugin-barman-cloud || return 1
   # 운영의 저장소는 클러스터 밖에 있어 Postgres 노드의 장애에 걸리지 않음
   store_node_selector="node-role.kubernetes.io/control-plane"
@@ -439,12 +454,17 @@ kind_starts() {
   yq 'select(.apiVersion == "postgresql.cnpg.io/v1" and (.metadata.name == "ontology-pg" or
         .spec.cluster.name == "ontology-pg") and .kind != "ScheduledBackup") |
       select(.kind == "Cluster" or .kind == "DatabaseRole" or .kind == "Pooler")' "$tmp/company.yaml" >"$tmp/postgres.yaml"
-  yq 'select(.kind == "Certificate" and .metadata.name == "pgbouncer-tls")' "$tmp/company.yaml" >"$tmp/certificate.yaml"
-  k apply -f "$tmp/certificate.yaml" && apply_policies || return 1
+  yq 'select((.kind == "Certificate" or .kind == "Issuer") and
+      (.metadata.name | test("^(pgbouncer-tls|pg-selfsigned|ontology-pg-.*)$")))' "$tmp/company.yaml" >"$tmp/pki.yaml"
+  apply_certificates "$tmp/pki.yaml" && apply_policies || return 1
   wait_until 60 "Cluster 적용" k apply -f "$tmp/postgres.yaml" && wait_until 600 "3인스턴스 준비" healthy &&
     k wait "cluster/$pg" --for=condition=ContinuousArchiving --timeout=180s &&
     k wait databaserole --all --for=jsonpath='{.status.applied}'=true --timeout=180s &&
-    wait_until 180 "Pooler" poolers_ready && admin "$load_tables" && start_client
+    wait_until 180 "Pooler" poolers_ready || return 1
+  # 역할의 접속 권한. 배포할 때는 마이그레이션이 같은 파일을 DB 소유자로 실행함
+  { echo 'SET ROLE ontology;' && cat sql/roles/ontology.sql; } |
+    k exec -i "$(status currentPrimary)" -c postgres -- psql -XAtq -v ON_ERROR_STOP=1 -d ontology -f - &&
+    admin "$load_tables" && start_client
 }
 poolers_ready() {
   local name

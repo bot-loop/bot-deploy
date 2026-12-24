@@ -13,6 +13,7 @@
 | `ontology` | `ontology_analyst` | 사람의 조회 | |
 | `ontology` | `ontology_sync` | 수집기 | 자기 권한 없음. `SET LOCAL ROLE ontology_sync_<출처>`로 출처 하나를 골라 씀 |
 | `ontology` | `ontology_sync_<출처>` 13개 | 로그인하지 않음 | 출처가 소유한 열의 쓰기 |
+| `ontology` | `action_audit` | 로그인하지 않음 | 액션 기록 표의 쓰기를 pgAudit이 남기는 기준([감사 로그](postgres.md#감사-로그)). 구성원이 없음 |
 | 둘 다 | `runtime`, `ontology` | 마이그레이션 | DB 소유자. 서비스는 이 역할로 접속하지 않음 |
 
 - 로그인 역할은 모두 `NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`
@@ -67,14 +68,14 @@ PASSWORD_runtime=... PASSWORD_bot_approval=... PASSWORD_bot_runtime=... \
 
 | 접속 | 서버가 요구 | 클라이언트가 확인 |
 |---|---|---|
-| 마이그레이션 → Postgres | `hostssl`(C) | `bot-migrate`는 `PGSSLMODE`가 `verify-full`이 아니면 접속하기 전에 종료 코드 2 |
+| 마이그레이션 → Postgres | `hostssl` | `bot-migrate`는 `PGSSLMODE`가 `verify-full`이 아니면 접속하기 전에 종료 코드 2 |
 | 서비스 → PgBouncer | `client_tls_sslmode = require` | 인증서 `pgbouncer-tls`, 이름은 A가 풀 이름, C가 `pgbouncer` |
-| PgBouncer → Postgres | `hostssl`(C) | `server_tls_sslmode = verify-full` |
-| 비상 접속 → Postgres | `hostssl`(C) | 접속하는 사람이 `verify-full`을 씀 |
+| PgBouncer → Postgres | `hostssl` | `server_tls_sslmode = verify-full` |
+| 비상 접속 → Postgres | `hostssl` | 접속하는 사람이 `verify-full`을 씀 |
 
 - `tests/compose.sh`가 `PGSSLMODE`나 접속 문자열의 `sslmode`가 `verify-full`이 아닌 Compose 서비스를 거부함
-- A의 마이그레이션 Job은 `migrate.databases.<DB>.caSecretName`의 `ca.crt`만 붙임. 지금은 CNPG가 만든 `<클러스터>-ca`. #21이 서버 인증서를 cert-manager 것으로 바꾸면 이 값도 바꿈
-- 아직 평문을 받는 것: `temporal-pg`와 `langfuse-pg`의 앱 접속(C, `PG_OWNER_CONNECTION: host`), CNPG 네 클러스터의 `pg_hba`(A). 앞의 것은 클라이언트인 Temporal과 Langfuse의 설정을, 뒤의 것은 `Cluster` 정의를 바꿔야 함. 둘 다 #21
+- A의 마이그레이션 Job은 `migrate.databases.<DB>.caSecretName`의 `ca.crt`만 붙임. 서버 인증서의 Secret `<클러스터>-pg-server-tls`를 가리킴
+- A의 네 클러스터와 C의 네 서버 모두 `hostssl`만 받음([접속 규칙](postgres.md#cloudnativepg의-인증서와-접속-규칙))
 
 ## 비상 접속
 
@@ -113,6 +114,7 @@ sql/roles/emergency.sh revoke --database runtime emergency_<임의 8자리> -- <
 | 서비스 역할 사이 쓰기 거부 | `other_service_cannot_write`, `bot_approval_cannot_delete_or_ddl`, `sync_writes_only_its_columns` |
 | 다른 DB 접속 거부 | `other_database_is_closed` |
 | 액션 기록 수정 거부 | `action_journal_is_append_only` |
+| 액션 기록 쓰기의 감사 기록 | `action_journal_writes_are_audited` |
 | `verify-full`이 아닌 접속 거부 | `migrate_rejects_unverified_server`, `plaintext_is_refused`, `client_refuses_unverified_server`, `pgbouncer_requires_tls_and_service_role`, `tests/compose.sh`의 `rejects_unverified_postgres_tls` |
 | 비상 접속의 기한, 기록, 두 사람 | `emergency_expires_and_is_recorded`, `emergency_is_revoked_on_interrupt`, `emergency_rejects_bad_requests` |
 | 비밀번호가 로그에 남지 않음 | `passwords_stay_out_of_logs` |

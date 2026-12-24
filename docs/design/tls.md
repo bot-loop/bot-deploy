@@ -19,7 +19,7 @@
 | `temporal-internode-tls` | `temporal-internode` | 서버, 클라이언트 | Temporal 서버 |
 | `temporal-frontend-tls` | `temporal-frontend` | 서버, 클라이언트 | Temporal frontend, admin-tools |
 | `temporal-web-tls` | `temporal-web` | 클라이언트 | Temporal UI |
-| `<클러스터>-pg-server-tls` | `<클러스터>-pg-rw`, `-r`, `-ro` | 서버 | CNPG `Cluster` 넷(`runtime`, `ontology`, `temporal`, `langfuse`). `Cluster` 템플릿(#19)이 연결해야 적용됨 |
+| `<클러스터>-pg-server-tls` | `<클러스터>-pg-rw`, `-r`, `-ro` | 서버 | CNPG `Cluster` 넷(`runtime`, `ontology`, `temporal`, `langfuse`). `temporal`의 CA는 Temporal 서버와 스키마 Job도 읽음 |
 | `pgbouncer-tls` | `pgbouncer`, `runtime-pooler-rw`, `ontology-pooler-rw`, `ontology-pooler-ro` | 서버 | Compose의 PgBouncer, CNPG `Pooler` 셋 |
 
 - SAN: 접속 이름마다 `<이름>`, `<이름>.<네임스페이스>`, `.svc`, `.svc.cluster.local`
@@ -27,6 +27,14 @@
 - 유효 90일, 만료 30일 전 갱신
 
 - 웹훅 도메인의 `edge-tls`는 이 목록 밖. 도메인이 대상마다 달라 `templates/ingress/ingress.yaml`과 `compose/proxy/cert.sh`가 만듦([웹훅 인바운드](ingress.md#인증서))
+
+- 복제용 `<클러스터>-pg-replication-tls`, `Pooler`의 `<클러스터>-pg-pooler`, 두 인증서의 CA도 이 목록 밖. 클러스터마다 다른 CA가 발급하고 Compose는 비밀번호로 복제함([Postgres 구성](postgres.md#cloudnativepg의-인증서와-접속-규칙))
+
+## 발급 순서
+
+- 인증서는 운영자 단계(`tags.operators`)에 두고 `Cluster`는 데이터 단계(`tags.data`)에 둠. 두 단계 사이에 발급이 끝난 것을 확인([설치 명령](tasks/dp-umbrella.md#설치-명령))
+- CNPG 1.31.0은 `Cluster`의 첫 조정이 성공해야 지정한 인증서 Secret을 감시 대상에 넣음. 인증서가 늦게 생기면 그 생성을 알아채지 못하고 재시도 간격만 기다림. `DatabaseRole`이 생길 때마다 실패가 쌓여 간격이 1000초까지 늘어남(kind에서 재현)
+- `Unable to create required cluster objects`에서 멈춘 `Cluster`는 `kubectl -n bot-platform rollout restart deployment/bot-platform-cloudnative-pg`로 바로 다시 시도하게 할 수 있음
 
 ## 만료 경보
 
@@ -49,4 +57,4 @@ compose/tls/certs.sh check <디렉터리>
 
 - OpenSearch 데모 인증서 교체([우산 차트 계약](tasks/dp-umbrella.md))
 - Langfuse, ClickHouse, OTel Collector, OpenSearch 구간의 TLS
-- Temporal mTLS와 Postgres TLS의 실제 접속 확인
+- Temporal mTLS의 실제 접속 확인. Postgres는 `tests/pg-security.sh`가 확인
