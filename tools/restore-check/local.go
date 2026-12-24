@@ -50,9 +50,14 @@ func (l *local) restore(ctx context.Context, name string, target *time.Time) err
 	return l.script(ctx, "restore", name, at)
 }
 
-// open은 복구한 데이터의 pg_hba 대신 스크립트가 쓴 규칙으로 소켓의 peer 인증을 거침
-func (l *local) open(ctx context.Context, _, db string) (*pgx.Conn, error) {
-	return openDB(ctx, fmt.Sprintf("host=%s dbname=%s user=postgres", l.conf.Socket, db), "")
+// open은 스크립트가 쓴 접속 규칙으로 소켓의 peer 인증을 거침.
+// 앱 DB에는 그 클러스터의 앱 역할로 접속함. superuser는 앱 역할이 읽지 못하는 ops.heartbeat에만 씀
+func (l *local) open(ctx context.Context, name, db string) (*pgx.Conn, error) {
+	user := name
+	if db == "postgres" {
+		user = superuser
+	}
+	return openDB(ctx, fmt.Sprintf("host=%s dbname=%s user=%s", l.conf.Socket, db, user), "")
 }
 
 func (l *local) clean(ctx context.Context, name string) error { return l.script(ctx, "clean", name) }

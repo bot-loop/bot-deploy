@@ -14,7 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
 )
 
-const connectTimeout = 10 * time.Second
+const (
+	connectTimeout = 10 * time.Second
+	superuser      = "postgres"
+)
 
 // openDB는 읽기만 하는 세션을 엶
 func openDB(ctx context.Context, dsn, password string) (*pgx.Conn, error) {
@@ -32,6 +35,8 @@ func openDB(ctx context.Context, dsn, password string) (*pgx.Conn, error) {
 		"row_security": "off",
 		// 한 트랜잭션 안에서도 통계를 새로 읽음
 		"stats_fetch_consistency": "none",
+		// 표 이름으로 만든 뷰의 함수가 조회하는 도중에 실행되지 않게 함
+		"restrict_nonsystem_relation_kind": "view, foreign-table",
 	}
 	// 연결만 끊으면 서버가 count(*)를 끝까지 돌림
 	conf.BuildContextWatcherHandler = func(pc *pgconn.PgConn) ctxwatch.Handler {
@@ -42,6 +47,11 @@ func openDB(ctx context.Context, dsn, password string) (*pgx.Conn, error) {
 	conn, err := pgx.ConnectConfig(ctx, conf)
 	if err != nil {
 		return nil, fmt.Errorf("%s DB %s 접속 실패: %s", conf.Host, conf.Database, strings.Join(strings.Fields(err.Error()), " "))
+	}
+	// DB 소유자가 만든 함수가 superuser로 실행되지 않게 함. 세션 안에서 낮춘 권한은 되돌릴 수 있어 로그인 역할을 봄
+	if conf.User != superuser && conn.PgConn().ParameterStatus("is_superuser") != "off" {
+		closeDB(conn)
+		return nil, fmt.Errorf("%s DB %s: 앱 역할 %s가 superuser라 조회하지 않음", conf.Host, conf.Database, conf.User)
 	}
 	return conn, nil
 }
@@ -128,9 +138,19 @@ type facts struct {
 	schema      string // Temporal 스키마 버전
 }
 
-func exists(ctx context.Context, conn *pgx.Conn, table string) (found bool, err error) {
-	err = conn.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", table).Scan(&found)
-	return found, err
+// exists는 일반 표와 파티션 표만 인정함. 같은 이름의 뷰나 외부 표를 읽으면 DB 소유자가 만든 함수가 실행됨
+func exists(ctx context.Context, conn *pgx.Conn, table string) (bool, error) {
+	var kind string
+	err := conn.QueryRow(ctx, "SELECT relkind::text FROM pg_catalog.pg_class WHERE oid = to_regclass($1)", table).Scan(&kind)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("%s: %w", table, err)
+	case kind != "r" && kind != "p":
+		return false, fmt.Errorf("%s: 일반 표가 아님(relkind %s)", table, kind)
+	}
+	return true, nil
 }
 
 func readFacts(ctx context.Context, conn *pgx.Conn) (f facts, err error) {
@@ -180,6 +200,9 @@ func readFacts(ctx context.Context, conn *pgx.Conn) (f facts, err error) {
 // readChain은 action_log를 한 행씩 읽으며 검사함. 머리와 행이 같은 스냅숏이어야 해서 한 트랜잭션에서 읽음
 func readChain(ctx context.Context, conn *pgx.Conn, anchor *chainPoint) (check, error) {
 	var result check
+	if found, err := exists(ctx, conn, "public.action_log"); err != nil || !found {
+		return check{"action_log", statusFail, "액션 기록 표가 없음"}, err
+	}
 	err := pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var head chainPoint
 		if err := tx.QueryRow(ctx, "SELECT seq, hash FROM action_log_head").Scan(&head.seq, &head.hash); err != nil {

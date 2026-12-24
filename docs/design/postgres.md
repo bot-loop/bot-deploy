@@ -208,6 +208,11 @@
   - 운영 DB에는 읽기 전용 세션으로만 접속
   - A: 서비스 계정의 권한이 리허설 네임스페이스에만 있음. 그 네임스페이스가 도구의 네임스페이스와 같으면 시작하지 않음. 복구한 `Cluster`에 WAL 보관과 백업 설정이 있으면 거부
   - C: 운영의 데이터 볼륨과 소켓을 붙이지 않음. 복구한 Postgres는 `archive_mode = off`이고 TCP를 열지 않음
+- 복구한 데이터가 도구의 권한을 얻지 못하게 한 것. 컨테이너에 클러스터 넷의 비밀번호와 백업 저장소 키가 있고, 앱 DB의 뷰와 함수는 DB 소유자가 만들 수 있음
+  - 앱 DB에는 그 클러스터의 앱 역할로만 접속. 앱 역할이 superuser면 실패
+  - C: superuser 접속은 `postgres` DB의 `ops.heartbeat` 조회에만 씀. 임시 Postgres의 `pg_hba.conf`가 앱 DB의 superuser 접속을 거부
+  - 이름을 정해 두고 읽는 표(`public.inbox`, `public.action_log`, `public.action_log_head`, `public.schema_version`, `bot_migrate.history`)가 일반 표나 파티션 표가 아니면 실패
+  - 세션에 `restrict_nonsystem_relation_kind = 'view, foreign-table'`
 - B는 운영 팀이 복구한 DB의 결과를 받음. 같은 확인을 이 도구로 돌리는 연결은 복구한 인스턴스의 접속 방법이 정해진 뒤 만듦
 
 #### 분기 리허설

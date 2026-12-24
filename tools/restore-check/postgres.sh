@@ -48,11 +48,15 @@ restore() {
   echo "restore-check: $PG_ROLE 저장소 $repo에서 복구. 목표 ${target:-최신}"
   backrest --repo="$repo" --pg1-path="$dir" "${args[@]}" restore
 
-  # 백업에 든 접속 규칙과 동기 복제 설정을 쓰지 않음
-  echo 'local all postgres peer' >"$dir/pg_hba.conf"
+  # 백업에 든 접속 규칙과 동기 복제 설정을 쓰지 않음.
+  # 앱 DB에 superuser로 들어가면 DB 소유자가 만든 함수가 그 권한으로 실행되므로 앱 역할만 받음
+  printf '%s\n' 'local postgres postgres peer' "local all $PG_ROLE peer map=restore-check" >"$dir/pg_hba.conf"
+  echo "restore-check postgres $PG_ROLE" >"$dir/pg_ident.conf"
   # hot_standby를 끄면 복구가 끝난 뒤에만 접속을 받고, 운영보다 작은 max_connections로도 복구됨
   cat >>"$dir/postgresql.auto.conf" <<CONF
 listen_addresses = ''
+hba_file = '$dir/pg_hba.conf'
+ident_file = '$dir/pg_ident.conf'
 unix_socket_directories = '$sock'
 archive_mode = off
 restore_command = '$backrest_bin --config=$conf --stanza=$PG_ROLE --repo=$repo --pg1-path=$dir archive-get %f "%p"'
@@ -65,10 +69,17 @@ shared_buffers = 128MB
 ssl = off
 CONF
   # 상한은 부른 쪽이 둠
-  pg_ctl -D "$dir" -w -t 604800 -l "$root/postgres.log" start >/dev/null || {
-    tail -n 30 "$root/postgres.log" >&2
-    die "복구가 끝나기 전에 Postgres가 종료됨"
-  }
+  pg_ctl -D "$dir" -w -t 604800 -l "$root/postgres.log" start >/dev/null || died
+  # hot_standby를 끄면 pg_ctl은 WAL을 다시 적용하기 시작한 때 돌아옴
+  until pg_isready -q -h "$sock"; do
+    pg_ctl -D "$dir" status >/dev/null || died
+    sleep 1
+  done
+}
+
+died() {
+  tail -n 30 "$root/postgres.log" >&2
+  die "복구가 끝나기 전에 Postgres가 종료됨"
 }
 
 clean() {

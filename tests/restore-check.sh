@@ -296,17 +296,73 @@ temporal_databases_open() {
   rehearse temporal && measured && found temporal.schema '^ok .*1.19' && found temporal_visibility.schema '^ok .*1.19'
 }
 
-target_time_is_restored() {
-  local target
-  sql runtime runtime -c 'CREATE TABLE late (id int)' -c 'ALTER TABLE late OWNER TO runtime' -c 'INSERT INTO late SELECT generate_series(1, 5)' || return 1
+# mark_target: 지금을 목표 시각($target)으로 정하고, 그 뒤의 커밋까지 보관되기를 기다림. 그래야 목표에서 멈춤
+mark_target() {
+  local segment
   sleep 2
   target=$(sql runtime runtime -c "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS') || 'Z'") || return 1
   sleep 2
-  sql runtime runtime -c 'INSERT INTO late SELECT generate_series(6, 20)' -c 'SELECT pg_switch_wal()' >/dev/null || return 1
-  sleep 45 # 목표 뒤의 커밋까지 보관돼야 목표에서 멈춤
+  "$@" || return 1
+  segment=$(sql runtime runtime -c 'SELECT pg_walfile_name(pg_switch_wal())') || return 1
+  until_ok 120 archived "$segment"
+}
+archived() { [ "$(sql runtime postgres -c "SELECT last_archived_wal >= '$1' FROM pg_stat_archiver")" = t ]; }
+
+target_time_is_restored() {
+  local target
+  sql runtime runtime -c 'CREATE TABLE late (id int)' -c 'ALTER TABLE late OWNER TO runtime' -c 'INSERT INTO late SELECT generate_series(1, 5)' || return 1
+  mark_target sql runtime runtime -c 'INSERT INTO late SELECT generate_series(6, 20)' || return 1
   rehearse runtime -at "$target" && measured && found runtime.rows '^none 표 3개, 305행' && found heartbeat '^ok .*목표 시각보다' || return 1
   # 사람이 시각을 정한 리허설은 기록하지 않음
   [ "$(dc exec -T restore-check cat /var/lib/restore-check/results/runtime.json | yq -p=json '.results | length')" = 1 ]
+}
+
+# 복구한 앱 DB에는 앱 역할만 들어감. 도구도 같은 규칙을 거치므로 앱 DB를 superuser로 읽을 수 없음
+app_databases_refuse_superuser() {
+  local out code=0
+  rpg restore-check-pg restore runtime || return 1
+  restored runtime runtime 'SELECT session_user, rolsuper FROM pg_roles WHERE rolname = session_user' && [ "$out" = 'runtime|f' ] &&
+    restored postgres postgres 'SELECT count(*) FROM ops.heartbeat' && [ "$out" = 1 ] &&
+    { ! restored postgres runtime 'SELECT 1' && [[ $out == *'no pg_hba.conf entry'* ]]; } &&
+    { ! restored ontology runtime 'SELECT 1' && [[ $out == *'no pg_hba.conf entry'* ]]; } || code=1
+  rpg restore-check-pg clean runtime && no_leftovers && return "$code"
+}
+rpg() { dc exec -T -u postgres restore-check "$@"; }
+# restored <역할> <DB> <SQL>: 리허설 컨테이너의 임시 Postgres. 결과나 오류를 $out에 둠
+restored() {
+  out=$(rpg psql -XAtq -h /run/restore-check/socket -U "$1" -d "$2" -c "$3" 2>&1) || { echo "$out"; return 1; }
+  echo "$1@$2: $out"
+}
+
+# 앱 역할이 도구가 읽는 이름으로 함수를 부르는 뷰를 만들어 둠. 함수는 superuser일 때만 파일을 남김
+planted_views_are_refused() {
+  local target name error
+  sql runtime runtime -c 'SET ROLE runtime' -f - <<'SQL' || return 1
+CREATE FUNCTION probe() RETURNS bigint LANGUAGE plpgsql AS $$
+BEGIN
+  COPY (SELECT 1) TO PROGRAM 'cat >/dev/shm/restore-check-probe';
+  RETURN 1;
+EXCEPTION WHEN insufficient_privilege THEN
+  RETURN 1;
+END $$;
+ALTER TABLE inbox RENAME TO real_inbox;
+CREATE VIEW inbox AS SELECT now() + probe() * interval '0' AS received_at;
+CREATE VIEW action_log_head AS SELECT probe() AS seq, ''::bytea AS hash;
+CREATE VIEW schema_version AS SELECT current_database()::text AS db_name, probe()::text AS curr_version;
+CREATE SCHEMA bot_migrate;
+CREATE VIEW bot_migrate.history AS SELECT 'runtime' AS service, 1 AS version, probe()::text AS name, '' AS sha256;
+SQL
+  # 함수가 superuser로 실행되면 파일이 생기는지 먼저 봄
+  sql runtime runtime -c 'SELECT max(received_at) FROM inbox' && dc exec -T runtime-pg test -e /dev/shm/restore-check-probe || return 1
+  mark_target sql runtime runtime -c 'SET ROLE runtime' -c 'DROP VIEW inbox, action_log_head, schema_version' \
+    -c 'DROP SCHEMA bot_migrate CASCADE' -c 'DROP FUNCTION probe' -c 'ALTER TABLE real_inbox RENAME TO inbox' || return 1
+  refused rehearse runtime -at "$target" || return 1
+  error=$(yq -p=json .error "$tmp/result.json")
+  for name in public.inbox public.action_log_head public.schema_version bot_migrate.history; do
+    [[ $error == *"$name: 일반 표가 아님(relkind v)"* ]] || fail "$name의 뷰를 거부하지 않음" || return 1
+  done
+  dc exec -T restore-check test ! -e /dev/shm/restore-check-probe || fail "뷰의 함수가 superuser로 실행됨" || return 1
+  no_leftovers
 }
 
 # 기준을 읽은 직후 표를 비움. 통계에 남지 않는 삭제라 복구한 행 수가 범위를 벗어남
@@ -496,6 +552,8 @@ if [ "$mode" = all ] || [ "$mode" = compose ]; then
   step ontology_chain_is_verified
   step temporal_databases_open
   step target_time_is_restored
+  step app_databases_refuse_superuser
+  step planted_views_are_refused
   step missing_rows_fail
   step broken_chain_fails_and_counts
   step old_heartbeat_fails
