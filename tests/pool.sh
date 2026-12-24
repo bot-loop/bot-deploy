@@ -464,7 +464,12 @@ kind_starts() {
   # 역할의 접속 권한. 배포할 때는 마이그레이션이 같은 파일을 DB 소유자로 실행함
   { echo 'SET ROLE ontology;' && cat sql/roles/ontology.sql; } |
     k exec -i "$(status currentPrimary)" -c postgres -- psql -XAtq -v ON_ERROR_STOP=1 -d ontology -f - &&
-    admin "$load_tables" && start_client
+    admin "$load_tables" && start_client &&
+    wait_until 120 "풀을 거친 첫 접속" pools_answer
+}
+# 비밀번호 조회용 역할은 풀의 파드가 준비된 뒤에 생길 수 있음
+pools_answer() {
+  pooled ontology_api rw psql -XAtq -c 'SELECT 1' >/dev/null 2>&1 && pooled ontology_api ro psql -XAtq -c 'SELECT 1' >/dev/null 2>&1
 }
 poolers_ready() {
   local name
