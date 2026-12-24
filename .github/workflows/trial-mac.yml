@@ -6,19 +6,45 @@ permissions:
   contents: read
 jobs:
   mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: compose, memory: 10, up: local/up.sh, flag: "", down: --volumes}
+          - {target: kind, memory: 12, up: local/kind-up.sh, flag: --kind, down: --kind}
     runs-on: macos-15-intel
-    timeout-minutes: 90
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sysctl hw.memsize hw.ncpu; /bin/bash --version; df -h /
-      - run: |
-          brew install colima docker docker-compose yq crane openssl
-          mkdir -p ~/.docker/cli-plugins
-          ln -sfn "$(brew --prefix)/opt/docker-compose/bin/docker-compose" ~/.docker/cli-plugins/docker-compose
-      - run: colima start --cpu 4 --memory 10 --disk 60
-      - run: /bin/bash local/up.sh
-      - run: /bin/bash local/doctor.sh
-      - run: docker stats --no-stream; colima ssh -- free -m
+      - name: 도구
+        run: |
+          mkdir -p ~/t ~/.docker/cli-plugins && cd ~/t
+          gh release download -R lima-vm/lima -p 'lima-[0-9]*-Darwin-x86_64.tar.gz' && sudo tar xzf lima-[0-9]*.tar.gz -C /usr/local
+          gh release download -R lima-vm/lima -p 'lima-additional*-Darwin-x86_64.tar.gz' && sudo tar xzf lima-additional*.tar.gz -C /usr/local
+          gh release download -R abiosoft/colima -p colima-Darwin-x86_64 && sudo install -m 755 colima-Darwin-x86_64 /usr/local/bin/colima
+          curl -fsSLO https://download.docker.com/mac/static/stable/x86_64/docker-29.5.2.tgz && tar xzf docker-29.5.2.tgz && sudo install -m 755 docker/docker /usr/local/bin/docker
+          gh release download -R docker/compose -p docker-compose-darwin-x86_64 && install -m 755 docker-compose-darwin-x86_64 ~/.docker/cli-plugins/docker-compose
+          gh release download -R google/go-containerregistry -p go-containerregistry_Darwin_x86_64.tar.gz && tar xzf go-containerregistry_Darwin_x86_64.tar.gz crane && sudo install -m 755 crane /usr/local/bin/crane
+          gh release download -R kubernetes-sigs/kind -p kind-darwin-amd64 && sudo install -m 755 kind-darwin-amd64 /usr/local/bin/kind
+          gh release download -R mikefarah/yq -p yq_darwin_amd64 && sudo install -m 755 yq_darwin_amd64 /usr/local/bin/yq
+          docker --version; docker compose version; yq --version; helm version --short || true; kubectl version --client || true; openssl version
+          helm repo add temporal https://go.temporal.io/helm-charts
+          helm repo add langfuse https://langfuse.github.io/langfuse-k8s
+          helm repo add opensearch https://opensearch-project.github.io/helm-charts
+      - run: colima start --cpu 4 --memory ${{ matrix.memory }} --disk 60
+      - run: /bin/bash ${{ matrix.up }}
+      - run: /bin/bash local/doctor.sh ${{ matrix.flag }}
+      - name: 사용량
         if: always()
-      - run: /bin/bash local/up.sh && /bin/bash local/doctor.sh
-      - run: /bin/bash local/down.sh --volumes
+        run: docker stats --no-stream; colima ssh -- free -m; docker version -f '{{.Server.Version}}'
+      - name: 다시 실행
+        run: /bin/bash ${{ matrix.up }} && /bin/bash local/doctor.sh ${{ matrix.flag }}
+      - run: /bin/bash local/down.sh ${{ matrix.down }}
+      - name: 실패 상태
+        if: failure()
+        run: |
+          docker ps -a
+          KUBECONFIG=out/kind/kubeconfig kubectl get pods -A
+          colima ssh -- sudo dmesg | tail -20
