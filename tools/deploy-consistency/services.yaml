@@ -63,6 +63,14 @@ services:
     image: langfuse-worker
     helm: [Deployment/bot-platform-obs-daily/obs-daily]
     compose: [obs-daily]
+  - name: prometheus
+    image: prometheus
+    helm: [StatefulSet/prometheus/prometheus]
+    compose: [prometheus]
+  - name: alertmanager
+    image: alertmanager
+    helm: [StatefulSet/alertmanager/alertmanager]
+    compose: [alertmanager]
   - name: edge-proxy
     image: envoy
     helm: [Deployment/edge-proxy/envoy]
@@ -93,3 +101,6 @@ single:
   - {compose: "*-pg-roles", image: postgresql, why: 로그인 역할을 만드는 일회성 컨테이너. 쿠버네티스는 CNPG가 DatabaseRole로 만듦}
   - {compose: pgbackrest-files, image: pgbackrest, why: Postgres 이미지에 없는 pgBackRest를 볼륨으로 넘김}
   - {compose: backup-relay, image: haproxy, why: 원격 백업 저장소로 나가는 길. 쿠버네티스는 네트워크 정책이 맡음}
+  - {compose: "*-pg-exporter", image: postgres-exporter, why: 쿠버네티스는 CNPG 인스턴스에 든 exporter}
+  - {compose: node-exporter, image: node-exporter, why: 볼륨 사용률과 백업 나이. 쿠버네티스는 kubelet과 Barman 플러그인의 지표}
+  - {compose: monitor-owner, image: busybox, why: 지표 볼륨의 소유자를 맞춤. 쿠버네티스는 fsGroup}

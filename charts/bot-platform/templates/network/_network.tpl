@@ -19,6 +19,8 @@ components:
   langfuse: {app.kubernetes.io/name: langfuse, app.kubernetes.io/instance: {{ $instance }}}
   otel-collector: {app.kubernetes.io/name: otel-collector, app.kubernetes.io/instance: {{ $instance }}}
   obs-daily: {app.kubernetes.io/name: obs-daily, app.kubernetes.io/instance: {{ $instance }}}
+  prometheus: {app.kubernetes.io/name: prometheus, app.kubernetes.io/instance: {{ $instance }}}
+  alertmanager: {app.kubernetes.io/name: alertmanager, app.kubernetes.io/instance: {{ $instance }}}
   redis: {app.kubernetes.io/name: redis, app.kubernetes.io/instance: {{ $instance }}}
   s3: {app.kubernetes.io/name: s3, app.kubernetes.io/instance: {{ $instance }}}
   s3-bucket-job: {batch.kubernetes.io/job-name: {{ $instance }}-bucket-hook}
@@ -42,8 +44,10 @@ paths:
   - {from: {{ $cluster }}-pg-next, to: {{ $cluster }}-pg-next, ports: [5432, 8000]}
   - {from: {{ $cluster }}-pg-next, to: {{ $cluster }}-pg, ports: [5432]}
   - {from: {{ $cluster }}-pg-heartbeat, to: {{ $cluster }}-pg, ports: [5432]}
+  - {from: prometheus, to: {{ $cluster }}-pg, ports: [9187]}
   {{- end }}
   - {from: cnpg-operator, to: barman-plugin, ports: [9090]}
+  - {from: prometheus, to: alertmanager, ports: [9093]}
   - {from: temporal, to: temporal-pg, ports: [5432]}
   - {from: temporal, to: temporal-frontend, ports: [7233, 7243]}
   - {from: temporal, to: temporal, ports: [6933, 6934, 6935, 6939, 7234, 7235, 7239]}
@@ -69,6 +73,6 @@ paths:
   - {from: {{ $group }}, to: egress-{{ $group }}, ports: [3128]}
   {{- end }}
 # API 서버는 노드 주소로 보여 파드 라벨로 고를 수 없음
-kubeAPI: [cnpg-operator, barman-plugin, clickhouse-operator, postgres-snapshot-cleanup{{ range $cluster, $_ := .Values.postgres.clusters }}, {{ $cluster }}-pg, {{ $cluster }}-pg-restore, {{ $cluster }}-pg-next{{ end }}]
+kubeAPI: [cnpg-operator, barman-plugin, clickhouse-operator, postgres-snapshot-cleanup, prometheus{{ range $cluster, $_ := .Values.postgres.clusters }}, {{ $cluster }}-pg, {{ $cluster }}-pg-restore, {{ $cluster }}-pg-next{{ end }}]
 webhooks: [cnpg-operator, clickhouse-operator]
 {{- end -}}

@@ -114,13 +114,9 @@
 - 스냅샷 정리는 `Backup`을 지우고 `VolumeSnapshot`은 소유 관계로 함께 지워짐. `VolumeSnapshotClass`의 `deletionPolicy`가 `Delete`여야 디스크의 스냅샷도 지워짐
 - 저장소가 오래 멈추면 WAL 볼륨이 차고 쓰기가 멈춤. C와 같이 WAL을 버리지 않고 경보로 먼저 알림
 
-| 경보(`bot-platform-postgres-backup-alerts`) | 조건 |
-|---|---|
-| `PostgresWalArchiveStale` | 마지막 WAL 아카이브가 5분을 넘김 |
-| `PostgresWalArchiveNeverSucceeded` | 주 서버가 된 뒤 5분 동안 아카이브가 한 번도 성공하지 않음. 이때 나이 지표는 `-1`이라 위 규칙에 걸리지 않음 |
-
+- 아카이브와 기본 백업의 경보는 [모니터링과 경보](#모니터링과-경보)의 표에 있음
 - 실패 횟수(`failed_count`)로는 경보를 걸지 않음. 저장소가 응답하지 않으면 업로드가 재시도를 마칠 때까지 실패로 세지 않음. 저장소를 멈춘 측정에서 나이는 304초에 5분을 넘었고 실패 횟수는 357초에 처음 늘었음. 저장소를 다시 띄우고 31초 뒤 아카이브가 이어짐([CI 실행](https://github.com/bot-loop/bot-deploy/actions/runs/51238386232))
-- 지표는 CNPG 내장 exporter의 `cnpg_pg_stat_archiver_*`. 기본 백업 나이는 플러그인의 `barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`로 잴 수 있음. 지표 수집과 나머지 경보는 #26
+- 지표는 CNPG 내장 exporter의 `cnpg_pg_stat_archiver_*`. 기본 백업 나이는 플러그인의 `barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`
 - 절차는 [시점 복구 런북](../runbooks/postgres-cnpg-restore.md)
 
 ### 원격지 replica cluster
@@ -133,7 +129,7 @@
 | 복제 경로 | 상대 데이터센터의 백업 저장소에서 WAL 파일을 읽음. 스트리밍 접속 없음 | 데이터센터 사이에 Postgres 포트를 열지 않음. 지연은 `archive_timeout` 60초 안팎 |
 | 저장소 | 데이터센터마다 자기 버킷에 쓰고 상대 버킷(`peerStore`)은 읽기만 함 | 같은 경로에 두 클러스터가 쓰면 아카이브가 섞임 |
 | 대기의 백업 | 대기도 자기 버킷에 WAL과 기본 백업을 남김 | 승격한 직후부터 시점 복구가 됨 |
-| 대기의 구성요소 | `workloads.enabled: false`로 Postgres와 운영자만 | Temporal과 Langfuse는 읽기 전용 DB에서 뜨지 못함. Langfuse를 확인하는 `obs-daily`도 함께 끔 |
+| 대기의 구성요소 | `workloads.enabled: false`로 Postgres, 운영자, 지표 수집만 | Temporal과 Langfuse는 읽기 전용 DB에서 뜨지 못함. Langfuse를 확인하는 `obs-daily`도 함께 끔 |
 | heartbeat, 마이그레이션 Job | 대기에서는 0개 | DB가 읽기 전용 |
 
 - 저장소의 위치: 주 데이터센터를 잃어도 읽을 수 있는 곳이어야 함. 데이터센터마다 상대 쪽이나 제3의 위치에 둠
@@ -163,7 +159,7 @@
 - 원격 저장소로는 `backup-relay`(HAProxy)만 나감. 저장소의 인증서를 시스템 CA와 플랫폼 CA로 검증. Postgres에서 중계기까지는 호스트 안 `internal` 네트워크의 평문이고, 내용은 `aes-256-cbc`로 암호화된 뒤임
 - `archive-push-queue-max`를 두지 않음. 원격 저장소가 오래 멈추면 WAL 볼륨이 차고 결국 쓰기가 멈추지만, WAL을 버리면 그 시점부터 복구할 수 없음. 아카이브 나이 경보(5분)로 먼저 알림
 - 로컬은 `POSTGRES_BACKUP_ENDPOINT_URL=none`으로 저장소 1만 씀. 같은 기기에 원격지를 흉내 내도 지키는 것이 없음. 사내 값이 `none`이면 `tests/compose.sh check`가 거부
-- 지표 수집(#26) 전의 경보는 백업 컨테이너의 로그(`경보 <클러스터>: <문구>`)와 unhealthy 상태까지. 담당자를 부르는 연결은 #26에서 함
+- 백업 컨테이너도 아래 조건을 스스로 보고 로그(`경보 <클러스터>: <문구>`)와 unhealthy 상태로 남김. 담당자에게 알리는 것은 [Prometheus와 Alertmanager](#모니터링과-경보)
 
 | 경보 문구 | 조건 |
 |---|---|
@@ -172,7 +168,7 @@
 | `WAL 아카이브가 N초 전에 멈춤` | 5분 초과 |
 | `저장소 N의 마지막 백업이 26시간을 넘음` | 저장소마다 |
 | `저장소 N의 백업이나 검증 실패`, `pgbackrest check 실패`, `백업 저장소를 준비하지 못함` | 바로 |
-| `Postgres에 접속하지 못함` | 1분 |
+| `Postgres에 접속하지 못함`, `지표 파일을 쓰지 못함` | 1분 |
 
 ### 복구 리허설
 
@@ -204,22 +200,60 @@
 
 ## 모니터링과 경보
 
-| 경보 | 조건 | 등급 |
-|---|---|---|
-| 주 서버 없음 | 1분 | 호출 |
-| 동기 대기 없음 | 5분(C 2대는 쓰기가 멈추므로 1분) | 호출 |
-| WAL 아카이브 나이 | 5분 초과 | 호출 |
-| 디스크 사용률 | 80% / 90% | 티켓 / 호출 |
-| 복제 지연 | 30초를 5분 넘게 | 티켓 |
-| 대기 데이터센터의 지연 | 5분 초과, 지표 없음 5분 | 호출 |
-| 연결 사용률 | 80%를 2분 넘게 | 티켓 |
-| 기본 백업 나이 | 26시간 초과 | 티켓 |
-| 트랜잭션 ID 나이 | 10억 초과 | 티켓 |
-| 복구 리허설 | 실패 1회 / 연속 2회 | 티켓 / 호출 |
-| 디스크 가득 참 예상 | 14일 추세로 30일 안 | 티켓 |
+| 경보 | 조건 | 등급 | 규칙 |
+|---|---|---|---|
+| 주 서버 없음 | 1분 | 호출 | `PostgresPrimaryMissing` |
+| 동기 대기 없음(A) | 5분 | 호출 | `PostgresSyncStandbyMissing` |
+| 동기 대기 없음(C 2대) | 1분. 대기가 하나라 쓰기가 바로 멈춤 | 호출 | `PostgresOnlySyncStandbyMissing` |
+| WAL 아카이브 나이 | 5분 초과 | 호출 | `PostgresWalArchiveStale` |
+| WAL 아카이브 성공 없음 | 5분. 이때 나이 지표는 `-1`이라 위 규칙에 걸리지 않음 | 호출 | `PostgresWalArchiveNeverSucceeded` |
+| 디스크 사용률 | 80%를 5분 넘게 / 90%를 1분 넘게 | 티켓 / 호출 | `PostgresDiskUsageHigh` / `PostgresDiskUsageCritical` |
+| 복제 지연 | 30초를 5분 넘게, 또는 대기가 5분 동안 WAL을 받지 못함 | 티켓 | `PostgresReplicationLagHigh` |
+| 대기 데이터센터의 지연 | 5분 초과, 지표 없음 5분 | 호출 | `PostgresReplicaCluster*`([원격지 replica cluster](#원격지-replica-cluster)) |
+| 연결 사용률 | 80%를 2분 넘게 | 티켓 | `PostgresConnectionsHigh` |
+| 기본 백업 나이 | 26시간 초과. C는 저장소마다 | 티켓 | `PostgresBaseBackupStale` |
+| 기본 백업 없음 | 한 번도 없는 채 1시간 | 티켓 | `PostgresBaseBackupNeverSucceeded` |
+| 트랜잭션 ID 나이 | 10억 초과 | 티켓 | `PostgresTransactionIdAgeHigh` |
+| 지표 없음 | 위 규칙이 읽는 지표가 15분 동안 없음 | 티켓 | `PostgresMetricsMissing` |
+| 복구 리허설 | 실패 1회 / 연속 2회 | 티켓 / 호출 | #39 |
+| 디스크 가득 참 예상 | 14일 추세로 30일 안 | 티켓 | #27 |
 
-- 지표: A는 CNPG 내장 exporter(9187, `cnpg_collector_*`), B·C는 postgres_exporter(`pg_up`, `pg_replication_lag_seconds`, `pg_stat_database_numbackends`). 지표 이름이 달라 기록 규칙으로 공통 이름을 만들고 경보 규칙은 하나로 둔다
 - 임계값은 시작값이다. 첫 달 운영 기록으로 고친다
+- 규칙은 `alerts/postgres.yaml`, 테스트는 `alerts/tests/postgres_test.yaml`. 경보마다 울리는 경우와 울리지 않는 경우를 임계값의 양쪽에서 본다
+- 차트는 자기 폴더 밖의 파일을 읽지 못해 `charts/bot-platform/alerts/`에 `alerts/`의 파일을 가리키는 심볼릭 링크를 둔다. Helm은 렌더링할 때 링크를 따라갔다고 INFO 줄을 남긴다
+
+### 수집
+
+| 항목 | A(Helm) | C(Compose) |
+|---|---|---|
+| Postgres 지표 | CNPG 인스턴스에 든 exporter(9187) | `<이름>-pg-exporter`(postgres_exporter). 유닉스 소켓으로 접속 |
+| 볼륨 사용률 | kubelet의 `kubelet_volume_stats_*` | `node-exporter`. 데이터, WAL, 백업 볼륨을 읽기 전용으로 붙임 |
+| 기본 백업 시각 | Barman 플러그인 | 백업 컨테이너가 쓴 파일을 `node-exporter`가 읽음 |
+| 동기 대기 수 | `cnpg_collector_sync_replicas` | 위와 같음. postgres_exporter의 `pg_stat_replication_*`에는 `sync_state`가 없음 |
+| 저장과 평가 | Prometheus 하나. 15초마다 수집, 30일이나 8GB까지 보관 | 같음 |
+| 알림 | Alertmanager 하나 | 같음. 설정은 `alerts/alertmanager.yaml` 한 파일 |
+
+- 지표 이름이 달라 기록 규칙 `pg:*`로 공통 이름을 만들고 경보와 대시보드는 `pg:*`만 읽는다. 새 exporter를 붙이면 기록 규칙에 이름만 더한다
+- 공통 라벨은 `cluster`(`runtime-pg` 등 넷)와 `instance`(파드나 컨테이너). 있어야 할 클러스터의 이름을 규칙에 적어 두어 지표가 통째로 사라져도 울린다
+- 주 서버 없음은 쓰기를 받는 인스턴스가 보이지 않고 WAL을 받는 대기도 없을 때다. 서버 2대 구성에서는 서버마다 자기 Postgres만 수집하므로 주 서버가 죽으면 대기 서버의 Alertmanager가 알린다. 대기 데이터센터에는 적용하지 않는다
+- 복제 지연 지표는 받은 WAL을 모두 재생했으면 연결이 끊긴 대기에서도 0이라 수신 상태를 함께 본다
+- 백업 컨테이너의 지표 파일은 컨테이너가 멈춰도 남는다. 2분 안에 쓴 파일만 보고, 오래되면 지표 없음 경보로 넘어간다
+- exporter의 권한: A는 CNPG가 만든 `pg_monitor` 역할. C는 비밀번호를 늘리지 않으려고 `peer` 인증으로 접속한 뒤 `pg_monitor`로 바꾸고 읽기 전용으로 둔다. 이 전환은 실수로 표를 읽거나 쓰는 것을 막을 뿐이고, 소켓을 붙인 컨테이너가 침해되면 superuser로 접속할 수 있다. 그래서 컨테이너는 `monitor` 네트워크에만 있고 바깥 경로가 없다
+- C의 `prometheus`, `alertmanager`는 인증이 없어 `monitor` 네트워크(`internal`)에 따로 둔다. A는 `NetworkPolicy`가 Prometheus에서 오는 접속만 연다. 화면은 `kubectl port-forward`나 `docker compose exec`로 본다
+- kubelet의 인증서는 클러스터 CA로 검증한다. kubelet이 스스로 서명한 인증서를 쓰는 클러스터에서는 볼륨 지표가 들어오지 않고 지표 없음 경보가 난다. kubelet에 `serverTLSBootstrap: true`를 켜고 CSR을 승인해 고친다. 개인 맥의 kind는 이 설정이 없고 `hostPath` 볼륨의 사용률도 없어 늘 이 경보가 난다
+- kubelet을 읽는 권한은 `nodes/metrics`까지. `nodes/proxy`는 명령 실행까지 열려 주지 않는다
+- B는 운영 팀이 주는 지표를 받는 방식이 정해지지 않았다. postgres_exporter로 주면 연결, 트랜잭션 ID, 복제 지연, 아카이브 규칙을 그대로 쓴다
+
+### 알림
+
+- 받는 곳은 [일일 작업](obs.md#일일-작업)과 같은 Slack 웹훅(`OBS_ALERT_WEBHOOK_URL`)이고 `egress-obs` 프록시로 나간다. 값이 `none`이면 보내지 않고 Alertmanager에만 남는다
+- 호출은 1시간, 티켓은 24시간마다 다시 보낸다. 제목 앞에 `[호출]`, `[티켓]`, `[해소]`가 붙는다. 전화로 부르는 서비스는 정해지지 않아 호출도 같은 채널로 간다
+- 디스크 90% 경보가 울리면 같은 볼륨의 80% 경보를, 주 서버 없음이 울리면 같은 클러스터의 지표 없음을 보내지 않는다
+- Prometheus나 Alertmanager가 멈추면 알릴 곳이 없다. 클러스터나 서버 밖에서 보는 감시는 아직 없다
+
+### 대시보드
+
+- `charts/bot-platform/templates/pg-monitor/_dashboard.json.tpl`. 이 저장소는 Grafana를 띄우지 않는다. A에서는 ConfigMap `bot-platform-postgres-dashboard`에 `grafana_dashboard: "1"` 라벨을 붙여 두고, 다른 곳에서는 파일을 Grafana에 가져온다
 
 ## 보안
 
@@ -298,6 +332,7 @@
 - CNPG 장애 조치 정족수 판정: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.31.0/internal/controller/replicas_quorum.go
 - CNPG 인스턴스 상태 요청의 타임아웃: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.31.0/pkg/management/postgres/webserver/client/remote/instance.go
 - PgBouncer: https://www.pgbouncer.org/config.html, https://github.com/pgbouncer/pgbouncer/blob/master/NEWS.md
+- 수집: https://github.com/prometheus/node_exporter, https://kubernetes.io/docs/reference/access-authn-authz/kubelet-authn-authz/, https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/#kubelet-serving-certs
 - postgres_exporter와 경보 예시: https://github.com/prometheus-community/postgres_exporter, https://samber.github.io/awesome-prometheus-alerts/rules#postgresql
 - pgAudit: https://github.com/pgaudit/pgaudit
 - Ceph RGW Object Lock: https://docs.ceph.com/en/latest/radosgw/s3/bucketops/, https://docs.ceph.com/en/latest/radosgw/s3/objectops/

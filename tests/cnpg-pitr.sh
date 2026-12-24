@@ -354,21 +354,35 @@ archive_metric() {
 alert_state() {
   local name=cnpg_pg_stat_archiver_seconds_since_last_archival
   mkdir -p "$tmp/rules"
-  yq 'select(.metadata.name == "bot-platform-postgres-backup-alerts") | .data."postgres-backup.rules.yaml"' \
-    "$tmp/local.yaml" >"$tmp/rules/postgres-backup.rules.yaml"
+  yq 'select(.metadata.name == "bot-platform-postgres-alerts") | .data."postgres.yaml"' \
+    "$tmp/local.yaml" >"$tmp/rules/postgres.yaml"
   cat >"$tmp/rules/test.yaml" <<YAML
-rule_files: [postgres-backup.rules.yaml]
+rule_files: [postgres.yaml]
 evaluation_interval: 30s
 tests:
   - interval: 30s
     input_series:
-      - {series: '${name}{namespace="$ns",pod="$pg-1"}', values: '$3x30'}
+      - {series: '${name}{cluster="$pg",instance="$pg-1"}', values: '$3x30'}
     promql_expr_test:
-      - expr: count(ALERTS{alertname="$2",alertstate="firing",severity="page",pod="$pg-1"}) or vector(0)
+      - expr: count(ALERTS{alertname="$2",alertstate="firing",severity="page",instance="$pg-1"}) or vector(0)
         eval_time: $4
         exp_samples: [{labels: '{}', value: $([ "$1" = fires ] && echo 1 || echo 0)}]
 YAML
   promtool_test "$tmp/rules" || { echo "$2: 나이 $3, $4 뒤 $1 이어야 함"; return 1; }
+}
+
+# 규칙이 읽는 CNPG와 플러그인의 지표 이름이 실제 exporter에 있는지. 이름이 틀리면 경보가 조용히 울리지 않음
+rule_metrics_are_exported() {
+  local name missing=
+  scrape || return 1
+  for name in $(grep -oE '\b(cnpg|barman_cloud)_[a-z_]+' alerts/postgres.yaml | sort -u); do
+    grep -qE "^$name(\{| )" "$tmp/metrics" || missing="$missing $name"
+  done
+  for name in 'cnpg_collector_sync_replicas{value="observed"}' 'cnpg_collector_sync_replicas{value="expected"}' \
+    'cnpg_pg_settings_setting{name="max_connections"}'; do
+    grep -qF "$name " "$tmp/metrics" || missing="$missing $name"
+  done
+  [ -z "$missing" ] || { echo "exporter에 없는 지표:$missing"; return 1; }
 }
 
 alert_thresholds() {
@@ -440,6 +454,7 @@ step base_backup_and_wal_reach_the_store
 step restores_rows_as_of_target
 step heartbeat_moves_wal_while_idle
 step old_snapshot_backups_are_deleted
+step rule_metrics_are_exported
 step alert_thresholds
 step failing_archive_shows_in_metrics_and_alerts
 echo "${run}개 실행, 0개 실패"

@@ -1,0 +1,1127 @@
+# promtool test rules alerts/tests/postgres_test.yaml
+# 경보마다 울리는 경우와 울리지 않는 경우. 임계값과 지속 시간은 경계의 양쪽에서 봄
+rule_files: [../postgres.yaml]
+evaluation_interval: 30s
+
+tests:
+  - name: "CNPG: 주 서버 파드가 사라지고 대기의 WAL 수신도 끊김"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="ontology-pg",instance="ontology-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="temporal-pg",instance="temporal-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x4 stale'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x60'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x4 0x60'}
+    alert_rule_test:
+      - {eval_time: 3m, alertname: PostgresPrimaryMissing, exp_alerts: []}
+      - eval_time: 4m
+        alertname: PostgresPrimaryMissing
+        exp_alerts:
+          - exp_labels: {severity: page, cluster: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 쓰기를 받는 주 서버가 1분 동안 보이지 않음"}
+  - name: "CNPG: 1분 안에 대기가 승격하면 울리지 않음"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="ontology-pg",instance="ontology-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="temporal-pg",instance="temporal-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x4 stale'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x5 0x60'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x4 0x60'}
+    alert_rule_test:
+      - {eval_time: 3m, alertname: PostgresPrimaryMissing, exp_alerts: []}
+      - {eval_time: 10m, alertname: PostgresPrimaryMissing, exp_alerts: []}
+  - name: "CNPG: 주 서버의 지표만 수집되지 않음. 대기가 WAL을 받고 있어 주 서버는 살아 있음"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="ontology-pg",instance="ontology-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="temporal-pg",instance="temporal-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x60'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x60'}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: PostgresPrimaryMissing, exp_alerts: []}
+  - name: "CNPG: 지표가 처음부터 하나도 없음"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="ontology-pg",instance="ontology-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="temporal-pg",instance="temporal-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '0x60'}
+    alert_rule_test:
+      - {eval_time: 30s, alertname: PostgresPrimaryMissing, exp_alerts: []}
+      - eval_time: 1m
+        alertname: PostgresPrimaryMissing
+        exp_alerts:
+          - exp_labels: {severity: page, cluster: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 쓰기를 받는 주 서버가 1분 동안 보이지 않음"}
+  - name: "CNPG: 대기 데이터센터에는 쓰기를 받는 주 서버가 없는 것이 정상"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="ontology-pg",instance="ontology-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="temporal-pg",instance="temporal-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-1"}', values: '1x60'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_collector_replica_mode{cluster="runtime-pg",instance="runtime-pg-1"}', values: '1x60'}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: PostgresPrimaryMissing, exp_alerts: []}
+      - {eval_time: 10m, alertname: PostgresReplicationLagHigh, exp_alerts: []}
+  - name: "Compose: Postgres에 접속하지 못함. pg_up만 남음"
+    interval: 30s
+    input_series:
+      - {series: 'pg_replication_is_replica{cluster="ontology-pg",instance="ontology-pg"}', values: '0x60'}
+      - {series: 'pg_replication_is_replica{cluster="temporal-pg",instance="temporal-pg"}', values: '0x60'}
+      - {series: 'pg_replication_is_replica{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0x60'}
+      - {series: 'pg_replication_is_replica{cluster="runtime-pg",instance="runtime-pg"}', values: '0x4 stale'}
+      - {series: 'pg_up{cluster="runtime-pg",instance="runtime-pg"}', values: '1x4 0x60'}
+    alert_rule_test:
+      - {eval_time: 3m, alertname: PostgresPrimaryMissing, exp_alerts: []}
+      - eval_time: 4m
+        alertname: PostgresPrimaryMissing
+        exp_alerts:
+          - exp_labels: {severity: page, cluster: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 쓰기를 받는 주 서버가 1분 동안 보이지 않음"}
+  - name: "Compose: 주 서버가 떠 있음"
+    interval: 30s
+    input_series:
+      - {series: 'pg_replication_is_replica{cluster="ontology-pg",instance="ontology-pg"}', values: '0x60'}
+      - {series: 'pg_replication_is_replica{cluster="temporal-pg",instance="temporal-pg"}', values: '0x60'}
+      - {series: 'pg_replication_is_replica{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0x60'}
+      - {series: 'pg_replication_is_replica{cluster="runtime-pg",instance="runtime-pg"}', values: '0x60'}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: PostgresPrimaryMissing, exp_alerts: []}
+  - name: "Compose 대기 서버: 주 서버에서 WAL을 받지 못함"
+    interval: 30s
+    input_series:
+      - {series: 'pg_replication_is_replica{cluster="ontology-pg",instance="ontology-pg"}', values: '0x60'}
+      - {series: 'pg_replication_is_replica{cluster="temporal-pg",instance="temporal-pg"}', values: '0x60'}
+      - {series: 'pg_replication_is_replica{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0x60'}
+      - {series: 'pg_replication_is_replica{cluster="runtime-pg",instance="runtime-pg"}', values: '1x60'}
+      - {series: 'bot_platform_pg_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg"}', values: '1x4 0x60'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0+30x60'}
+    alert_rule_test:
+      - {eval_time: 3m, alertname: PostgresPrimaryMissing, exp_alerts: []}
+      - eval_time: 4m
+        alertname: PostgresPrimaryMissing
+        exp_alerts:
+          - exp_labels: {severity: page, cluster: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 쓰기를 받는 주 서버가 1분 동안 보이지 않음"}
+  - name: "Compose 대기 서버: WAL을 받고 있음"
+    interval: 30s
+    input_series:
+      - {series: 'pg_replication_is_replica{cluster="ontology-pg",instance="ontology-pg"}', values: '0x60'}
+      - {series: 'pg_replication_is_replica{cluster="temporal-pg",instance="temporal-pg"}', values: '0x60'}
+      - {series: 'pg_replication_is_replica{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0x60'}
+      - {series: 'pg_replication_is_replica{cluster="runtime-pg",instance="runtime-pg"}', values: '1x60'}
+      - {series: 'bot_platform_pg_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg"}', values: '1x60'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0+30x60'}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: PostgresPrimaryMissing, exp_alerts: []}
+  - name: "Compose 대기 서버: 감시가 멈춰 옛 값이 남음"
+    interval: 30s
+    input_series:
+      - {series: 'pg_replication_is_replica{cluster="ontology-pg",instance="ontology-pg"}', values: '0x60'}
+      - {series: 'pg_replication_is_replica{cluster="temporal-pg",instance="temporal-pg"}', values: '0x60'}
+      - {series: 'pg_replication_is_replica{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0x60'}
+      - {series: 'pg_replication_is_replica{cluster="runtime-pg",instance="runtime-pg"}', values: '1x60'}
+      - {series: 'bot_platform_pg_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg"}', values: '1x60'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0+30x4 120x60'}
+    alert_rule_test:
+      - {eval_time: 3m, alertname: PostgresPrimaryMissing, exp_alerts: []}
+      - eval_time: 6m
+        alertname: PostgresPrimaryMissing
+        exp_alerts:
+          - exp_labels: {severity: page, cluster: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 쓰기를 받는 주 서버가 1분 동안 보이지 않음"}
+  - name: "CNPG: 동기 대기가 없음"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_collector_sync_replicas{cluster="runtime-pg",instance="runtime-pg-1",value="observed"}', values: '2x2 0x60'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="runtime-pg",instance="runtime-pg-1",value="expected"}', values: '1x60'}
+    alert_rule_test:
+      - {eval_time: 6m, alertname: PostgresSyncStandbyMissing, exp_alerts: []}
+      - eval_time: 6m30s
+        alertname: PostgresSyncStandbyMissing
+        exp_alerts:
+          - exp_labels: {severity: page, cluster: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 동기 대기가 5분 동안 없음. 돌아올 때까지 커밋이 끝나지 않음"}
+  - name: "CNPG: 동기 대기 수를 읽지 못함(-1)"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_collector_sync_replicas{cluster="runtime-pg",instance="runtime-pg-1",value="observed"}', values: '-1x60'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="runtime-pg",instance="runtime-pg-1",value="expected"}', values: '1x60'}
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PostgresSyncStandbyMissing
+        exp_alerts:
+          - exp_labels: {severity: page, cluster: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 동기 대기가 5분 동안 없음. 돌아올 때까지 커밋이 끝나지 않음"}
+  - name: "CNPG: 동기 대기가 하나 남음"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_collector_sync_replicas{cluster="runtime-pg",instance="runtime-pg-1",value="observed"}', values: '1x60'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="runtime-pg",instance="runtime-pg-1",value="expected"}', values: '1x60'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: PostgresSyncStandbyMissing, exp_alerts: []}
+  - name: "CNPG: 인스턴스가 하나면 동기 대기를 두지 않음"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_collector_sync_replicas{cluster="runtime-pg",instance="runtime-pg-1",value="observed"}', values: '0x60'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="runtime-pg",instance="runtime-pg-1",value="expected"}', values: '0x60'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: PostgresSyncStandbyMissing, exp_alerts: []}
+      - {eval_time: 20m, alertname: PostgresOnlySyncStandbyMissing, exp_alerts: []}
+  - name: "Compose 서버 2대: 동기 대기가 없음"
+    interval: 30s
+    input_series:
+      - {series: 'bot_platform_pg_sync_standbys{cluster="runtime-pg",instance="runtime-pg"}', values: '1x2 0x60'}
+      - {series: 'bot_platform_pg_sync_required{cluster="runtime-pg",instance="runtime-pg"}', values: '1x60'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0+30x60'}
+    alert_rule_test:
+      - {eval_time: 2m, alertname: PostgresOnlySyncStandbyMissing, exp_alerts: []}
+      - eval_time: 2m30s
+        alertname: PostgresOnlySyncStandbyMissing
+        exp_alerts:
+          - exp_labels: {severity: page, cluster: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 하나뿐인 동기 대기가 1분 동안 없음. 동기 복제가 켜져 있으면 쓰기가 멈춘 상태"}
+      - {eval_time: 20m, alertname: PostgresSyncStandbyMissing, exp_alerts: []}
+  - name: "Compose 서버 2대: 동기 대기가 있음"
+    interval: 30s
+    input_series:
+      - {series: 'bot_platform_pg_sync_standbys{cluster="runtime-pg",instance="runtime-pg"}', values: '1x60'}
+      - {series: 'bot_platform_pg_sync_required{cluster="runtime-pg",instance="runtime-pg"}', values: '1x60'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0+30x60'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: PostgresOnlySyncStandbyMissing, exp_alerts: []}
+  - name: "Compose 서버 1대: 동기 대기를 두지 않음"
+    interval: 30s
+    input_series:
+      - {series: 'bot_platform_pg_sync_standbys{cluster="runtime-pg",instance="runtime-pg"}', values: '0x60'}
+      - {series: 'bot_platform_pg_sync_required{cluster="runtime-pg",instance="runtime-pg"}', values: '0x60'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0+30x60'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: PostgresOnlySyncStandbyMissing, exp_alerts: []}
+  - name: "CNPG: 대기의 지연 31초"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x60'}
+      - {series: 'cnpg_pg_replication_lag{cluster="runtime-pg",instance="runtime-pg-2"}', values: '31x60'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x60'}
+    alert_rule_test:
+      - {eval_time: 4m30s, alertname: PostgresReplicationLagHigh, exp_alerts: []}
+      - eval_time: 5m
+        alertname: PostgresReplicationLagHigh
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg, instance: runtime-pg-2}
+            exp_annotations: {summary: "runtime-pg: 대기 runtime-pg-2가 5분 넘게 30초 이상 뒤처지거나 WAL을 받지 못함"}
+  - name: "CNPG: 대기의 지연 30초"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x60'}
+      - {series: 'cnpg_pg_replication_lag{cluster="runtime-pg",instance="runtime-pg-2"}', values: '30x60'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x60'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: PostgresReplicationLagHigh, exp_alerts: []}
+  - name: "CNPG: 5분 안에 따라잡음"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x60'}
+      - {series: 'cnpg_pg_replication_lag{cluster="runtime-pg",instance="runtime-pg-2"}', values: '31x8 5x60'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x60'}
+    alert_rule_test:
+      - {eval_time: 4m, alertname: PostgresReplicationLagHigh, exp_alerts: []}
+      - {eval_time: 20m, alertname: PostgresReplicationLagHigh, exp_alerts: []}
+  - name: "CNPG: 받은 WAL은 모두 재생해 지연이 0이지만 주 서버와 끊김"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x60'}
+      - {series: 'cnpg_pg_replication_lag{cluster="runtime-pg",instance="runtime-pg-2"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x60'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg-2"}', values: '0x60'}
+    alert_rule_test:
+      - {eval_time: 4m30s, alertname: PostgresReplicationLagHigh, exp_alerts: []}
+      - eval_time: 5m
+        alertname: PostgresReplicationLagHigh
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg, instance: runtime-pg-2}
+            exp_annotations: {summary: "runtime-pg: 대기 runtime-pg-2가 5분 넘게 30초 이상 뒤처지거나 WAL을 받지 못함"}
+  - name: "Compose 대기 서버: 지연 31초"
+    interval: 30s
+    input_series:
+      - {series: 'pg_replication_is_replica{cluster="runtime-pg",instance="runtime-pg"}', values: '1x60'}
+      - {series: 'pg_replication_lag_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '31x60'}
+      - {series: 'bot_platform_pg_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg"}', values: '1x60'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0+30x60'}
+    alert_rule_test:
+      - {eval_time: 4m30s, alertname: PostgresReplicationLagHigh, exp_alerts: []}
+      - eval_time: 5m
+        alertname: PostgresReplicationLagHigh
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg, instance: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 대기 runtime-pg가 5분 넘게 30초 이상 뒤처지거나 WAL을 받지 못함"}
+  - name: "Compose 대기 서버: 지연 5초"
+    interval: 30s
+    input_series:
+      - {series: 'pg_replication_is_replica{cluster="runtime-pg",instance="runtime-pg"}', values: '1x60'}
+      - {series: 'pg_replication_lag_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '5x60'}
+      - {series: 'bot_platform_pg_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg"}', values: '1x60'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0+30x60'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: PostgresReplicationLagHigh, exp_alerts: []}
+  - name: "CNPG: 연결 81개"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_backends_total{cluster="runtime-pg",instance="runtime-pg-1",datname="runtime",state="idle"}', values: '50x60'}
+      - {series: 'cnpg_backends_total{cluster="runtime-pg",instance="runtime-pg-1",datname="runtime",state="active"}', values: '31x60'}
+      - {series: 'cnpg_pg_settings_setting{cluster="runtime-pg",instance="runtime-pg-1",name="max_connections"}', values: '100x60'}
+      - {series: 'cnpg_pg_settings_setting{cluster="runtime-pg",instance="runtime-pg-1",name="max_worker_processes"}', values: '10x60'}
+    alert_rule_test:
+      - {eval_time: 1m30s, alertname: PostgresConnectionsHigh, exp_alerts: []}
+      - eval_time: 2m
+        alertname: PostgresConnectionsHigh
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg, instance: runtime-pg-1}
+            exp_annotations: {summary: "runtime-pg: runtime-pg-1의 연결이 max_connections의 81%"}
+  - name: "CNPG: 연결 80개"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_backends_total{cluster="runtime-pg",instance="runtime-pg-1",datname="runtime",state="idle"}', values: '50x60'}
+      - {series: 'cnpg_backends_total{cluster="runtime-pg",instance="runtime-pg-1",datname="runtime",state="active"}', values: '30x60'}
+      - {series: 'cnpg_pg_settings_setting{cluster="runtime-pg",instance="runtime-pg-1",name="max_connections"}', values: '100x60'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: PostgresConnectionsHigh, exp_alerts: []}
+  - name: "Compose: 연결 81개"
+    interval: 30s
+    input_series:
+      - {series: 'pg_stat_database_numbackends{cluster="runtime-pg",instance="runtime-pg",datname="runtime"}', values: '80x60'}
+      - {series: 'pg_stat_database_numbackends{cluster="runtime-pg",instance="runtime-pg",datname="postgres"}', values: '1x60'}
+      - {series: 'pg_settings_max_connections{cluster="runtime-pg",instance="runtime-pg"}', values: '100x60'}
+    alert_rule_test:
+      - {eval_time: 1m30s, alertname: PostgresConnectionsHigh, exp_alerts: []}
+      - eval_time: 2m
+        alertname: PostgresConnectionsHigh
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg, instance: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: runtime-pg의 연결이 max_connections의 81%"}
+  - name: "Compose: 연결 80개"
+    interval: 30s
+    input_series:
+      - {series: 'pg_stat_database_numbackends{cluster="runtime-pg",instance="runtime-pg",datname="runtime"}', values: '80x60'}
+      - {series: 'pg_settings_max_connections{cluster="runtime-pg",instance="runtime-pg"}', values: '100x60'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: PostgresConnectionsHigh, exp_alerts: []}
+  - name: "CNPG: 아카이브 나이 301초"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{cluster="runtime-pg",instance="runtime-pg-1"}', values: '301x60'}
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: PostgresWalArchiveStale
+        exp_alerts:
+          - exp_labels: {severity: page, cluster: runtime-pg, instance: runtime-pg-1}
+            exp_annotations: {summary: "runtime-pg: 마지막 WAL 아카이브가 5분을 넘김. 원격지 RPO 5분을 지키지 못하는 중"}
+      - {eval_time: 20m, alertname: PostgresWalArchiveNeverSucceeded, exp_alerts: []}
+  - name: "CNPG: 아카이브 나이 300초"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{cluster="runtime-pg",instance="runtime-pg-1"}', values: '300x60'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: PostgresWalArchiveStale, exp_alerts: []}
+      - {eval_time: 20m, alertname: PostgresWalArchiveNeverSucceeded, exp_alerts: []}
+  - name: "CNPG: 한 번도 아카이브하지 못함"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{cluster="runtime-pg",instance="runtime-pg-1"}', values: '-1x60'}
+    alert_rule_test:
+      - {eval_time: 4m30s, alertname: PostgresWalArchiveNeverSucceeded, exp_alerts: []}
+      - eval_time: 5m
+        alertname: PostgresWalArchiveNeverSucceeded
+        exp_alerts:
+          - exp_labels: {severity: page, cluster: runtime-pg, instance: runtime-pg-1}
+            exp_annotations: {summary: "runtime-pg: runtime-pg-1가 5분 동안 WAL을 하나도 아카이브하지 못함"}
+      - {eval_time: 20m, alertname: PostgresWalArchiveStale, exp_alerts: []}
+  - name: "CNPG: 승격하고 5분 안에 첫 아카이브가 성공"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{cluster="runtime-pg",instance="runtime-pg-1"}', values: '-1x8 20x60'}
+    alert_rule_test:
+      - {eval_time: 4m, alertname: PostgresWalArchiveNeverSucceeded, exp_alerts: []}
+      - {eval_time: 20m, alertname: PostgresWalArchiveNeverSucceeded, exp_alerts: []}
+  - name: "Compose: 아카이브 나이 301초"
+    interval: 30s
+    input_series:
+      - {series: 'pg_replication_is_replica{cluster="runtime-pg",instance="runtime-pg"}', values: '0x60'}
+      - {series: 'pg_stat_archiver_last_archive_age{cluster="runtime-pg",instance="runtime-pg"}', values: '301x60'}
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: PostgresWalArchiveStale
+        exp_alerts:
+          - exp_labels: {severity: page, cluster: runtime-pg, instance: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 마지막 WAL 아카이브가 5분을 넘김. 원격지 RPO 5분을 지키지 못하는 중"}
+      - {eval_time: 20m, alertname: PostgresWalArchiveNeverSucceeded, exp_alerts: []}
+  - name: "Compose: 아카이브 나이 300초"
+    interval: 30s
+    input_series:
+      - {series: 'pg_replication_is_replica{cluster="runtime-pg",instance="runtime-pg"}', values: '0x60'}
+      - {series: 'pg_stat_archiver_last_archive_age{cluster="runtime-pg",instance="runtime-pg"}', values: '300x60'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: PostgresWalArchiveStale, exp_alerts: []}
+      - {eval_time: 20m, alertname: PostgresWalArchiveNeverSucceeded, exp_alerts: []}
+  - name: "Compose: 한 번도 아카이브하지 못해 나이 지표가 없음"
+    interval: 30s
+    input_series:
+      - {series: 'pg_replication_is_replica{cluster="runtime-pg",instance="runtime-pg"}', values: '0x60'}
+    alert_rule_test:
+      - {eval_time: 4m30s, alertname: PostgresWalArchiveNeverSucceeded, exp_alerts: []}
+      - eval_time: 5m
+        alertname: PostgresWalArchiveNeverSucceeded
+        exp_alerts:
+          - exp_labels: {severity: page, cluster: runtime-pg, instance: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: runtime-pg가 5분 동안 WAL을 하나도 아카이브하지 못함"}
+  - name: "Compose 대기 서버: 주 서버였을 때의 나이가 남아 있음"
+    interval: 30s
+    input_series:
+      - {series: 'pg_replication_is_replica{cluster="runtime-pg",instance="runtime-pg"}', values: '1x60'}
+      - {series: 'pg_stat_archiver_last_archive_age{cluster="runtime-pg",instance="runtime-pg"}', values: '90000x60'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: PostgresWalArchiveStale, exp_alerts: []}
+      - {eval_time: 20m, alertname: PostgresWalArchiveNeverSucceeded, exp_alerts: []}
+  - name: "CNPG: 1시간째에 받은 백업이 마지막"
+    interval: 1m
+    input_series:
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="runtime-pg",instance="runtime-pg-1"}', values: '3600x1700'}
+    alert_rule_test:
+      - {eval_time: 27h, alertname: PostgresBaseBackupStale, exp_alerts: []}
+      - eval_time: 27h1m
+        alertname: PostgresBaseBackupStale
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 마지막 기본 백업이 26시간을 넘김"}
+      - {eval_time: 27h1m, alertname: PostgresBaseBackupNeverSucceeded, exp_alerts: []}
+  - name: "CNPG: 백업이 매일 끝남"
+    interval: 1m
+    input_series:
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="runtime-pg",instance="runtime-pg-1"}', values: '3600x1440 90000x400'}
+    alert_rule_test:
+      - {eval_time: 28h, alertname: PostgresBaseBackupStale, exp_alerts: []}
+  - name: "CNPG: 백업이 하나도 없음"
+    interval: 1m
+    input_series:
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x1700'}
+    alert_rule_test:
+      - {eval_time: 59m, alertname: PostgresBaseBackupNeverSucceeded, exp_alerts: []}
+      - eval_time: 1h
+        alertname: PostgresBaseBackupNeverSucceeded
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 기본 백업이 하나도 없음"}
+      - {eval_time: 28h, alertname: PostgresBaseBackupStale, exp_alerts: []}
+  - name: "CNPG: 설치하고 1시간 안에 첫 백업이 끝남"
+    interval: 1m
+    input_series:
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x30 1800x200'}
+    alert_rule_test:
+      - {eval_time: 30m, alertname: PostgresBaseBackupNeverSucceeded, exp_alerts: []}
+      - {eval_time: 3h, alertname: PostgresBaseBackupNeverSucceeded, exp_alerts: []}
+  - name: "Compose: 원격 저장소의 백업만 멈춤"
+    interval: 1m
+    input_series:
+      - {series: 'bot_platform_pg_last_backup_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg",repo="1"}', values: '3600x1440 90000x1700'}
+      - {series: 'bot_platform_pg_last_backup_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg",repo="2"}', values: '3600x1700'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0+60x1700'}
+    alert_rule_test:
+      - {eval_time: 27h, alertname: PostgresBaseBackupStale, exp_alerts: []}
+      - eval_time: 27h1m
+        alertname: PostgresBaseBackupStale
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg, repo: "2"}
+            exp_annotations: {summary: "runtime-pg: 마지막 기본 백업이 26시간을 넘김(저장소 2)"}
+  - name: "Compose: 원격 저장소에 백업이 하나도 없음"
+    interval: 1m
+    input_series:
+      - {series: 'bot_platform_pg_last_backup_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg",repo="1"}', values: '60x200'}
+      - {series: 'bot_platform_pg_last_backup_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg",repo="2"}', values: '0x200'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0+60x200'}
+    alert_rule_test:
+      - {eval_time: 59m, alertname: PostgresBaseBackupNeverSucceeded, exp_alerts: []}
+      - eval_time: 1h
+        alertname: PostgresBaseBackupNeverSucceeded
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg, repo: "2"}
+            exp_annotations: {summary: "runtime-pg: 기본 백업이 하나도 없음(저장소 2)"}
+      - {eval_time: 1h, alertname: PostgresBaseBackupStale, exp_alerts: []}
+  - name: "CNPG: 데이터 볼륨 81%, WAL 볼륨 80%"
+    interval: 30s
+    input_series:
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="runtime-pg-2"}', values: '81x60'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="runtime-pg-2"}', values: '19x60'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="runtime-pg-2-wal"}', values: '80x60'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="runtime-pg-2-wal"}', values: '20x60'}
+    alert_rule_test:
+      - {eval_time: 4m30s, alertname: PostgresDiskUsageHigh, exp_alerts: []}
+      - eval_time: 5m
+        alertname: PostgresDiskUsageHigh
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg, volume: runtime-pg-2}
+            exp_annotations: {summary: "runtime-pg: 볼륨 runtime-pg-2의 사용률 81%"}
+      - {eval_time: 20m, alertname: PostgresDiskUsageCritical, exp_alerts: []}
+  - name: "CNPG: WAL 볼륨 91%, 데이터 볼륨 90%"
+    interval: 30s
+    input_series:
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="runtime-pg-2"}', values: '90x60'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="runtime-pg-2"}', values: '10x60'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="runtime-pg-2-wal"}', values: '91x60'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="runtime-pg-2-wal"}', values: '9x60'}
+    alert_rule_test:
+      - {eval_time: 30s, alertname: PostgresDiskUsageCritical, exp_alerts: []}
+      - eval_time: 1m
+        alertname: PostgresDiskUsageCritical
+        exp_alerts:
+          - exp_labels: {severity: page, cluster: runtime-pg, volume: runtime-pg-2-wal}
+            exp_annotations: {summary: "runtime-pg: 볼륨 runtime-pg-2-wal의 사용률 91%. 가득 차면 쓰기가 멈춤"}
+  - name: "CNPG: root 몫 5를 뺀 95 가운데 80을 씀. 사용률 84.21%"
+    interval: 30s
+    input_series:
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="runtime-pg-1"}', values: '80x60'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="runtime-pg-1"}', values: '15x60'}
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PostgresDiskUsageHigh
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg, volume: runtime-pg-1}
+            exp_annotations: {summary: "runtime-pg: 볼륨 runtime-pg-1의 사용률 84.21%"}
+  - name: "Compose: 데이터 볼륨 81%, WAL 볼륨 80%"
+    interval: 30s
+    input_series:
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '100x60'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '19x60'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '19x60'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/runtime-pg/wal"}', values: '100x60'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/runtime-pg/wal"}', values: '20x60'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/runtime-pg/wal"}', values: '20x60'}
+    alert_rule_test:
+      - {eval_time: 4m30s, alertname: PostgresDiskUsageHigh, exp_alerts: []}
+      - eval_time: 5m
+        alertname: PostgresDiskUsageHigh
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg, volume: data}
+            exp_annotations: {summary: "runtime-pg: 볼륨 data의 사용률 81%"}
+      - {eval_time: 20m, alertname: PostgresDiskUsageCritical, exp_alerts: []}
+  - name: "Compose: 백업 디스크 91%, 데이터 볼륨 90%"
+    interval: 30s
+    input_series:
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/postgres-backup/data"}', values: '100x60'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/postgres-backup/data"}', values: '9x60'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/postgres-backup/data"}', values: '9x60'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '100x60'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '10x60'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '10x60'}
+    alert_rule_test:
+      - {eval_time: 30s, alertname: PostgresDiskUsageCritical, exp_alerts: []}
+      - eval_time: 1m
+        alertname: PostgresDiskUsageCritical
+        exp_alerts:
+          - exp_labels: {severity: page, cluster: postgres-backup, volume: data}
+            exp_annotations: {summary: "postgres-backup: 볼륨 data의 사용률 91%. 가득 차면 쓰기가 멈춤"}
+  - name: "Compose: 감시하지 않는 파일 시스템은 보지 않음"
+    interval: 30s
+    input_series:
+      - {series: 'node_filesystem_size_bytes{mountpoint="/etc/hosts"}', values: '100x60'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/etc/hosts"}', values: '1x60'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/etc/hosts"}', values: '1x60'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: PostgresDiskUsageHigh, exp_alerts: []}
+      - {eval_time: 20m, alertname: PostgresDiskUsageCritical, exp_alerts: []}
+  - name: "CNPG: 나이 10억 1"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_database_xid_age{cluster="runtime-pg",instance="runtime-pg-1",datname="runtime"}', values: '1000000001x60'}
+      - {series: 'cnpg_pg_database_xid_age{cluster="runtime-pg",instance="runtime-pg-1",datname="postgres"}', values: '5x60'}
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: PostgresTransactionIdAgeHigh
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 트랜잭션 ID 나이 1G. 21억에 닿기 전에 VACUUM FREEZE가 끝나야 함"}
+  - name: "CNPG: 나이 10억"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_database_xid_age{cluster="runtime-pg",instance="runtime-pg-1",datname="runtime"}', values: '1000000000x60'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: PostgresTransactionIdAgeHigh, exp_alerts: []}
+  - name: "Compose: 나이 10억 1"
+    interval: 30s
+    input_series:
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="runtime-pg",instance="runtime-pg",datname="runtime"}', values: '1000000001x60'}
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: PostgresTransactionIdAgeHigh
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 트랜잭션 ID 나이 1G. 21억에 닿기 전에 VACUUM FREEZE가 끝나야 함"}
+  - name: "Compose: 나이 10억"
+    interval: 30s
+    input_series:
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="runtime-pg",instance="runtime-pg",datname="runtime"}', values: '1000000000x60'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: PostgresTransactionIdAgeHigh, exp_alerts: []}
+  - name: "CNPG 3인스턴스: 정상이면 아무것도 울리지 않음"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_lag{cluster="runtime-pg",instance="runtime-pg-2"}', values: '0x80'}
+      - {series: 'cnpg_collector_replica_mode{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="runtime-pg",instance="runtime-pg-1",value="observed"}', values: '2x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="runtime-pg",instance="runtime-pg-1",value="expected"}', values: '1x80'}
+      - {series: 'cnpg_backends_total{cluster="runtime-pg",instance="runtime-pg-1",datname="x",state="idle"}', values: '20x80'}
+      - {series: 'cnpg_pg_settings_setting{cluster="runtime-pg",instance="runtime-pg-1",name="max_connections"}', values: '100x80'}
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{cluster="runtime-pg",instance="runtime-pg-1"}', values: '30x80'}
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="runtime-pg",instance="runtime-pg-1"}', values: '60x80'}
+      - {series: 'cnpg_pg_database_xid_age{cluster="runtime-pg",instance="runtime-pg-1",datname="x"}', values: '1000x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="runtime-pg-1"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="runtime-pg-1"}', values: '90x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="runtime-pg-1-wal"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="runtime-pg-1-wal"}', values: '90x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="ontology-pg",instance="ontology-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="ontology-pg",instance="ontology-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="ontology-pg",instance="ontology-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="ontology-pg",instance="ontology-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_lag{cluster="ontology-pg",instance="ontology-pg-2"}', values: '0x80'}
+      - {series: 'cnpg_collector_replica_mode{cluster="ontology-pg",instance="ontology-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="ontology-pg",instance="ontology-pg-1",value="observed"}', values: '2x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="ontology-pg",instance="ontology-pg-1",value="expected"}', values: '1x80'}
+      - {series: 'cnpg_backends_total{cluster="ontology-pg",instance="ontology-pg-1",datname="x",state="idle"}', values: '20x80'}
+      - {series: 'cnpg_pg_settings_setting{cluster="ontology-pg",instance="ontology-pg-1",name="max_connections"}', values: '100x80'}
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{cluster="ontology-pg",instance="ontology-pg-1"}', values: '30x80'}
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="ontology-pg",instance="ontology-pg-1"}', values: '60x80'}
+      - {series: 'cnpg_pg_database_xid_age{cluster="ontology-pg",instance="ontology-pg-1",datname="x"}', values: '1000x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="ontology-pg-1"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="ontology-pg-1"}', values: '90x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="ontology-pg-1-wal"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="ontology-pg-1-wal"}', values: '90x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="temporal-pg",instance="temporal-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="temporal-pg",instance="temporal-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="temporal-pg",instance="temporal-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="temporal-pg",instance="temporal-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_lag{cluster="temporal-pg",instance="temporal-pg-2"}', values: '0x80'}
+      - {series: 'cnpg_collector_replica_mode{cluster="temporal-pg",instance="temporal-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="temporal-pg",instance="temporal-pg-1",value="observed"}', values: '2x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="temporal-pg",instance="temporal-pg-1",value="expected"}', values: '1x80'}
+      - {series: 'cnpg_backends_total{cluster="temporal-pg",instance="temporal-pg-1",datname="x",state="idle"}', values: '20x80'}
+      - {series: 'cnpg_pg_settings_setting{cluster="temporal-pg",instance="temporal-pg-1",name="max_connections"}', values: '100x80'}
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{cluster="temporal-pg",instance="temporal-pg-1"}', values: '30x80'}
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="temporal-pg",instance="temporal-pg-1"}', values: '60x80'}
+      - {series: 'cnpg_pg_database_xid_age{cluster="temporal-pg",instance="temporal-pg-1",datname="x"}', values: '1000x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="temporal-pg-1"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="temporal-pg-1"}', values: '90x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="temporal-pg-1-wal"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="temporal-pg-1-wal"}', values: '90x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="langfuse-pg",instance="langfuse-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="langfuse-pg",instance="langfuse-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_lag{cluster="langfuse-pg",instance="langfuse-pg-2"}', values: '0x80'}
+      - {series: 'cnpg_collector_replica_mode{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="langfuse-pg",instance="langfuse-pg-1",value="observed"}', values: '2x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="langfuse-pg",instance="langfuse-pg-1",value="expected"}', values: '1x80'}
+      - {series: 'cnpg_backends_total{cluster="langfuse-pg",instance="langfuse-pg-1",datname="x",state="idle"}', values: '20x80'}
+      - {series: 'cnpg_pg_settings_setting{cluster="langfuse-pg",instance="langfuse-pg-1",name="max_connections"}', values: '100x80'}
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '30x80'}
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '60x80'}
+      - {series: 'cnpg_pg_database_xid_age{cluster="langfuse-pg",instance="langfuse-pg-1",datname="x"}', values: '1000x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="langfuse-pg-1"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="langfuse-pg-1"}', values: '90x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="langfuse-pg-1-wal"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="langfuse-pg-1-wal"}', values: '90x80'}
+    alert_rule_test:
+      - {eval_time: 30m, alertname: PostgresPrimaryMissing, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresSyncStandbyMissing, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresOnlySyncStandbyMissing, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresReplicationLagHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresConnectionsHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresWalArchiveStale, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresWalArchiveNeverSucceeded, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresBaseBackupStale, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresBaseBackupNeverSucceeded, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresDiskUsageHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresDiskUsageCritical, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresTransactionIdAgeHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresMetricsMissing, exp_alerts: []}
+  - name: "Compose 서버 1대: 정상이면 아무것도 울리지 않음"
+    interval: 30s
+    input_series:
+      - {series: 'pg_up{cluster="runtime-pg",instance="runtime-pg"}', values: '1x80'}
+      - {series: 'pg_replication_is_replica{cluster="runtime-pg",instance="runtime-pg"}', values: '0x80'}
+      - {series: 'pg_replication_lag_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0x80'}
+      - {series: 'pg_stat_database_numbackends{cluster="runtime-pg",instance="runtime-pg",datname="x"}', values: '20x80'}
+      - {series: 'pg_settings_max_connections{cluster="runtime-pg",instance="runtime-pg"}', values: '100x80'}
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="runtime-pg",instance="runtime-pg",datname="x"}', values: '1000x80'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0+30x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/runtime-pg/wal"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/runtime-pg/wal"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/runtime-pg/wal"}', values: '90x80'}
+      - {series: 'bot_platform_pg_sync_standbys{cluster="runtime-pg",instance="runtime-pg"}', values: '0x80'}
+      - {series: 'bot_platform_pg_sync_required{cluster="runtime-pg",instance="runtime-pg"}', values: '0x80'}
+      - {series: 'pg_stat_archiver_last_archive_age{cluster="runtime-pg",instance="runtime-pg"}', values: '30x80'}
+      - {series: 'bot_platform_pg_last_backup_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg",repo="1"}', values: '60x80'}
+      - {series: 'pg_up{cluster="ontology-pg",instance="ontology-pg"}', values: '1x80'}
+      - {series: 'pg_replication_is_replica{cluster="ontology-pg",instance="ontology-pg"}', values: '0x80'}
+      - {series: 'pg_replication_lag_seconds{cluster="ontology-pg",instance="ontology-pg"}', values: '0x80'}
+      - {series: 'pg_stat_database_numbackends{cluster="ontology-pg",instance="ontology-pg",datname="x"}', values: '20x80'}
+      - {series: 'pg_settings_max_connections{cluster="ontology-pg",instance="ontology-pg"}', values: '100x80'}
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="ontology-pg",instance="ontology-pg",datname="x"}', values: '1000x80'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="ontology-pg",instance="ontology-pg"}', values: '0+30x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/ontology-pg/data"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/ontology-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/ontology-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/ontology-pg/wal"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/ontology-pg/wal"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/ontology-pg/wal"}', values: '90x80'}
+      - {series: 'bot_platform_pg_sync_standbys{cluster="ontology-pg",instance="ontology-pg"}', values: '0x80'}
+      - {series: 'bot_platform_pg_sync_required{cluster="ontology-pg",instance="ontology-pg"}', values: '0x80'}
+      - {series: 'pg_stat_archiver_last_archive_age{cluster="ontology-pg",instance="ontology-pg"}', values: '30x80'}
+      - {series: 'bot_platform_pg_last_backup_timestamp_seconds{cluster="ontology-pg",instance="ontology-pg",repo="1"}', values: '60x80'}
+      - {series: 'pg_up{cluster="temporal-pg",instance="temporal-pg"}', values: '1x80'}
+      - {series: 'pg_replication_is_replica{cluster="temporal-pg",instance="temporal-pg"}', values: '0x80'}
+      - {series: 'pg_replication_lag_seconds{cluster="temporal-pg",instance="temporal-pg"}', values: '0x80'}
+      - {series: 'pg_stat_database_numbackends{cluster="temporal-pg",instance="temporal-pg",datname="x"}', values: '20x80'}
+      - {series: 'pg_settings_max_connections{cluster="temporal-pg",instance="temporal-pg"}', values: '100x80'}
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="temporal-pg",instance="temporal-pg",datname="x"}', values: '1000x80'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="temporal-pg",instance="temporal-pg"}', values: '0+30x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/temporal-pg/data"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/temporal-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/temporal-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/temporal-pg/wal"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/temporal-pg/wal"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/temporal-pg/wal"}', values: '90x80'}
+      - {series: 'bot_platform_pg_sync_standbys{cluster="temporal-pg",instance="temporal-pg"}', values: '0x80'}
+      - {series: 'bot_platform_pg_sync_required{cluster="temporal-pg",instance="temporal-pg"}', values: '0x80'}
+      - {series: 'pg_stat_archiver_last_archive_age{cluster="temporal-pg",instance="temporal-pg"}', values: '30x80'}
+      - {series: 'bot_platform_pg_last_backup_timestamp_seconds{cluster="temporal-pg",instance="temporal-pg",repo="1"}', values: '60x80'}
+      - {series: 'pg_up{cluster="langfuse-pg",instance="langfuse-pg"}', values: '1x80'}
+      - {series: 'pg_replication_is_replica{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0x80'}
+      - {series: 'pg_replication_lag_seconds{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0x80'}
+      - {series: 'pg_stat_database_numbackends{cluster="langfuse-pg",instance="langfuse-pg",datname="x"}', values: '20x80'}
+      - {series: 'pg_settings_max_connections{cluster="langfuse-pg",instance="langfuse-pg"}', values: '100x80'}
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="langfuse-pg",instance="langfuse-pg",datname="x"}', values: '1000x80'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0+30x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/langfuse-pg/data"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/langfuse-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/langfuse-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/langfuse-pg/wal"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/langfuse-pg/wal"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/langfuse-pg/wal"}', values: '90x80'}
+      - {series: 'bot_platform_pg_sync_standbys{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0x80'}
+      - {series: 'bot_platform_pg_sync_required{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0x80'}
+      - {series: 'pg_stat_archiver_last_archive_age{cluster="langfuse-pg",instance="langfuse-pg"}', values: '30x80'}
+      - {series: 'bot_platform_pg_last_backup_timestamp_seconds{cluster="langfuse-pg",instance="langfuse-pg",repo="1"}', values: '60x80'}
+    alert_rule_test:
+      - {eval_time: 30m, alertname: PostgresPrimaryMissing, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresSyncStandbyMissing, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresOnlySyncStandbyMissing, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresReplicationLagHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresConnectionsHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresWalArchiveStale, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresWalArchiveNeverSucceeded, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresBaseBackupStale, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresBaseBackupNeverSucceeded, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresDiskUsageHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresDiskUsageCritical, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresTransactionIdAgeHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresMetricsMissing, exp_alerts: []}
+  - name: "Compose 서버 2대의 주 서버: 정상이면 아무것도 울리지 않음"
+    interval: 30s
+    input_series:
+      - {series: 'pg_up{cluster="runtime-pg",instance="runtime-pg"}', values: '1x80'}
+      - {series: 'pg_replication_is_replica{cluster="runtime-pg",instance="runtime-pg"}', values: '0x80'}
+      - {series: 'pg_replication_lag_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0x80'}
+      - {series: 'pg_stat_database_numbackends{cluster="runtime-pg",instance="runtime-pg",datname="x"}', values: '20x80'}
+      - {series: 'pg_settings_max_connections{cluster="runtime-pg",instance="runtime-pg"}', values: '100x80'}
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="runtime-pg",instance="runtime-pg",datname="x"}', values: '1000x80'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0+30x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/runtime-pg/wal"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/runtime-pg/wal"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/runtime-pg/wal"}', values: '90x80'}
+      - {series: 'bot_platform_pg_sync_standbys{cluster="runtime-pg",instance="runtime-pg"}', values: '1x80'}
+      - {series: 'bot_platform_pg_sync_required{cluster="runtime-pg",instance="runtime-pg"}', values: '1x80'}
+      - {series: 'pg_stat_archiver_last_archive_age{cluster="runtime-pg",instance="runtime-pg"}', values: '30x80'}
+      - {series: 'bot_platform_pg_last_backup_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg",repo="1"}', values: '60x80'}
+      - {series: 'pg_up{cluster="ontology-pg",instance="ontology-pg"}', values: '1x80'}
+      - {series: 'pg_replication_is_replica{cluster="ontology-pg",instance="ontology-pg"}', values: '0x80'}
+      - {series: 'pg_replication_lag_seconds{cluster="ontology-pg",instance="ontology-pg"}', values: '0x80'}
+      - {series: 'pg_stat_database_numbackends{cluster="ontology-pg",instance="ontology-pg",datname="x"}', values: '20x80'}
+      - {series: 'pg_settings_max_connections{cluster="ontology-pg",instance="ontology-pg"}', values: '100x80'}
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="ontology-pg",instance="ontology-pg",datname="x"}', values: '1000x80'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="ontology-pg",instance="ontology-pg"}', values: '0+30x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/ontology-pg/data"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/ontology-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/ontology-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/ontology-pg/wal"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/ontology-pg/wal"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/ontology-pg/wal"}', values: '90x80'}
+      - {series: 'bot_platform_pg_sync_standbys{cluster="ontology-pg",instance="ontology-pg"}', values: '1x80'}
+      - {series: 'bot_platform_pg_sync_required{cluster="ontology-pg",instance="ontology-pg"}', values: '1x80'}
+      - {series: 'pg_stat_archiver_last_archive_age{cluster="ontology-pg",instance="ontology-pg"}', values: '30x80'}
+      - {series: 'bot_platform_pg_last_backup_timestamp_seconds{cluster="ontology-pg",instance="ontology-pg",repo="1"}', values: '60x80'}
+      - {series: 'pg_up{cluster="temporal-pg",instance="temporal-pg"}', values: '1x80'}
+      - {series: 'pg_replication_is_replica{cluster="temporal-pg",instance="temporal-pg"}', values: '0x80'}
+      - {series: 'pg_replication_lag_seconds{cluster="temporal-pg",instance="temporal-pg"}', values: '0x80'}
+      - {series: 'pg_stat_database_numbackends{cluster="temporal-pg",instance="temporal-pg",datname="x"}', values: '20x80'}
+      - {series: 'pg_settings_max_connections{cluster="temporal-pg",instance="temporal-pg"}', values: '100x80'}
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="temporal-pg",instance="temporal-pg",datname="x"}', values: '1000x80'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="temporal-pg",instance="temporal-pg"}', values: '0+30x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/temporal-pg/data"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/temporal-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/temporal-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/temporal-pg/wal"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/temporal-pg/wal"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/temporal-pg/wal"}', values: '90x80'}
+      - {series: 'bot_platform_pg_sync_standbys{cluster="temporal-pg",instance="temporal-pg"}', values: '1x80'}
+      - {series: 'bot_platform_pg_sync_required{cluster="temporal-pg",instance="temporal-pg"}', values: '1x80'}
+      - {series: 'pg_stat_archiver_last_archive_age{cluster="temporal-pg",instance="temporal-pg"}', values: '30x80'}
+      - {series: 'bot_platform_pg_last_backup_timestamp_seconds{cluster="temporal-pg",instance="temporal-pg",repo="1"}', values: '60x80'}
+      - {series: 'pg_up{cluster="langfuse-pg",instance="langfuse-pg"}', values: '1x80'}
+      - {series: 'pg_replication_is_replica{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0x80'}
+      - {series: 'pg_replication_lag_seconds{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0x80'}
+      - {series: 'pg_stat_database_numbackends{cluster="langfuse-pg",instance="langfuse-pg",datname="x"}', values: '20x80'}
+      - {series: 'pg_settings_max_connections{cluster="langfuse-pg",instance="langfuse-pg"}', values: '100x80'}
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="langfuse-pg",instance="langfuse-pg",datname="x"}', values: '1000x80'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0+30x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/langfuse-pg/data"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/langfuse-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/langfuse-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/langfuse-pg/wal"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/langfuse-pg/wal"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/langfuse-pg/wal"}', values: '90x80'}
+      - {series: 'bot_platform_pg_sync_standbys{cluster="langfuse-pg",instance="langfuse-pg"}', values: '1x80'}
+      - {series: 'bot_platform_pg_sync_required{cluster="langfuse-pg",instance="langfuse-pg"}', values: '1x80'}
+      - {series: 'pg_stat_archiver_last_archive_age{cluster="langfuse-pg",instance="langfuse-pg"}', values: '30x80'}
+      - {series: 'bot_platform_pg_last_backup_timestamp_seconds{cluster="langfuse-pg",instance="langfuse-pg",repo="1"}', values: '60x80'}
+    alert_rule_test:
+      - {eval_time: 30m, alertname: PostgresPrimaryMissing, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresSyncStandbyMissing, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresOnlySyncStandbyMissing, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresReplicationLagHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresConnectionsHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresWalArchiveStale, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresWalArchiveNeverSucceeded, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresBaseBackupStale, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresBaseBackupNeverSucceeded, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresDiskUsageHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresDiskUsageCritical, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresTransactionIdAgeHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresMetricsMissing, exp_alerts: []}
+  - name: "Compose 서버 2대의 대기 서버: 정상이면 아무것도 울리지 않음"
+    interval: 30s
+    input_series:
+      - {series: 'pg_up{cluster="runtime-pg",instance="runtime-pg"}', values: '1x80'}
+      - {series: 'pg_replication_is_replica{cluster="runtime-pg",instance="runtime-pg"}', values: '1x80'}
+      - {series: 'pg_replication_lag_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0x80'}
+      - {series: 'pg_stat_database_numbackends{cluster="runtime-pg",instance="runtime-pg",datname="x"}', values: '20x80'}
+      - {series: 'pg_settings_max_connections{cluster="runtime-pg",instance="runtime-pg"}', values: '100x80'}
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="runtime-pg",instance="runtime-pg",datname="x"}', values: '1000x80'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0+30x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/runtime-pg/wal"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/runtime-pg/wal"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/runtime-pg/wal"}', values: '90x80'}
+      - {series: 'bot_platform_pg_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg"}', values: '1x80'}
+      - {series: 'pg_up{cluster="ontology-pg",instance="ontology-pg"}', values: '1x80'}
+      - {series: 'pg_replication_is_replica{cluster="ontology-pg",instance="ontology-pg"}', values: '1x80'}
+      - {series: 'pg_replication_lag_seconds{cluster="ontology-pg",instance="ontology-pg"}', values: '0x80'}
+      - {series: 'pg_stat_database_numbackends{cluster="ontology-pg",instance="ontology-pg",datname="x"}', values: '20x80'}
+      - {series: 'pg_settings_max_connections{cluster="ontology-pg",instance="ontology-pg"}', values: '100x80'}
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="ontology-pg",instance="ontology-pg",datname="x"}', values: '1000x80'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="ontology-pg",instance="ontology-pg"}', values: '0+30x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/ontology-pg/data"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/ontology-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/ontology-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/ontology-pg/wal"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/ontology-pg/wal"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/ontology-pg/wal"}', values: '90x80'}
+      - {series: 'bot_platform_pg_wal_receiver_up{cluster="ontology-pg",instance="ontology-pg"}', values: '1x80'}
+      - {series: 'pg_up{cluster="temporal-pg",instance="temporal-pg"}', values: '1x80'}
+      - {series: 'pg_replication_is_replica{cluster="temporal-pg",instance="temporal-pg"}', values: '1x80'}
+      - {series: 'pg_replication_lag_seconds{cluster="temporal-pg",instance="temporal-pg"}', values: '0x80'}
+      - {series: 'pg_stat_database_numbackends{cluster="temporal-pg",instance="temporal-pg",datname="x"}', values: '20x80'}
+      - {series: 'pg_settings_max_connections{cluster="temporal-pg",instance="temporal-pg"}', values: '100x80'}
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="temporal-pg",instance="temporal-pg",datname="x"}', values: '1000x80'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="temporal-pg",instance="temporal-pg"}', values: '0+30x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/temporal-pg/data"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/temporal-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/temporal-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/temporal-pg/wal"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/temporal-pg/wal"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/temporal-pg/wal"}', values: '90x80'}
+      - {series: 'bot_platform_pg_wal_receiver_up{cluster="temporal-pg",instance="temporal-pg"}', values: '1x80'}
+      - {series: 'pg_up{cluster="langfuse-pg",instance="langfuse-pg"}', values: '1x80'}
+      - {series: 'pg_replication_is_replica{cluster="langfuse-pg",instance="langfuse-pg"}', values: '1x80'}
+      - {series: 'pg_replication_lag_seconds{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0x80'}
+      - {series: 'pg_stat_database_numbackends{cluster="langfuse-pg",instance="langfuse-pg",datname="x"}', values: '20x80'}
+      - {series: 'pg_settings_max_connections{cluster="langfuse-pg",instance="langfuse-pg"}', values: '100x80'}
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="langfuse-pg",instance="langfuse-pg",datname="x"}', values: '1000x80'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0+30x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/langfuse-pg/data"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/langfuse-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/langfuse-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/langfuse-pg/wal"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/langfuse-pg/wal"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/langfuse-pg/wal"}', values: '90x80'}
+      - {series: 'bot_platform_pg_wal_receiver_up{cluster="langfuse-pg",instance="langfuse-pg"}', values: '1x80'}
+    alert_rule_test:
+      - {eval_time: 30m, alertname: PostgresPrimaryMissing, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresSyncStandbyMissing, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresOnlySyncStandbyMissing, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresReplicationLagHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresConnectionsHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresWalArchiveStale, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresWalArchiveNeverSucceeded, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresBaseBackupStale, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresBaseBackupNeverSucceeded, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresDiskUsageHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresDiskUsageCritical, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresTransactionIdAgeHigh, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresMetricsMissing, exp_alerts: []}
+  - name: "CNPG: 클러스터 하나의 지표가 모두 없음"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="ontology-pg",instance="ontology-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="ontology-pg",instance="ontology-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="ontology-pg",instance="ontology-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="ontology-pg",instance="ontology-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_lag{cluster="ontology-pg",instance="ontology-pg-2"}', values: '0x80'}
+      - {series: 'cnpg_collector_replica_mode{cluster="ontology-pg",instance="ontology-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="ontology-pg",instance="ontology-pg-1",value="observed"}', values: '2x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="ontology-pg",instance="ontology-pg-1",value="expected"}', values: '1x80'}
+      - {series: 'cnpg_backends_total{cluster="ontology-pg",instance="ontology-pg-1",datname="x",state="idle"}', values: '20x80'}
+      - {series: 'cnpg_pg_settings_setting{cluster="ontology-pg",instance="ontology-pg-1",name="max_connections"}', values: '100x80'}
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{cluster="ontology-pg",instance="ontology-pg-1"}', values: '30x80'}
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="ontology-pg",instance="ontology-pg-1"}', values: '60x80'}
+      - {series: 'cnpg_pg_database_xid_age{cluster="ontology-pg",instance="ontology-pg-1",datname="x"}', values: '1000x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="ontology-pg-1"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="ontology-pg-1"}', values: '90x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="ontology-pg-1-wal"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="ontology-pg-1-wal"}', values: '90x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="temporal-pg",instance="temporal-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="temporal-pg",instance="temporal-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="temporal-pg",instance="temporal-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="temporal-pg",instance="temporal-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_lag{cluster="temporal-pg",instance="temporal-pg-2"}', values: '0x80'}
+      - {series: 'cnpg_collector_replica_mode{cluster="temporal-pg",instance="temporal-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="temporal-pg",instance="temporal-pg-1",value="observed"}', values: '2x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="temporal-pg",instance="temporal-pg-1",value="expected"}', values: '1x80'}
+      - {series: 'cnpg_backends_total{cluster="temporal-pg",instance="temporal-pg-1",datname="x",state="idle"}', values: '20x80'}
+      - {series: 'cnpg_pg_settings_setting{cluster="temporal-pg",instance="temporal-pg-1",name="max_connections"}', values: '100x80'}
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{cluster="temporal-pg",instance="temporal-pg-1"}', values: '30x80'}
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="temporal-pg",instance="temporal-pg-1"}', values: '60x80'}
+      - {series: 'cnpg_pg_database_xid_age{cluster="temporal-pg",instance="temporal-pg-1",datname="x"}', values: '1000x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="temporal-pg-1"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="temporal-pg-1"}', values: '90x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="temporal-pg-1-wal"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="temporal-pg-1-wal"}', values: '90x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="langfuse-pg",instance="langfuse-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="langfuse-pg",instance="langfuse-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_lag{cluster="langfuse-pg",instance="langfuse-pg-2"}', values: '0x80'}
+      - {series: 'cnpg_collector_replica_mode{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="langfuse-pg",instance="langfuse-pg-1",value="observed"}', values: '2x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="langfuse-pg",instance="langfuse-pg-1",value="expected"}', values: '1x80'}
+      - {series: 'cnpg_backends_total{cluster="langfuse-pg",instance="langfuse-pg-1",datname="x",state="idle"}', values: '20x80'}
+      - {series: 'cnpg_pg_settings_setting{cluster="langfuse-pg",instance="langfuse-pg-1",name="max_connections"}', values: '100x80'}
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '30x80'}
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '60x80'}
+      - {series: 'cnpg_pg_database_xid_age{cluster="langfuse-pg",instance="langfuse-pg-1",datname="x"}', values: '1000x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="langfuse-pg-1"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="langfuse-pg-1"}', values: '90x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="langfuse-pg-1-wal"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="langfuse-pg-1-wal"}', values: '90x80'}
+    alert_rule_test:
+      - {eval_time: 14m30s, alertname: PostgresMetricsMissing, exp_alerts: []}
+      - eval_time: 15m
+        alertname: PostgresMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg, metric: connections}
+            exp_annotations: {summary: "runtime-pg: connections 지표가 15분 동안 없음. 이 지표를 보는 경보는 울리지 않음"}
+          - exp_labels: {severity: ticket, cluster: runtime-pg, metric: xid_age}
+            exp_annotations: {summary: "runtime-pg: xid_age 지표가 15분 동안 없음. 이 지표를 보는 경보는 울리지 않음"}
+          - exp_labels: {severity: ticket, cluster: runtime-pg, metric: volume}
+            exp_annotations: {summary: "runtime-pg: volume 지표가 15분 동안 없음. 이 지표를 보는 경보는 울리지 않음"}
+          - exp_labels: {severity: ticket, cluster: runtime-pg, metric: sync_standbys}
+            exp_annotations: {summary: "runtime-pg: sync_standbys 지표가 15분 동안 없음. 이 지표를 보는 경보는 울리지 않음"}
+          - exp_labels: {severity: ticket, cluster: runtime-pg, metric: wal_archive}
+            exp_annotations: {summary: "runtime-pg: wal_archive 지표가 15분 동안 없음. 이 지표를 보는 경보는 울리지 않음"}
+          - exp_labels: {severity: ticket, cluster: runtime-pg, metric: last_backup}
+            exp_annotations: {summary: "runtime-pg: last_backup 지표가 15분 동안 없음. 이 지표를 보는 경보는 울리지 않음"}
+  - name: "CNPG: 볼륨 지표만 없음"
+    interval: 30s
+    input_series:
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="ontology-pg",instance="ontology-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="ontology-pg",instance="ontology-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="ontology-pg",instance="ontology-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="ontology-pg",instance="ontology-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_lag{cluster="ontology-pg",instance="ontology-pg-2"}', values: '0x80'}
+      - {series: 'cnpg_collector_replica_mode{cluster="ontology-pg",instance="ontology-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="ontology-pg",instance="ontology-pg-1",value="observed"}', values: '2x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="ontology-pg",instance="ontology-pg-1",value="expected"}', values: '1x80'}
+      - {series: 'cnpg_backends_total{cluster="ontology-pg",instance="ontology-pg-1",datname="x",state="idle"}', values: '20x80'}
+      - {series: 'cnpg_pg_settings_setting{cluster="ontology-pg",instance="ontology-pg-1",name="max_connections"}', values: '100x80'}
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{cluster="ontology-pg",instance="ontology-pg-1"}', values: '30x80'}
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="ontology-pg",instance="ontology-pg-1"}', values: '60x80'}
+      - {series: 'cnpg_pg_database_xid_age{cluster="ontology-pg",instance="ontology-pg-1",datname="x"}', values: '1000x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="ontology-pg-1"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="ontology-pg-1"}', values: '90x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="ontology-pg-1-wal"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="ontology-pg-1-wal"}', values: '90x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="temporal-pg",instance="temporal-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="temporal-pg",instance="temporal-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="temporal-pg",instance="temporal-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="temporal-pg",instance="temporal-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_lag{cluster="temporal-pg",instance="temporal-pg-2"}', values: '0x80'}
+      - {series: 'cnpg_collector_replica_mode{cluster="temporal-pg",instance="temporal-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="temporal-pg",instance="temporal-pg-1",value="observed"}', values: '2x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="temporal-pg",instance="temporal-pg-1",value="expected"}', values: '1x80'}
+      - {series: 'cnpg_backends_total{cluster="temporal-pg",instance="temporal-pg-1",datname="x",state="idle"}', values: '20x80'}
+      - {series: 'cnpg_pg_settings_setting{cluster="temporal-pg",instance="temporal-pg-1",name="max_connections"}', values: '100x80'}
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{cluster="temporal-pg",instance="temporal-pg-1"}', values: '30x80'}
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="temporal-pg",instance="temporal-pg-1"}', values: '60x80'}
+      - {series: 'cnpg_pg_database_xid_age{cluster="temporal-pg",instance="temporal-pg-1",datname="x"}', values: '1000x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="temporal-pg-1"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="temporal-pg-1"}', values: '90x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="temporal-pg-1-wal"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="temporal-pg-1-wal"}', values: '90x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="langfuse-pg",instance="langfuse-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="langfuse-pg",instance="langfuse-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_lag{cluster="langfuse-pg",instance="langfuse-pg-2"}', values: '0x80'}
+      - {series: 'cnpg_collector_replica_mode{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="langfuse-pg",instance="langfuse-pg-1",value="observed"}', values: '2x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="langfuse-pg",instance="langfuse-pg-1",value="expected"}', values: '1x80'}
+      - {series: 'cnpg_backends_total{cluster="langfuse-pg",instance="langfuse-pg-1",datname="x",state="idle"}', values: '20x80'}
+      - {series: 'cnpg_pg_settings_setting{cluster="langfuse-pg",instance="langfuse-pg-1",name="max_connections"}', values: '100x80'}
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '30x80'}
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="langfuse-pg",instance="langfuse-pg-1"}', values: '60x80'}
+      - {series: 'cnpg_pg_database_xid_age{cluster="langfuse-pg",instance="langfuse-pg-1",datname="x"}', values: '1000x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="langfuse-pg-1"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="langfuse-pg-1"}', values: '90x80'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="langfuse-pg-1-wal"}', values: '10x80'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="langfuse-pg-1-wal"}', values: '90x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_in_recovery{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_pg_replication_is_wal_receiver_up{cluster="runtime-pg",instance="runtime-pg-2"}', values: '1x80'}
+      - {series: 'cnpg_pg_replication_lag{cluster="runtime-pg",instance="runtime-pg-2"}', values: '0x80'}
+      - {series: 'cnpg_collector_replica_mode{cluster="runtime-pg",instance="runtime-pg-1"}', values: '0x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="runtime-pg",instance="runtime-pg-1",value="observed"}', values: '2x80'}
+      - {series: 'cnpg_collector_sync_replicas{cluster="runtime-pg",instance="runtime-pg-1",value="expected"}', values: '1x80'}
+      - {series: 'cnpg_backends_total{cluster="runtime-pg",instance="runtime-pg-1",datname="x",state="idle"}', values: '20x80'}
+      - {series: 'cnpg_pg_settings_setting{cluster="runtime-pg",instance="runtime-pg-1",name="max_connections"}', values: '100x80'}
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{cluster="runtime-pg",instance="runtime-pg-1"}', values: '30x80'}
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="runtime-pg",instance="runtime-pg-1"}', values: '60x80'}
+      - {series: 'cnpg_pg_database_xid_age{cluster="runtime-pg",instance="runtime-pg-1",datname="x"}', values: '1000x80'}
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: PostgresMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg, metric: volume}
+            exp_annotations: {summary: "runtime-pg: volume 지표가 15분 동안 없음. 이 지표를 보는 경보는 울리지 않음"}
+  - name: "Compose: 감시가 멈춰 옛 값이 남음"
+    interval: 30s
+    input_series:
+      - {series: 'pg_up{cluster="ontology-pg",instance="ontology-pg"}', values: '1x80'}
+      - {series: 'pg_replication_is_replica{cluster="ontology-pg",instance="ontology-pg"}', values: '0x80'}
+      - {series: 'pg_replication_lag_seconds{cluster="ontology-pg",instance="ontology-pg"}', values: '0x80'}
+      - {series: 'pg_stat_database_numbackends{cluster="ontology-pg",instance="ontology-pg",datname="x"}', values: '20x80'}
+      - {series: 'pg_settings_max_connections{cluster="ontology-pg",instance="ontology-pg"}', values: '100x80'}
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="ontology-pg",instance="ontology-pg",datname="x"}', values: '1000x80'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="ontology-pg",instance="ontology-pg"}', values: '0+30x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/ontology-pg/data"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/ontology-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/ontology-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/ontology-pg/wal"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/ontology-pg/wal"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/ontology-pg/wal"}', values: '90x80'}
+      - {series: 'bot_platform_pg_sync_standbys{cluster="ontology-pg",instance="ontology-pg"}', values: '1x80'}
+      - {series: 'bot_platform_pg_sync_required{cluster="ontology-pg",instance="ontology-pg"}', values: '1x80'}
+      - {series: 'pg_stat_archiver_last_archive_age{cluster="ontology-pg",instance="ontology-pg"}', values: '30x80'}
+      - {series: 'bot_platform_pg_last_backup_timestamp_seconds{cluster="ontology-pg",instance="ontology-pg",repo="1"}', values: '60x80'}
+      - {series: 'pg_up{cluster="temporal-pg",instance="temporal-pg"}', values: '1x80'}
+      - {series: 'pg_replication_is_replica{cluster="temporal-pg",instance="temporal-pg"}', values: '0x80'}
+      - {series: 'pg_replication_lag_seconds{cluster="temporal-pg",instance="temporal-pg"}', values: '0x80'}
+      - {series: 'pg_stat_database_numbackends{cluster="temporal-pg",instance="temporal-pg",datname="x"}', values: '20x80'}
+      - {series: 'pg_settings_max_connections{cluster="temporal-pg",instance="temporal-pg"}', values: '100x80'}
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="temporal-pg",instance="temporal-pg",datname="x"}', values: '1000x80'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="temporal-pg",instance="temporal-pg"}', values: '0+30x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/temporal-pg/data"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/temporal-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/temporal-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/temporal-pg/wal"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/temporal-pg/wal"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/temporal-pg/wal"}', values: '90x80'}
+      - {series: 'bot_platform_pg_sync_standbys{cluster="temporal-pg",instance="temporal-pg"}', values: '1x80'}
+      - {series: 'bot_platform_pg_sync_required{cluster="temporal-pg",instance="temporal-pg"}', values: '1x80'}
+      - {series: 'pg_stat_archiver_last_archive_age{cluster="temporal-pg",instance="temporal-pg"}', values: '30x80'}
+      - {series: 'bot_platform_pg_last_backup_timestamp_seconds{cluster="temporal-pg",instance="temporal-pg",repo="1"}', values: '60x80'}
+      - {series: 'pg_up{cluster="langfuse-pg",instance="langfuse-pg"}', values: '1x80'}
+      - {series: 'pg_replication_is_replica{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0x80'}
+      - {series: 'pg_replication_lag_seconds{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0x80'}
+      - {series: 'pg_stat_database_numbackends{cluster="langfuse-pg",instance="langfuse-pg",datname="x"}', values: '20x80'}
+      - {series: 'pg_settings_max_connections{cluster="langfuse-pg",instance="langfuse-pg"}', values: '100x80'}
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="langfuse-pg",instance="langfuse-pg",datname="x"}', values: '1000x80'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="langfuse-pg",instance="langfuse-pg"}', values: '0+30x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/langfuse-pg/data"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/langfuse-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/langfuse-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/langfuse-pg/wal"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/langfuse-pg/wal"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/langfuse-pg/wal"}', values: '90x80'}
+      - {series: 'bot_platform_pg_sync_standbys{cluster="langfuse-pg",instance="langfuse-pg"}', values: '1x80'}
+      - {series: 'bot_platform_pg_sync_required{cluster="langfuse-pg",instance="langfuse-pg"}', values: '1x80'}
+      - {series: 'pg_stat_archiver_last_archive_age{cluster="langfuse-pg",instance="langfuse-pg"}', values: '30x80'}
+      - {series: 'bot_platform_pg_last_backup_timestamp_seconds{cluster="langfuse-pg",instance="langfuse-pg",repo="1"}', values: '60x80'}
+      - {series: 'pg_up{cluster="runtime-pg",instance="runtime-pg"}', values: '1x80'}
+      - {series: 'pg_replication_is_replica{cluster="runtime-pg",instance="runtime-pg"}', values: '0x80'}
+      - {series: 'pg_replication_lag_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0x80'}
+      - {series: 'pg_stat_database_numbackends{cluster="runtime-pg",instance="runtime-pg",datname="x"}', values: '20x80'}
+      - {series: 'pg_settings_max_connections{cluster="runtime-pg",instance="runtime-pg"}', values: '100x80'}
+      - {series: 'pg_database_wraparound_age_datfrozenxid{cluster="runtime-pg",instance="runtime-pg",datname="x"}', values: '1000x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '90x80'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/runtime-pg/wal"}', values: '100x80'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/runtime-pg/wal"}', values: '90x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/runtime-pg/wal"}', values: '90x80'}
+      - {series: 'bot_platform_pg_sync_standbys{cluster="runtime-pg",instance="runtime-pg"}', values: '1x80'}
+      - {series: 'bot_platform_pg_sync_required{cluster="runtime-pg",instance="runtime-pg"}', values: '1x80'}
+      - {series: 'pg_stat_archiver_last_archive_age{cluster="runtime-pg",instance="runtime-pg"}', values: '30x80'}
+      - {series: 'bot_platform_pg_last_backup_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg",repo="1"}', values: '60x80'}
+      - {series: 'bot_platform_pg_ops_timestamp_seconds{cluster="runtime-pg",instance="runtime-pg"}', values: '0x80'}
+    alert_rule_test:
+      - {eval_time: 16m30s, alertname: PostgresMetricsMissing, exp_alerts: []}
+      - eval_time: 17m
+        alertname: PostgresMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg, metric: sync_standbys}
+            exp_annotations: {summary: "runtime-pg: sync_standbys 지표가 15분 동안 없음. 이 지표를 보는 경보는 울리지 않음"}
+          - exp_labels: {severity: ticket, cluster: runtime-pg, metric: last_backup}
+            exp_annotations: {summary: "runtime-pg: last_backup 지표가 15분 동안 없음. 이 지표를 보는 경보는 울리지 않음"}

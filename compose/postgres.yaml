@@ -171,7 +171,7 @@ services:
 
   runtime-pg-backup:
     <<: *backup
-    labels: {bot-platform.config: "b7cb78a4fdb8"}
+    labels: {bot-platform.config: "e4b3a878f2d9"}
     environment:
       <<: *environment
       PG_ROLE: runtime
@@ -190,6 +190,7 @@ services:
       - ${POSTGRES_BACKUP_DATA:?}:/var/lib/pgbackrest
       - runtime-pg-socket:/var/run/postgresql
       - pgbackrest-files:/opt/pgbackrest:ro
+      - pg-metrics:/var/lib/bot-metrics
     depends_on:
       runtime-pg: {condition: service_healthy}
       backup-relay: {condition: service_healthy}
@@ -263,7 +264,7 @@ services:
 
   ontology-pg-backup:
     <<: *backup
-    labels: {bot-platform.config: "b7cb78a4fdb8"}
+    labels: {bot-platform.config: "e4b3a878f2d9"}
     environment:
       <<: *environment
       PG_ROLE: ontology
@@ -282,6 +283,7 @@ services:
       - ${POSTGRES_BACKUP_DATA:?}:/var/lib/pgbackrest
       - ontology-pg-socket:/var/run/postgresql
       - pgbackrest-files:/opt/pgbackrest:ro
+      - pg-metrics:/var/lib/bot-metrics
     depends_on:
       ontology-pg: {condition: service_healthy}
       backup-relay: {condition: service_healthy}
@@ -335,7 +337,7 @@ services:
 
   temporal-pg-backup:
     <<: *backup
-    labels: {bot-platform.config: "b7cb78a4fdb8"}
+    labels: {bot-platform.config: "e4b3a878f2d9"}
     environment:
       <<: *environment
       PG_ROLE: temporal
@@ -354,6 +356,7 @@ services:
       - ${POSTGRES_BACKUP_DATA:?}:/var/lib/pgbackrest
       - temporal-pg-socket:/var/run/postgresql
       - pgbackrest-files:/opt/pgbackrest:ro
+      - pg-metrics:/var/lib/bot-metrics
     depends_on:
       temporal-pg: {condition: service_healthy}
       backup-relay: {condition: service_healthy}
@@ -407,7 +410,7 @@ services:
 
   langfuse-pg-backup:
     <<: *backup
-    labels: {bot-platform.config: "b7cb78a4fdb8"}
+    labels: {bot-platform.config: "e4b3a878f2d9"}
     environment:
       <<: *environment
       PG_ROLE: langfuse
@@ -426,6 +429,7 @@ services:
       - ${POSTGRES_BACKUP_DATA:?}:/var/lib/pgbackrest
       - langfuse-pg-socket:/var/run/postgresql
       - pgbackrest-files:/opt/pgbackrest:ro
+      - pg-metrics:/var/lib/bot-metrics
     depends_on:
       langfuse-pg: {condition: service_healthy}
       backup-relay: {condition: service_healthy}
@@ -512,6 +516,8 @@ secrets:
 volumes:
   postgres-backup-data:
   pgbackrest-files:
+  # 백업 컨테이너가 쓰고 node-exporter가 읽는 지표 파일
+  pg-metrics:
   runtime-pg-data:
   runtime-pg-wal:
   runtime-pg-socket:
