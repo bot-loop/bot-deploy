@@ -11,9 +11,14 @@ set -euo pipefail
 # shellcheck source=compose/postgres/lib.sh
 . /usr/local/lib/bot-postgres.sh
 state=$run/state
+# node-exporter가 읽는 폴더
+metrics=/var/lib/bot-metrics
 
 if [ "$(id -u)" = 0 ]; then
-  [ "${1:-}" != run ] || write_backup_conf
+  if [ "${1:-}" = run ]; then
+    write_backup_conf
+    install -d -o postgres -g postgres -m 0755 "$metrics"
+  fi
   exec setpriv --reuid=postgres --regid=postgres --init-groups "$0" "$@"
 fi
 
@@ -57,8 +62,29 @@ FROM pg_stat_archiver;
 SQL
 }
 
+# metric <이름> <값> [라벨]: postgres_exporter에 없는 값을 write_metrics의 입력으로 냄
+metric() { printf 'bot_platform_pg_%s{cluster="%s-pg",instance="%s-pg"%s} %s\n' "$1" "$PG_ROLE" "$PG_ROLE" "${3:+,$3}" "$2"; }
+
+# 읽는 쪽이 쓰다 만 파일을 보지 않게 이름만 바꿈. 규칙은 ops_timestamp가 2분을 넘으면 나머지도 버림
+write_metrics() {
+  local new=$metrics/$PG_ROLE-pg.new text=
+  if ! { cat && metric ops_timestamp_seconds "$(date +%s)"; } >"$new" || ! mv "$new" "$metrics/$PG_ROLE-pg.prom"; then
+    text='지표 파일을 쓰지 못함'
+  fi
+  lasting metrics 60 "$text"
+}
+
+primary_metrics() {
+  local repo
+  metric sync_standbys "$1"
+  metric sync_required "$([ "$PG_PEER" = none ] && echo 0 || echo 1)"
+  for repo in $(repos); do
+    [ ! -e "$state/known.$repo" ] || metric last_backup_timestamp_seconds "$(cat "$state/known.$repo")" "repo=\"$repo\""
+  done
+}
+
 tick() {
-  local standby row sync archive_age text repo age
+  local standby receiving row sync archive_age text repo age
   if ! standby=$(sql -c 'SELECT pg_is_in_recovery()'); then
     lasting db 60 'Postgres에 접속하지 못함'
     return
@@ -66,8 +92,9 @@ tick() {
   lasting db 60 ''
   if [ "$standby" = t ]; then
     text=
-    [ "$(sql -c "SELECT count(*) FROM pg_stat_wal_receiver WHERE status = 'streaming'")" = 1 ] ||
-      text='주 서버에서 WAL을 받지 못함'
+    receiving=$(sql -c "SELECT count(*) FROM pg_stat_wal_receiver WHERE status = 'streaming'") || receiving=0
+    [ "$receiving" = 1 ] || text='주 서버에서 WAL을 받지 못함'
+    metric wal_receiver_up "$receiving" | write_metrics
     lasting receive 60 "$text"
     for text in sync archive backup1 backup2; do lasting "$text" 0 ''; done
     return
@@ -75,6 +102,7 @@ tick() {
   lasting receive 0 ''
   row=$(primary_tick) || { lasting db 60 'heartbeat를 쓰지 못함'; return; }
   read -r sync archive_age <<<"$row"
+  primary_metrics "$sync" | write_metrics
   text=
   # 서버 2대에서는 쓰기가 멈추므로 1분(docs/design/postgres.md)
   if [ "$PG_PEER" != none ] && [ "$sync" = 0 ]; then text='동기 대기 없음'; fi
@@ -122,6 +150,12 @@ WHERE b->'database'->>'repo-key' = :'repo' AND NOT coalesce((b->>'error')::boole
 SQL
 }
 
+# known <저장소> <시각>: 저장소에서 확인한 마지막 백업. 밀린 백업을 받는 동안에도 지표에 나옴
+known() {
+  echo "$2" >"$state/new.known.$1"
+  mv "$state/new.known.$1" "$state/known.$1"
+}
+
 backup() {
   backrest --repo="$1" --type="$2" backup && backrest --repo="$1" verify
 }
@@ -135,12 +169,14 @@ maintain_repo() {
   if [ ! -e "$state/last.$repo" ] || [ "$(cat "$state/last.$repo")" -lt "$slot" ]; then
     row=$(last_backups "$repo") || return 1
     read -r full last <<<"$row"
+    known "$repo" "$last"
     if [ "$last" -lt "$slot" ]; then
       [ "$full" -ge $((slot - 6 * 86400)) ] || type=full
       backup "$repo" "$type" || return 1
       last=$(date +%s)
     fi
     echo "$last" >"$state/last.$repo"
+    known "$repo" "$last"
   fi
 }
 

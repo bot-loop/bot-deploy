@@ -35,6 +35,7 @@
 |---|---|---|---|
 | `compose/compose.yaml` | 없음 | `name`, `include`, `networks`만 | #14 |
 | `compose/postgres.yaml` | `runtime-pg`, `ontology-pg`, `temporal-pg`, `langfuse-pg`. #28이 `<이름>-pg-backup` 넷, `backup-relay`, `pgbackrest-files`를, #24가 `runtime-pg-roles`, `ontology-pg-roles`를 더함 | 구현 | #28, #24 |
+| `compose/pg-exporter.yaml`, `compose/monitor/prometheus.yaml` | `<이름>-pg-exporter` 넷, `node-exporter`, `prometheus`, `alertmanager`, 일회성 `monitor-owner`([모니터링](../postgres.md#모니터링과-경보)) | #26이 만듦 | #26 |
 | `compose/postgres/pair.yaml` | `postgres-peer`. 서버 2대 구성에서만 `-f`로 더함 | #28이 만듦 | #28 |
 | `compose/data.yaml` | `temporal-schema`, `temporal`, `temporal-ui`, `opensearch`, `pg-audit-index`, `pg-audit`([감사 로그](../postgres.md#감사-로그)) | 구현 | #32, #33, #34 |
 | `compose/services.yaml` | `secrets-owner`, `pgbouncer` | 구현 | #14. 봇 서비스가 여기에 들어감 |
@@ -53,6 +54,7 @@ name: bot-platform
 
 include:
   - postgres.yaml
+  - pg-exporter.yaml
   - data.yaml
   - obs.yaml
   - services.yaml
@@ -69,6 +71,8 @@ x-internal: &internal
 networks:
   data: *internal
   app: *internal
+  # 지표 수집과 알림. 다른 서비스는 붙지 않음
+  monitor: *internal
   edge: {}
   # backup-relay가 원격 백업 저장소로 나가는 길
   backup: {}
@@ -87,11 +91,12 @@ networks:
 |---|---|---|
 | `data` | 없음(`internal`) | Postgres 넷, `pgbouncer`, `temporal`, `temporal-schema`, ClickHouse, Keeper, Valkey, SeaweedFS |
 | `app` | 없음(`internal`) | `pgbouncer`, `temporal`, `temporal-ui`, `opensearch`, `pg-audit`, `otel-collector`, Langfuse, 봇 서비스, `proxy` |
+| `monitor` | 없음(`internal`) | `*-pg-exporter`, `node-exporter`, `prometheus`, `alertmanager` |
 | `edge` | 있음 | `proxy`만 |
 | `backup` | 있음 | `backup-relay`만. 원격 백업 저장소로 나가는 길 |
 | `replication` | 있음 | `postgres-peer`만. 서버 2대 구성(`compose/postgres/pair.yaml`)에만 있음 |
 | `egress` | 있음 | `egress-*` 프록시만 |
-| `egress-<구성요소>` 다섯 | 없음(`internal`) | 그 프록시와 그 구성요소의 봇 서비스. `egress-obs`는 `obs-daily` |
+| `egress-<구성요소>` 다섯 | 없음(`internal`) | 그 프록시와 그 구성요소의 봇 서비스. `egress-obs`는 `obs-daily`와 `alertmanager` |
 
 - Langfuse는 `data`와 `app`에 함께 붙음
 - `app`에서 바깥 IP로 접속하면 `Network is unreachable`(시제품 확인). 외부 호출은 `compose/egress.yaml`의 프록시로만 나감([아웃바운드와 네트워크 정책](../egress.md))
@@ -244,6 +249,7 @@ PG_INIT=allow compose/deploy.sh env/company.env env/company.private.env     # �
 | `CLICKHOUSE_KEEPER_CPUS`, `CLICKHOUSE_KEEPER_MEMORY` | `0.5`, `1G` | `0.25`, `256M` | #13 |
 | `VALKEY_CPUS`, `VALKEY_MEMORY` | `1`, `1G` | `0.25`, `128M` | #13 |
 | `SEAWEEDFS_CPUS`, `SEAWEEDFS_MEMORY` | `2`, `2G` | `0.5`, `512M` | #13 |
+| `PROMETHEUS_DATA`, `ALERTMANAGER_DATA` | 빈 값 | `<서비스 이름>-data` | #26 |
 | `OTEL_COLLECTOR_DATA`, `CLICKHOUSE_DATA`, `CLICKHOUSE_KEEPER_DATA`, `VALKEY_DATA`, `SEAWEEDFS_DATA` | 빈 값 | `<서비스 이름>-data` | #13 |
 
 - `*_DATA`와 `*_WAL`은 볼륨 이름이나 절대 경로. 로컬은 이름 있는 볼륨, 사내는 데이터 디스크와 WAL 디스크의 경로(예: `/srv/bot-platform/wal/runtime-pg`). 짧은 문법 `${키:?}:<컨테이너 경로>`로 적으면 두 형식을 모두 받음(시제품 확인)
@@ -251,7 +257,7 @@ PG_INIT=allow compose/deploy.sh env/company.env env/company.private.env     # �
 - `POSTGRES_BACKUP_ENDPOINT_URL=none`은 원격 저장소 없음. 처음에 정한 `http://seaweedfs:8333`은 같은 기기라 지키는 것이 없고 SeaweedFS가 없으면 `up --wait`가 실패해 바꿈. `check`는 `none`을 거부
 - `POSTGRES_BACKUP_DATA`는 데이터와 다른 디스크의 경로. 네 클러스터가 함께 씀
 - 서버 2대 구성의 `PG_PEER_ADDRESS`, `PG_PEER_SOURCE`, `PG_REPLICATION_ADDRESS`는 `pair.yaml`을 더할 때만 읽으므로 두 env에 두지 않고 `env/company.private.env`에 적음
-- 아래 합계에는 값이 같아 env에 없는 상한이 빠져 있음: `<이름>-pg-backup` 128M × 4, `pg-audit` 256M, `backup-relay` 64M
+- 아래 합계에는 값이 같아 env에 없는 상한이 빠져 있음: `<이름>-pg-backup` 128M × 4, `pg-audit` 256M, `backup-relay` 64M, `<이름>-pg-exporter` 64M × 4, `node-exporter` 64M, `prometheus` 512M, `alertmanager` 128M
 - 메모리 합계는 local 9,408MiB, company 26.75GiB. 상한은 local 10GiB(맥 VM), company 36GiB(48GiB에서 에이전트 8, 운영체제 2, 봇 서비스 2를 뺀 값)
 - 숫자는 `infra-sizing.md`의 1단계와 2단계 최소 열을 나눈 추정값. CPU 상한의 합계는 코어 수를 넘으며 예약이 아닌 최대치임
 
@@ -281,6 +287,8 @@ PG_INIT=allow compose/deploy.sh env/company.env env/company.private.env     # �
 | `temporal-ui` | `wget -q -O /dev/null http://127.0.0.1:8080/healthz` | 시제품 확인 |
 | `opensearch` | 아래 | 구현 확인 |
 | `otel-collector` | 아래 | 시제품 확인 |
+| `*-pg-exporter`, `node-exporter` | `wget -q -O /dev/null http://127.0.0.1:<9187 또는 9100>/`. Postgres가 멈춰도 성공함. Postgres의 상태는 경보가 봄 | `tests/pg-monitor.sh live` |
+| `prometheus`, `alertmanager` | `wget -q -O /dev/null http://127.0.0.1:<9090 또는 9093>/-/ready` | 같음 |
 | `proxy` | `bash -c "exec 3<>/dev/tcp/127.0.0.1/8443"`. 이미지에 `wget`과 `nc`가 없음 | 구현 확인 |
 | `langfuse-web` | `wget -q -O /dev/null http://127.0.0.1:3000/api/public/ready` | 도구만 확인. 경로는 Helm 프로브 |
 | `langfuse-worker` | `wget -q -O /dev/null http://127.0.0.1:3030/api/ready` | 같음 |
@@ -324,7 +332,7 @@ Postgres 넷은 이름과 자원만 다르고 `temporal-pg`의 `PG_DATABASES`는
 | 파일 | 내용 |
 |---|---|
 | `entrypoint.sh` | 볼륨 소유자, 첫 데이터(`PG_INIT`), `pg_hba.conf`, 인증서 사본, 공통 시작 인자(TLS, WAL 보관, pgAudit) |
-| `ops.sh` | 백업 컨테이너의 `pg-ops`. heartbeat, 경보, 백업, 동기 복제 켜고 끄기, 승격 |
+| `ops.sh` | 백업 컨테이너의 `pg-ops`. heartbeat, 경보, 지표 파일, 백업, 동기 복제 켜고 끄기, 승격 |
 | `lib.sh` | 위 둘이 함께 읽음. pgBackRest 설정을 tmpfs에 만듦 |
 | `backup-relay.sh`, `backup-relay.cfg` | 원격 저장소로 가는 중계기 |
 | `pair.yaml`, `peer.cfg` | 서버 2대 구성 |

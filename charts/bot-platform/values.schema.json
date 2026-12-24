@@ -5,6 +5,7 @@
   "required": [
     "tags",
     "postgres",
+    "monitoring",
     "migrate",
     "cloudnative-pg",
     "plugin-barman-cloud",
@@ -339,6 +340,48 @@
                   }
                 }
               }
+            }
+          }
+        }
+      }
+    },
+    "monitoring": {
+      "type": "object",
+      "required": [
+        "prometheus",
+        "alertmanager"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "prometheus": {
+          "type": "object",
+          "required": [
+            "image",
+            "resources"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "image": {
+              "$ref": "#/definitions/image"
+            },
+            "resources": {
+              "$ref": "#/definitions/monitorResources"
+            }
+          }
+        },
+        "alertmanager": {
+          "type": "object",
+          "required": [
+            "image",
+            "resources"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "image": {
+              "$ref": "#/definitions/image"
+            },
+            "resources": {
+              "$ref": "#/definitions/monitorResources"
             }
           }
         }
@@ -1775,6 +1818,47 @@
     "pgSite": {
       "type": "string",
       "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+    },
+    "monitorResources": {
+      "type": "object",
+      "required": [
+        "requests",
+        "limits"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "requests": {
+          "type": "object",
+          "required": [
+            "cpu",
+            "memory"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "cpu": {
+              "$ref": "#/definitions/name"
+            },
+            "memory": {
+              "$ref": "#/definitions/size"
+            }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "required": [
+            "memory"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "cpu": {
+              "$ref": "#/definitions/name"
+            },
+            "memory": {
+              "$ref": "#/definitions/size"
+            }
+          }
+        }
+      }
     }
   }
 }

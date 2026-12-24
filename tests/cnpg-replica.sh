@@ -178,8 +178,9 @@ def standby_runs_postgres_only():
     docs = render("company", STANDBY)
     pods = {k for k in docs if k.split("/")[0] in
             ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "ClickHouseCluster", "KeeperCluster")}
-    # 앱이 없으면 아무 일도 하지 않는 프록시는 켜 둠
-    allowed = {f"Deployment/{key}-pg-heartbeat" for key in KEYS} | {"CronJob/postgres-snapshot-cleanup"} | {
+    # 앱이 없으면 아무 일도 하지 않는 프록시는 켜 둠. 대기의 경보를 평가하고 보내는 Prometheus와 Alertmanager도 켜 둠
+    allowed = {f"Deployment/{key}-pg-heartbeat" for key in KEYS} | {
+        "CronJob/postgres-snapshot-cleanup", "StatefulSet/prometheus", "StatefulSet/alertmanager"} | {
         f"Deployment/{name}" for name in (
             "bot-platform-clickhouse-operator-controller-manager", "bot-platform-cloudnative-pg",
             "bot-platform-plugin-barman-cloud", "edge-proxy", "egress-gateway", "egress-guard", "egress-obs",

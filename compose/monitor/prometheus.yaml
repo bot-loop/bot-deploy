@@ -1,0 +1,19 @@
+# Compose의 Prometheus 설정. Helm은 파드를 찾아 모으고(templates/pg-monitor/_prometheus.yaml.tpl) 여기서는 이름이 정해져 있음
+# 붙이는 라벨 cluster와 instance의 뜻은 두 쪽이 같음
+global: {scrape_interval: 15s, evaluation_interval: 15s}
+storage: {tsdb: {retention: {time: 30d, size: 8GB}}}
+rule_files: [/etc/prometheus/rules/*.yaml]
+alerting:
+  alertmanagers:
+    - static_configs: [{targets: ["alertmanager:9093"]}]
+scrape_configs:
+  - job_name: postgres
+    static_configs:
+      - {targets: ["runtime-pg-exporter:9187"], labels: {cluster: runtime-pg, instance: runtime-pg}}
+      - {targets: ["ontology-pg-exporter:9187"], labels: {cluster: ontology-pg, instance: ontology-pg}}
+      - {targets: ["temporal-pg-exporter:9187"], labels: {cluster: temporal-pg, instance: temporal-pg}}
+      - {targets: ["langfuse-pg-exporter:9187"], labels: {cluster: langfuse-pg, instance: langfuse-pg}}
+  - job_name: node
+    # 지표 파일에 적힌 cluster와 instance를 그대로 씀
+    honor_labels: true
+    static_configs: [{targets: ["node-exporter:9100"]}]
