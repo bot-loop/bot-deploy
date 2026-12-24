@@ -267,7 +267,10 @@ detail() { n=$1 yq -p=json '.checks[] | select(.name == strenv(n)) | .status + "
 # found <확인 이름> <상태와 글의 정규식>
 found() { [[ $(detail "$1") =~ $2 ]] || fail "$1: $(detail "$1"), 기대 $2"; }
 measured() {
-  echo "측정: $(yq -p=json '.cluster + " 복구 " + (.restoreSeconds | tostring) + "초, DB " + (.sizeBytes / 1048576 | floor | tostring) + "MiB"' "$tmp/result.json")"
+  local name seconds size
+  read -r name seconds size < <(yq -p=json '[.cluster, .restoreSeconds, .sizeBytes] | join(" ")' "$tmp/result.json")
+  [ -n "$size" ] || fail "결과에 크기가 없음" || return 1
+  echo "측정: $name 복구 ${seconds}초, DB $((size / 1048576))MiB"
   yq -p=json '.checks[] | "측정:   " + .name + " " + .status + " " + .detail' "$tmp/result.json"
 }
 # metric <이름> <클러스터>
@@ -418,13 +421,22 @@ missed_schedule_runs_by_itself() {
 }
 fresh_heartbeat() { [ "$(sql runtime postgres -c "SELECT at > clock_timestamp() - interval '30 seconds' FROM ops.heartbeat")" = t ]; }
 
-# 도중에 죽으면 다시 떠서 실패로 세고 남은 데이터를 지움
+# 도중에 죽으면 다시 떠서 실패로 세고 남은 데이터를 지움.
+# 남은 postmaster.pid의 번호를 다시 뜬 도구가 쓰는 경우. 그 번호로 멈추면 자기를 죽이고 재시작을 되풀이함
 killed_rehearsal_counts_as_failure() {
+  local pid
+  pid=$(dc exec -T restore-check bash -c 'cd /proc && grep -lsx restore-check [0-9]*/comm | cut -d/ -f1') && [ -n "$pid" ] || return 1
   dc exec -T -u postgres restore-check /opt/restore-check/restore-check run -cluster runtime >/dev/null 2>"$tmp/run.log" &
   until_ok 120 dc exec -T restore-check test -d /var/lib/restore-check/data || return 1
-  dc kill restore-check && dc start restore-check || return 1
+  dc kill restore-check || return 1
   wait
-  until_ok 90 metric_is consecutive_failures runtime-pg 1 && no_leftovers &&
+  dc run --rm -T --no-deps --entrypoint bash restore-check -c \
+    "printf '%s\n' $pid /var/lib/restore-check/data >/var/lib/restore-check/data/postmaster.pid" && dc start restore-check || return 1
+  if ! until_ok 90 metric_is consecutive_failures runtime-pg 1; then
+    dc logs --tail 30 restore-check
+    return 1
+  fi
+  no_leftovers && [ "$(docker inspect -f '{{.RestartCount}}' "$(dc ps -q restore-check)")" = 0 ] &&
     dc exec -T restore-check cat /var/lib/restore-check/results/runtime.json | grep -q '끝나기 전에 프로세스가 멈춤'
 }
 

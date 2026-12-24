@@ -23,6 +23,8 @@ use() {
 
 serve() {
   local name
+  # 컨테이너가 강제로 멈춘 뒤 남은 파일. 적힌 PID를 새 컨테이너의 다른 프로세스가 쓰면 clean이 그 프로세스를 멈춤
+  rm -f "$dir/postmaster.pid"
   install -d -o postgres -g postgres -m 0700 /run/restore-check "$sock" "$root" "$root/results"
   for name in $clusters; do
     use "$name"

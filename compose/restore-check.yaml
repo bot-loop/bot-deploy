@@ -24,7 +24,7 @@ services:
   # 운영 Postgres의 볼륨과 소켓을 붙이지 않음. 운영 DB에는 읽기 전용 세션으로만 접속함
   restore-check:
     <<: *common
-    labels: {bot-platform.config: "7cb5a539237b"}
+    labels: {bot-platform.config: "68f9d38da4ad"}
     image: ghcr.io/cloudnative-pg/postgresql:18.7-202612210809-standard-trixie@sha256:098d55e73d851849dc7eb0cc4d7f2c93c33c57696bcccccedbde746641e21b54
     user: root
     entrypoint: [/usr/local/bin/restore-check-pg]
