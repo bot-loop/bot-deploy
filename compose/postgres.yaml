@@ -17,6 +17,8 @@ x-postgres: &postgres
 x-server: &server
   <<: *postgres
   entrypoint: [/usr/local/bin/bot-postgres]
+  # pg-audit이 이 라벨로 Postgres의 로그를 가려 읽음
+  logging: {driver: json-file, options: {max-size: 10m, max-file: "5", labels: com.docker.compose.service}}
   stop_signal: SIGINT
   stop_grace_period: 2m
   shm_size: 256m
@@ -108,12 +110,11 @@ services:
 
   runtime-pg:
     <<: *server
-    labels: {bot-platform.config: "64d34805f659"}
+    labels: {bot-platform.config: "460ba3d4af4a"}
     environment:
       <<: *environment
       PG_ROLE: runtime
       PG_DATABASES: runtime
-      PG_OWNER_CONNECTION: hostssl
       PG_SERVICE_ROLES: bot_approval,bot_runtime
       PG_INIT: ${PG_INIT:?}
     command:
@@ -198,12 +199,11 @@ services:
 
   ontology-pg:
     <<: *server
-    labels: {bot-platform.config: "64d34805f659"}
+    labels: {bot-platform.config: "460ba3d4af4a"}
     environment:
       <<: *environment
       PG_ROLE: ontology
       PG_DATABASES: ontology
-      PG_OWNER_CONNECTION: hostssl
       PG_SERVICE_ROLES: ontology_analyst,ontology_api,ontology_derive,ontology_sync
       PG_INIT: ${PG_INIT:?}
     command:
@@ -243,7 +243,7 @@ services:
 
   ontology-pg-roles:
     <<: *roles
-    labels: {bot-platform.config: "7062f1678c74"}
+    labels: {bot-platform.config: "9a6d4e36e21c"}
     environment: {PG_ROLE: ontology}
     configs:
       - {source: postgres-roles, target: /usr/local/bin/bot-postgres-roles}
@@ -291,13 +291,11 @@ services:
 
   temporal-pg:
     <<: *server
-    labels: {bot-platform.config: "64d34805f659"}
+    labels: {bot-platform.config: "460ba3d4af4a"}
     environment:
       <<: *environment
       PG_ROLE: temporal
       PG_DATABASES: temporal temporal_visibility
-      # 클라이언트가 아직 평문으로 접속함(#21)
-      PG_OWNER_CONNECTION: host
       PG_SERVICE_ROLES: ""
       PG_INIT: ${PG_INIT:?}
     command:
@@ -364,13 +362,11 @@ services:
 
   langfuse-pg:
     <<: *server
-    labels: {bot-platform.config: "64d34805f659"}
+    labels: {bot-platform.config: "460ba3d4af4a"}
     environment:
       <<: *environment
       PG_ROLE: langfuse
       PG_DATABASES: langfuse
-      # 클라이언트가 아직 평문으로 접속함(#21)
-      PG_OWNER_CONNECTION: host
       PG_SERVICE_ROLES: ""
       PG_INIT: ${PG_INIT:?}
     command:

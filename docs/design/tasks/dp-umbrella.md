@@ -124,6 +124,7 @@
 | `temporal.schema.useHelmHooks` | `false` | 위 결정 |
 | `otel-collector.mode` | `statefulset` | 디스크 큐를 파드별 볼륨에 둠([관측 구성](../obs.md#디스크-큐)) |
 | `langfuse.langfuse.features.telemetryEnabled` | `false` | 외부로 사용 통계를 보내지 않음 |
+| 두 datastore의 `sql.tls` | `enabled`·`enableHostVerification` `true`, `caFile` `/etc/temporal/tls/postgres/ca.crt` | Postgres가 평문을 거부. 다른 값은 스키마가 거부 |
 | `langfuse.postgresql` | `deploy` `false`, `host` `langfuse-pg-rw`, `auth.username`·`auth.database` `langfuse`, `auth.existingSecret` `langfuse-pg-app`, `auth.secretKeys.userPasswordKey` `password` | CNPG 사용 |
 | `langfuse.clickhouse.crdCheck` | `false` | 클러스터 없는 렌더링 |
 | `opensearch.majorVersion` | `"3"` | 다이제스트 태그 허용 |
@@ -251,12 +252,14 @@ helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager -
   -n cert-manager --create-namespace -f charts/cert-manager-values.yaml --wait
 helm install bot-platform charts/bot-platform -n bot-platform --create-namespace \
   -f values-local.yaml --set tags.data=false,tags.services=false --wait
+kubectl -n bot-platform wait certificate --all --for=condition=Ready --timeout=3m
 helm upgrade bot-platform charts/bot-platform -n bot-platform -f values-local.yaml \
   --set tags.services=false --wait --timeout 20m
 helm upgrade bot-platform charts/bot-platform -n bot-platform -f values-local.yaml --wait --timeout 20m
 ```
 
 - 릴리스 이름과 네임스페이스는 `bot-platform`으로 고정. Secret 이름 `bot-platform-s3-sftp-secret`이 릴리스 이름에서 나옴
+- 1단계 뒤에 인증서 발급을 확인하고 2단계로 감. `Cluster`가 인증서보다 먼저 생기면 준비가 길게는 16분 늦음([발급 순서](../tls.md#발급-순서))
 - 2단계 뒤에 `kubectl -n bot-platform wait databaserole --all --for=jsonpath='{.status.applied}'=true`로 서비스 역할을 확인하고 3단계로 감. `--wait`은 이 객체를 기다리지 않고, 역할이 없으면 마이그레이션 Job이 실패함
 - 버전을 올릴 때는 마지막 명령만 실행. `tags.services=false`를 주면 도는 서비스가 지워짐
 - 2단계는 `dp.cnpg-cluster`와 `dp.secrets`가 끝나기 전에는 준비 상태가 되지 않음. 그 전까지 이 차트의 확인 범위는 렌더링

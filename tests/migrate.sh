@@ -25,6 +25,7 @@ network=charts/bot-platform/templates/network
 ingress=charts/bot-platform/templates/ingress
 obs=charts/bot-platform/templates/obs
 monitor=charts/bot-platform/templates/pg-monitor
+security=charts/bot-platform/templates/pg-security
 
 dc() { docker compose --env-file "$site/env/local.env" --env-file "$site/test.env" -f "$site/compose/compose.yaml" "$@"; }
 
@@ -45,7 +46,7 @@ tool_values=(--set-string "migrate.image.tag=test@sha256:$zeros")
 render() { helm template bot-platform "$tmp/chart" -n bot-platform "$@"; }
 migrate_jobs() { yq -N 'select(.kind == "Job" and .metadata.name == "migrate-*") | .metadata.name' "$1"; }
 
-# 마이그레이션 역할은 Cluster가 만드는 DB 소유자. CA는 CNPG가 <클러스터>-ca에 둠
+# 마이그레이션 역할은 Cluster가 만드는 DB 소유자. CA는 서버 인증서의 Secret에 있음
 databases_match_clusters() {
   local want
   want=$(yq '.migrate.databases | to_entries | .[] |
@@ -53,7 +54,7 @@ databases_match_clusters() {
     .value.caSecretName + " " + .key' charts/bot-platform/values.yaml | sort)
   is "$want" "$(yq -N 'select(.kind == "Cluster" and (.metadata.name == "runtime-pg" or .metadata.name == "ontology-pg")) |
     .metadata.name + "-rw " + .spec.bootstrap.initdb.owner + " " + .metadata.name + "-app " +
-    .metadata.name + "-ca " + .spec.bootstrap.initdb.database' "$tmp/real.yaml" | sort)"
+    .spec.certificates.serverCASecret + " " + .spec.bootstrap.initdb.database' "$tmp/real.yaml" | sort)"
 }
 
 render_fixture() {
@@ -161,9 +162,9 @@ unknown_database_rejected() {
 make_site() {
   mkdir -p "$1/tests" && cp -R alerts compose env sql versions.yaml "$1" && cp tests/compose.sh "$1/tests" &&
     cp "$fixtures/migrate.yaml" "$1/compose/migrate.yaml" &&
-    mkdir -p "$1/$network" "$1/$ingress" "$1/$obs" "$1/$monitor" && cp "$network/_egress-proxy.sh.tpl" "$1/$network" &&
+    mkdir -p "$1/$network" "$1/$ingress" "$1/$obs" "$1/$security" "$1/$monitor" && cp "$network/_egress-proxy.sh.tpl" "$1/$network" &&
     cp "$ingress/_edge-proxy.sh.tpl" "$1/$ingress" &&
-    cp "$obs/_daily.mjs.tpl" "$obs/_dashboards.json.tpl" "$1/$obs" &&
+    cp "$obs/_daily.mjs.tpl" "$obs/_dashboards.json.tpl" "$1/$obs" && cp "$security"/_audit-*.tpl "$1/$security" &&
     cp "$monitor/_alertmanager.sh.tpl" "$1/$monitor"
 }
 

@@ -46,7 +46,8 @@ kubectl apply -f compose/tls/clusterissuer-local.yaml >/dev/null || die "발급�
 
 helm install bot-platform "$chart" -n "$ns" --create-namespace -f values-local.yaml --set tags.data=false \
   --wait --timeout 5m >/dev/null || die "1단계: 운영자, 정책, 프록시"
-echo "ok 운영자와 프록시가 준비됨"
+k wait certificate --all --for=condition=Ready --timeout=3m >/dev/null || die "인증서"
+echo "ok 운영자와 프록시, 인증서가 준비됨"
 
 # 시험용 비밀값
 random_env >"$tmp/env"
@@ -65,8 +66,8 @@ for db in runtime ontology; do
 done
 # CNPG가 만든 비밀번호와 마이그레이션 Job이 붙이는 CA로 접속됨
 password=$(k get secret bot-approval-db -o jsonpath='{.data.password}' | base64 -d)
-[ "$(k get secret runtime-pg-ca -o jsonpath='{.data.ca\.crt}' | base64 -d)" = \
-  "$(k exec runtime-pg-1 -c postgres -- cat /controller/certificates/server-ca.crt)" ] || die "runtime-pg-ca가 서버의 CA가 아님"
+[ "$(k get secret runtime-pg-server-tls -o jsonpath='{.data.ca\.crt}' | base64 -d)" = \
+  "$(k exec runtime-pg-1 -c postgres -- cat /controller/certificates/server-ca.crt)" ] || die "runtime-pg-server-tls가 서버의 CA가 아님"
 [ "$(k exec runtime-pg-1 -c postgres -- env PGPASSWORD="$password" psql -XAtq -d \
   'host=runtime-pg-rw hostaddr=127.0.0.1 user=bot_approval dbname=runtime sslmode=verify-full sslrootcert=/controller/certificates/server-ca.crt' \
   -c "SELECT current_user, rolsuper OR rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname = current_user")" = 'bot_approval|f' ] ||
@@ -76,7 +77,7 @@ members="SELECT count(*) FROM pg_auth_members JOIN pg_roles r ON r.oid = member 
 echo "ok 서비스 역할이 만들어지고 verify-full로 접속됨"
 k wait clickhousecluster,keepercluster --all --for=condition=Ready --timeout=5m || die "ClickHouse"
 k wait job -l app.kubernetes.io/name=temporal --for=condition=Complete --timeout=5m || die "Temporal 스키마"
-for name in $(k get deployment,statefulset -o name); do
+for name in $(k get deployment,statefulset,daemonset -o name); do
   k rollout status "$name" --timeout=8m || die "$name"
 done
 echo "ok 모든 구성요소가 준비됨"

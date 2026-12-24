@@ -70,8 +70,8 @@ roles_match_everywhere() {
     echo "$db: CNPG" && is "$want" "$(database_roles "select(.spec.cluster.name == \"$db-pg\" and .spec.login) | .spec.name" |
       LC_ALL=C sort)" || return 1
     echo "$db: SET ROLE 역할" && is "$members" "$(grep -B1 'member.sql' "$file" | sed -n 's/^.set role //p' | LC_ALL=C sort)" &&
-      is "$members" "$(database_roles "select(.spec.cluster.name == \"$db-pg\" and (.spec.login | not)) | .spec.name" |
-        LC_ALL=C sort)" || return 1
+      is "$members" "$(database_roles "select(.spec.cluster.name == \"$db-pg\" and (.spec.login | not) and
+        .spec.name != \"action_audit\") | .spec.name" | LC_ALL=C sort)" || return 1
     echo "$db: 생성 SQL" && is "$(sorted_words <<<"$want $db")" \
       "$(grep -B1 'login.sql' "$file" | sed -n 's/^.set role //p' | LC_ALL=C sort)" || return 1
     echo "$db: 접속 권한" && is "$want" "$(sed -n "s/^GRANT CONNECT ON DATABASE $db TO \(.*\);/\1/p" "sql/roles/$db.sql" |
@@ -80,6 +80,8 @@ roles_match_everywhere() {
       sorted_words)" || return 1
     echo "$db: 비밀번호" && is "$(sorted_words <<<"$want $db")" "$(role_secrets "$db-pg-roles")" || return 1
   done
+  echo "감사 역할" && is 'ontology-pg false' "$(database_roles 'select(.spec.name == "action_audit") |
+    .spec.cluster.name + " " + (.spec.login | tostring)')" || return 1
   want=$(yq '.postgres.roles[] | keys | .[]' charts/bot-platform/values.yaml | LC_ALL=C sort)
   echo "PgBouncer" && is "$want" "$(role_secrets pgbouncer)" || return 1
   # 비밀값 파일은 역할 이름과 같은 Secret의 것
@@ -111,7 +113,7 @@ migrate_job_verifies_server() {
       --set-string "migrate.image.tag=test@sha256:$(printf '0%.0s' $(seq 64))" >"$tmp/migrate.yaml" || return 1
   local job='select(.kind == "Job" and .metadata.name == "migrate-example") | .spec.template.spec'
   is 'verify-full /run/postgres-ca/ca.crt' "$(yq -N "$job | .containers[0].env | map(select(.name == \"PGSSL*\") | .value) | join(\" \")" "$tmp/migrate.yaml")" &&
-    is 'runtime-pg-ca ca.crt' "$(yq -N "$job | .volumes[] | select(.name == \"postgres-ca\") | .secret |
+    is 'runtime-pg-server-tls ca.crt' "$(yq -N "$job | .volumes[] | select(.name == \"postgres-ca\") | .secret |
       .secretName + \" \" + (.items | map(.key) | join(\" \"))" "$tmp/migrate.yaml")"
 }
 
@@ -254,6 +256,20 @@ action_journal_is_append_only() {
   done
   denied ontology_sync 'SET ROLE ontology_sync_github' "UPDATE execution SET note = 'x'"
 }
+# 앞 테스트가 표마다 INSERT를 한 번씩 함. 소유자의 수정도 남아야 함
+action_journal_writes_are_audited() {
+  local table
+  as ontology 'UPDATE outcome SET id = 2' 'DELETE FROM outcome' && denied ontology_api 'SET ROLE action_audit' || return 1
+  dc logs --no-log-prefix ontology-pg >"$tmp/audit" 2>&1 || return 1
+  for table in proposal proposal_event approval execution outcome; do
+    grep -q "ontology_api@.*AUDIT: OBJECT,.*,WRITE,INSERT,TABLE,public.$table," "$tmp/audit" ||
+      { grep AUDIT "$tmp/audit" | tail -n 5; echo "INSERT의 기록이 없음: $table"; return 1; }
+  done
+  for table in UPDATE DELETE; do
+    grep -q "ontology@.*AUDIT: OBJECT,.*,WRITE,$table,TABLE,public.outcome," "$tmp/audit" || { echo "소유자의 $table 기록이 없음"; return 1; }
+  done
+  if grep 'AUDIT: OBJECT' "$tmp/audit" | grep 'public.service'; then echo "대상이 아닌 표가 기록됨"; return 1; fi
+}
 
 plaintext_is_refused() {
   local role db
@@ -386,7 +402,7 @@ run roles_match_everywhere database_roles_are_unprivileged chart_rejects_role_at
   pgbouncer_verifies_servers emergency_rejects_bad_requests \
   compose_starts migrate_rejects_unverified_server migrations_apply_grants bot_approval_works \
   bot_approval_cannot_delete_or_ddl other_service_cannot_write other_database_is_closed sync_writes_only_its_columns \
-  action_journal_is_append_only plaintext_is_refused client_refuses_unverified_server \
+  action_journal_is_append_only action_journal_writes_are_audited plaintext_is_refused client_refuses_unverified_server \
   pgbouncer_requires_tls_and_service_role password_change_applies_on_deploy emergency_expires_and_is_recorded \
   emergency_is_revoked_on_interrupt emergency_is_revoked_while_issuing passwords_stay_out_of_logs
 finish

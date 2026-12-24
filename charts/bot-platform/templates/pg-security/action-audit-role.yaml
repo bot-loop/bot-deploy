@@ -1,0 +1,4 @@
+{{- /* 이 역할에 GRANT한 표의 쓰기만 객체 감사 대상이 됨. GRANT는 sql/roles/ontology.sql(docs/design/postgres.md 「감사 로그」) */ -}}
+{{- if .Values.tags.data }}
+{{- include "bot-platform.database-role" (dict "cluster" "ontology" "namespace" .Release.Namespace "role" "action_audit" "login" false) }}
+{{- end }}

@@ -153,17 +153,17 @@ migrate:
     repository: ghcr.io/bot-loop/migrate
     tag: ""
   databases:
-    # caSecretName: 서버 인증서를 서명한 CA. 지금은 CNPG가 스스로 만든 것
+    # caSecretName: 서버 인증서의 Secret. Job에는 ca.crt만 붙임
     runtime:
       host: runtime-pg-rw
       user: runtime
       secretName: runtime-pg-app
-      caSecretName: runtime-pg-ca
+      caSecretName: runtime-pg-server-tls
     ontology:
       host: ontology-pg-rw
       user: ontology
       secretName: ontology-pg-app
-      caSecretName: ontology-pg-ca
+      caSecretName: ontology-pg-server-tls
   # <서비스 하위 차트의 키>: {database: runtime}
   services: {}
 
@@ -305,6 +305,10 @@ temporal:
               secretKey: password
               createDatabase: false
               manageSchema: true
+              tls:
+                enabled: true
+                enableHostVerification: true
+                caFile: /etc/temporal/tls/postgres/ca.crt
           visibility:
             sql:
               pluginName: postgres12
@@ -317,6 +321,10 @@ temporal:
               secretKey: password
               createDatabase: false
               manageSchema: true
+              tls:
+                enabled: true
+                enableHostVerification: true
+                caFile: /etc/temporal/tls/postgres/ca.crt
     tls:
       internode:
         enabled: true
@@ -328,10 +336,30 @@ temporal:
         secretName: temporal-frontend-tls
         requireClientAuth: true
         serverName: temporal-frontend
+    # DB 접속의 서버 인증서를 검증할 CA. Secret에 DB 서버의 키도 있어 ca.crt만 붙임
+    additionalVolumes:
+      - name: postgres-ca
+        secret:
+          secretName: temporal-pg-server-tls
+          items: [{key: ca.crt, path: ca.crt}]
+    additionalVolumeMounts:
+      - name: postgres-ca
+        mountPath: /etc/temporal/tls/postgres
+        readOnly: true
   admintools:
     image:
       repository: docker.io/temporalio/admin-tools
       tag: "1.33.0@sha256:6a92ffde3fd4d949204e3216b0c749bcc536b2902ec808ea665059762fcca27f"
+    # 스키마 Job도 이 볼륨을 씀
+    additionalVolumes:
+      - name: postgres-ca
+        secret:
+          secretName: temporal-pg-server-tls
+          items: [{key: ca.crt, path: ca.crt}]
+    additionalVolumeMounts:
+      - name: postgres-ca
+        mountPath: /etc/temporal/tls/postgres
+        readOnly: true
   web:
     image:
       repository: docker.io/temporalio/ui

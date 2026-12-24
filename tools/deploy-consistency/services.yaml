@@ -8,7 +8,7 @@ services:
     helm: [Cluster/runtime-pg, Cluster/ontology-pg, Cluster/temporal-pg, Cluster/langfuse-pg]
     compose: [runtime-pg, ontology-pg, temporal-pg, langfuse-pg]
     # 시작할 때 불러오는 확장(ADR-0004). CNPG는 두 확장의 설정 값이 있으면 스스로 불러옴
-    extensions: {names: [pg_stat_statements, pgaudit], pending: {helm: 21}}
+    extensions: {names: [pg_stat_statements, pgaudit]}
   - name: temporal
     image: server
     helm:
@@ -35,6 +35,10 @@ services:
     image: opentelemetry-collector-contrib
     helm: [StatefulSet/bot-platform-otel-collector/otel-collector]
     compose: [otel-collector]
+  - name: pg-audit
+    image: opentelemetry-collector-contrib
+    helm: [DaemonSet/pg-audit/collector]
+    compose: [pg-audit]
   - name: langfuse-web
     image: langfuse
     helm: [Deployment/bot-platform-langfuse-web/langfuse-web]
@@ -89,6 +93,8 @@ single:
   - {helm: Job/bot-platform-temporal-schema-*/done, image: admin-tools, why: 스키마 초기화 컨테이너 뒤에 끝나는 빈 컨테이너}
   - {helm: StatefulSet/opensearch-cluster-master/fsgroup-volume, image: busybox, why: 볼륨 소유자를 바꾸는 초기화 컨테이너}
   - {helm: StatefulSet/opensearch-cluster-master/configfile, image: opensearch, why: 설정 파일을 만드는 초기화 컨테이너}
+  - {compose: pg-audit-index, image: opensearch, why: 보관 정책을 등록하는 일회성 컨테이너. 쿠버네티스는 초기화 컨테이너}
+  - {helm: DaemonSet/pg-audit/index, image: opensearch, why: 보관 정책을 등록하는 초기화 컨테이너}
   - {helm: Deployment/bot-platform-redis/bot-platform-redis-init, image: valkey, why: 설정 파일을 만드는 초기화 컨테이너}
   - {helm: Job/bot-platform-bucket-hook/post-install-job, image: seaweedfs, why: 버킷을 만드는 설치 훅}
   - {helm: Deployment/*-pg-heartbeat/heartbeat, image: postgresql, why: "1분 heartbeat. Compose는 백업 컨테이너가 씀(#28)"}
