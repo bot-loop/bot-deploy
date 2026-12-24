@@ -5,6 +5,7 @@ include:
   - postgres.yaml
   - data.yaml
   - obs.yaml
+  - pgbouncer.yaml
   - services.yaml
   - proxy.yaml
   - egress.yaml

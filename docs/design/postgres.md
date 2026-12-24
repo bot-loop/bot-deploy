@@ -151,7 +151,7 @@
 | `PostgresReplicaClusterAgeMissing` | 나이 지표가 5분 동안 없음 |
 
 - 쿠버네티스 1.30 이상이 필요함(`ValidatingAdmissionPolicy`의 `v1`)
-- `Pooler`(#25)와 서비스별 역할(#24)이 들어오면 두 데이터센터에 같은 역할과 Secret이 있어야 함
+- `Pooler`와 서비스별 역할이 쓰는 역할과 Secret은 두 데이터센터에 같게 있어야 함
 - 절차와 리허설 기록은 [데이터센터 전환 런북](../runbooks/postgres-dr.md)
 
 ### Compose의 pgBackRest
@@ -197,10 +197,53 @@
 
 ## 연결 풀
 
-- PgBouncer 1.26.2 이상(그 아래 버전에 transaction 모드 관련 CVE가 있음), transaction 모드, `max_prepared_statements` 200(1.24부터 기본값)
-- A는 CNPG `Pooler`, B·C는 PgBouncer 컨테이너. 쓰기 풀은 주 서버, 읽기 풀은 대기로 간다
-- 시작값: 서버 연결 풀 `runtime` 20, `ontology` 쓰기 10·읽기 20, Postgres `max_connections` 100(추정). Temporal은 자체 연결 풀이 있어 PgBouncer를 거치지 않고 상한을 서비스 설정으로 건다
-- 세션 기능(advisory lock, `LISTEN`)은 transaction 모드에서 쓸 수 없다. 마이그레이션 Job은 Postgres에 직접 연결한다
+A는 CNPG `Pooler`(`charts/bot-platform/templates/pooler/`), B와 C는 같은 설정의 PgBouncer 컨테이너(`compose/pgbouncer.yaml`). 두 파일의 값이 같은지와 상한의 합계는 `tests/pool.sh render`가 대조함.
+
+- PgBouncer 1.26.2 이상. 그 아래 버전에 transaction 모드 관련 CVE가 있음
+- 봇 서비스만 거침. 마이그레이션과 heartbeat는 `<클러스터>-pg-rw`, Temporal과 Langfuse는 자기 연결 풀로 Postgres에 바로 접속함. DB 소유자(`runtime`, `ontology`)의 접속은 풀이 거부함
+
+### 접속 주소
+
+| 풀 | A(포트 5432) | C(포트 6432) | 가는 곳 |
+|---|---|---|---|
+| runtime 쓰기 | `runtime-pooler-rw`, DB `runtime` | `pgbouncer`, DB `runtime` | 주 서버 |
+| ontology 쓰기 | `ontology-pooler-rw`, DB `ontology` | `pgbouncer`, DB `ontology` | 주 서버 |
+| ontology 읽기 | `ontology-pooler-ro`, DB `ontology` | `pgbouncer`, DB `ontology_ro` | A는 대기, C는 주 서버 |
+
+- 인증서는 `pgbouncer-tls`이고 클라이언트는 `verify-full`로 접속함. 평문은 풀이 거부함
+- 인스턴스가 1개인 클러스터(로컬)는 대기가 없어 읽기 풀이 주 서버를 봄(`type: r`). 이때는 쓰기도 됨
+- C의 읽기 풀은 새 서버 연결마다 `default_transaction_read_only`를 켜 쓰기를 거부함. 클라이언트가 `SET`으로 풀 수 있으므로 권한은 역할로 막음
+- 읽기 풀의 값은 주 서버보다 늦을 수 있음. 방금 쓴 값을 바로 읽어야 하면 쓰기 풀을 씀
+- 대기 데이터센터의 풀은 파드 0개. 승격하면 값 파일의 개수로 돌아옴
+
+### 풀 크기
+
+| 풀 | 서버 연결 상한(파드 합계) | 사내 파드 2개일 때 파드당 | 역할 하나의 몫 |
+|---|---|---|---|
+| runtime 쓰기 | 20 | 10 | 절반 |
+| ontology 쓰기 | 10 | 5 | 절반(홀수는 올림) |
+| ontology 읽기 | 20 | 10 | 절반 |
+
+- 값은 `postgres.pooler.serverConnections`. 템플릿이 파드 수로 나눠 `max_db_connections`에, 그 절반을 `default_pool_size`에 넣음. `default_pool_size`만 쓰면 (역할, DB)마다 따로 세서 역할이 늘 때 합계도 늘어남
+- 위쪽 한계는 Postgres의 `max_connections` 100. 풀을 다시 배포하는 동안 파드가 2개에서 3개가 되므로 상한도 1.5배. ontology 주 서버는 최대 15개, runtime 주 서버는 30개를 쓰고 나머지가 마이그레이션, 복제, 백업, 지표 수집, 비상 접속의 몫. 1인스턴스에서는 읽기 풀이 더해져 30개
+- 스키마가 한 풀의 상한을 60으로 막음. 1.5배가 90이라 100 안에 남음. 두 풀을 함께 올릴 때의 합은 검사하지 않음
+- 필요한 연결 수는 초당 트랜잭션 수 × 트랜잭션 하나의 시간. 상한 10은 10ms짜리 트랜잭션 초당 1,000건에 해당하는 계산값. 봇 서비스가 아직 없어 실제 트래픽으로는 재지 않았고 20, 10, 20은 추정한 시작값
+- 상한을 바꾸는 근거는 `cnpg_pgbouncer_pools_cl_waiting`(기다리는 클라이언트)과 `cnpg_pgbouncer_pools_maxwait`(가장 오래 기다린 초). 0보다 큰 상태가 이어지면 느린 쿼리를 먼저 찾고 그다음 상한을 올림
+- 상한을 넘은 요청은 오류 없이 기다리고 `query_wait_timeout` 120초가 지나면 끊김. RTO 2분과 같은 값이라 장애 조치 동안 기다리던 요청이 새 주 서버에서 이어질 수 있음
+
+### 서비스가 지킬 것
+
+- prepared statement는 드라이버의 프로토콜 기능으로 씀(`max_prepared_statements` 200). SQL의 `PREPARE`, 세션 단위 `SET`, advisory lock, `LISTEN`은 transaction 모드에서 다음 트랜잭션에 남지 않음
+- 접속이 끊기면 다시 접속하고, 커밋 응답을 받지 못한 쓰기는 멱등 키로 다시 보냄
+- 끊긴 노드를 빨리 알아채도록 접속 제한 시간 5초, `keepalives_idle=5`, `keepalives_interval=2`, `keepalives_count=3`, `tcp_user_timeout=10000`(libpq 이름). 아래 측정이 이 값을 씀
+
+### 풀을 거친 장애 조치 측정
+
+`tests/pool.sh kind`가 PR마다 CI에서 잼.
+
+- 조건: GitHub Actions 러너의 kind, 쿠버네티스 1.37.0, 워커 3대, `ontology-pg` 3인스턴스, 풀마다 파드 2개, 빈 DB. 차트의 NetworkPolicy 적용
+- 부하: 접속을 유지한 채 0.1초마다 요청하는 흐름 여덟(쓰기 풀 넷, 읽기 풀 넷). 실패하면 0.2초 뒤에 다시 접속
+- 재연결 시간은 장애를 넣은 뒤 한 흐름에서 성공과 성공 사이의 가장 긴 간격. 실패 요청 수는 오류로 끝난 요청이나 접속 시도의 수
 
 ## 모니터링과 경보
 

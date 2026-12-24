@@ -96,6 +96,7 @@
 | `plugin-barman-cloud.sidecarImage` | `ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar` | `v0.16.0` | `sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0` |
 | `clickhouse-operator.manager.image` | `ghcr.io/clickhouse/clickhouse-operator` | `v0.0.9` | `sha256:4328397866ca951e114fc12c2840024315158bf08df4c52f1edb2936bf2fae0b` |
 | `postgres.image` | `ghcr.io/cloudnative-pg/postgresql` | `18.7-202612210809-standard-trixie` | `sha256:098d55e73d851849dc7eb0cc4d7f2c93c33c57696bcccccedbde746641e21b54` |
+| `postgres.pooler.image` | `ghcr.io/cloudnative-pg/pgbouncer` | `1.26.2-202612211230-trixie` | `sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28` |
 | `temporal.server.image` | `docker.io/temporalio/server` | `1.33.0` | `sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518` |
 | `temporal.admintools.image` | `docker.io/temporalio/admin-tools` | `1.33.0` | `sha256:6a92ffde3fd4d949204e3216b0c749bcc536b2902ec808ea665059762fcca27f` |
 | `temporal.web.image` | `docker.io/temporalio/ui` | `2.61.0` | `sha256:182cf87609221e4629beb63e81642c04933b4527681f2ac0a669188e4cd2901a` |
