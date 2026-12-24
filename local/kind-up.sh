@@ -9,6 +9,7 @@ cd "$(dirname "$0")/.."
 [ $# -eq 0 ] || die "사용법: local/kind-up.sh"
 need docker yq crane openssl kind kubectl helm
 engine_has "$kind_gib" >&2 || exit 1
+store_keeps_digests >&2 || exit 1
 
 # listenAddress를 생략하면 kind가 0.0.0.0에 엶
 open=$(yq '((.networking.apiServerAddress // "127.0.0.1"), (.nodes[].extraPortMappings[] | .listenAddress // "0.0.0.0")) |

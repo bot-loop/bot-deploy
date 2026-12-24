@@ -45,7 +45,7 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 맥마다 한 번 설치한다.
 
 ```sh
-brew install colima docker docker-compose yq crane openssl
+brew install colima docker docker-compose yq crane openssl@3
 mkdir -p ~/.docker/cli-plugins
 ln -sfn "$(brew --prefix)/opt/docker-compose/bin/docker-compose" ~/.docker/cli-plugins/docker-compose
 colima start --cpu 4 --memory 10 --disk 60     # kind도 쓰면 --memory 12
@@ -74,6 +74,8 @@ local/down.sh --kind        # 클러스터와 그 안의 데이터를 지움
 
 - 포트는 `127.0.0.1`에만 연다. 다른 주소로 열리는 설정이면 두 스크립트가 시작하지 않는다. 8443을 이미 쓰면 `PROXY_HTTPS_PORT=<번호> local/up.sh`
 - 스크립트는 colima를 시작하거나 다시 시작하지 않는다. 같은 VM의 다른 컨테이너가 멈추기 때문이다
+- docker가 containerd 이미지 저장소를 써야 한다. 예전 저장소를 쓰는 VM이면 두 스크립트가 시작하지 않는다. `~/.colima/default/colima.yaml`에 `docker: {features: {containerd-snapshotter: true}}`를 적고 colima를 다시 시작한다. 예전 저장소의 이미지와 컨테이너는 보이지 않게 된다
+- 맥에 들어 있는 `openssl`은 LibreSSL이라 인증서를 발급하지 못한다. `local/up.sh`는 Homebrew의 `openssl@3`을 찾아 쓴다
 - 데이터가 남아 있는데 `.env`가 없으면 멈춘다. 새 비밀번호로는 남은 데이터를 열 수 없다
 - `local/up.sh`가 끝나지 않으면 다른 터미널에서 `local/doctor.sh`로 비정상 서비스를 찾는다
 - 맥용이다. 리눅스에서는 비밀값 파일의 소유자가 컨테이너 사용자로 바뀌어 `local/up.sh`를 다시 실행하면 실패한다

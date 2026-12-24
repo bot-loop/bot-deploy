@@ -123,6 +123,7 @@ check() {
 engine_answers "$gib" >&2 || exit 1
 check show_engine
 check memory_is_enough
+check store_keeps_digests
 if [ $# -eq 0 ]; then
   for t in compose_images_are_loaded all_healthy compose_ports_are_loopback; do check "$t"; done
 elif check kind_nodes_are_ours; then

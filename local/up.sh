@@ -8,7 +8,9 @@ cd "$(dirname "$0")/.."
 
 [ $# -eq 0 ] || die "사용법: local/up.sh"
 need docker yq crane openssl
+use_openssl
 engine_has "$compose_gib" >&2 || exit 1
+store_keeps_digests >&2 || exit 1
 # 셸에 남아 있으면 deploy.sh가 복제 포트를 여는 서버 2대 구성을 더함
 unset PG_PEER_ADDRESS
 

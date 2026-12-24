@@ -25,7 +25,13 @@ echo "docker $*" >>"$STATE/calls"
 [ ! -e "$STATE/down" ] || { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
 case "$1 $2" in
   "context show") cat "$STATE/context" ;;
-  "info -f") if [ "$3" = '{{.MemTotal}}' ]; then cat "$STATE/memory"; else echo 29.5.2; fi ;;
+  "info -f")
+    case $3 in
+      '{{.MemTotal}}') cat "$STATE/memory" ;;
+      '{{.DriverStatus}}') cat "$STATE/store" ;;
+      *) echo 29.5.2 ;;
+    esac
+    ;;
   "version -f") echo arm64 ;;
   "volume ls") cat "$STATE/volumes" ;;
   "ps -aq") cat "$STATE/nodes" ;;
@@ -88,6 +94,7 @@ setup() {
   : | tee "$STATE/calls" "$STATE/volumes" "$STATE/nodes" "$STATE/missing" "$STATE/ports" >"$STATE/containers.json"
   echo colima >"$STATE/context"
   gib 16 >"$STATE/memory"
+  echo '[[driver-type io.containerd.snapshotter.v1]]' >"$STATE/store"
   echo '[]' >"$STATE/release"
   echo '{}' >"$STATE/values"
 }
@@ -120,7 +127,27 @@ refuses() {
 up_starts_in_order() {
   local/up.sh || return 1
   in_order '^docker info ' '^docker image inspect ' ' up -d --wait$' && not_called '^(crane|kind|helm)' &&
-    local/secrets.sh check && compose/tls/certs.sh check out/secrets && compose/proxy/cert.sh check out/secrets webhook.localhost
+    local/secrets.sh check && certs_are_valid
+}
+# 맥에서는 검사도 up.sh가 고른 openssl로 함
+certs_are_valid() {
+  # shellcheck source=/dev/null
+  (. local/lib.sh && use_openssl && compose/tls/certs.sh check out/secrets && compose/proxy/cert.sh check out/secrets webhook.localhost)
+}
+# 맥처럼 PATH에는 LibreSSL만 있고 OpenSSL은 brew의 폴더에만 있음
+up_finds_homebrew_openssl() {
+  local real
+  # shellcheck source=/dev/null
+  real=$(. local/lib.sh && use_openssl && command -v openssl) || return 1
+  mkdir -p "$STATE/path" "$STATE/keg/bin" || return 1
+  # shellcheck disable=SC2016  # 가짜 openssl이 풂
+  printf '#!/usr/bin/env bash\n[ "$1" = version ] || exit 64\necho LibreSSL 3.3.6\n' >"$STATE/path/openssl"
+  # shellcheck disable=SC2016  # 가짜 brew가 풂
+  printf '#!/usr/bin/env bash\n[ "$*" = "--prefix openssl@3" ] && echo "$STATE/keg"\n' >"$STATE/path/brew"
+  chmod +x "$STATE/path/openssl" "$STATE/path/brew"
+  PATH="$STATE/path:$PATH" refuses "brew install openssl@3" local/up.sh || return 1
+  ln -s "$real" "$STATE/keg/bin/openssl"
+  PATH="$STATE/path:$PATH" local/up.sh && certs_are_valid
 }
 up_makes_private_env_once() {
   local/up.sh || return 1
@@ -148,6 +175,10 @@ up_refuses_small_memory() {
 kind_refuses_small_memory() {
   gib 10 >"$STATE/memory"
   refuses "VM에 필요한 값은 12GiB" local/kind-up.sh
+}
+refuses_old_image_store() {
+  echo '[[Backing Filesystem extfs] [Supports d_type true]]' >"$STATE/store"
+  refuses "containerd 이미지 저장소를 쓰지 않음" local/up.sh && refuses "containerd 이미지 저장소를 쓰지 않음" local/kind-up.sh
 }
 refuses_when_engine_is_down() {
   touch "$STATE/down"
@@ -267,6 +298,7 @@ doctor_passes_healthy_compose() {
 }
 doctor_finds_compose_faults() {
   running && gib 6 >"$STATE/memory" && finds memory_is_enough || return 1
+  setup && running && echo '[]' >"$STATE/store" && finds store_keeps_digests || return 1
   setup && running '.[0].State.Health.Status = "unhealthy"' && finds all_healthy || return 1
   setup && running && echo '/x 0.0.0.0 5432' >>"$STATE/ports" && finds compose_ports_are_loopback || return 1
   setup && running && yq '.images[] | select(.name == "busybox") | .repository + "@" + .digest' versions.yaml >"$STATE/missing" &&
@@ -301,7 +333,7 @@ colima_is_only_listed() {
 
 ran=0 failed=0
 for t in up_starts_in_order up_makes_private_env_once up_refuses_new_env_over_old_data up_refuses_small_memory \
-  kind_refuses_small_memory refuses_when_engine_is_down up_refuses_open_port up_ignores_pair_variables kind_refuses_open_port \
+  kind_refuses_small_memory up_finds_homebrew_openssl refuses_old_image_store refuses_when_engine_is_down up_refuses_open_port up_ignores_pair_variables kind_refuses_open_port \
   kind_uses_the_smoke_node_image kind_installs_in_three_steps kind_rerun_keeps_services kind_rerun_continues_after_operators \
   kind_refuses_half_installed_release foreign_cluster_is_left_alone down_keeps_data_by_default down_kind_deletes_only_own_cluster \
   down_rejects_unknown_argument doctor_passes_healthy_compose doctor_finds_compose_faults doctor_reports_nothing_running \

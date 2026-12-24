@@ -59,6 +59,22 @@ engine_has() {
   fi
 }
 
+# 예전 이미지 저장소는 적재한 이미지를 repository@digest로 찾지 못해 한참 받은 뒤에 실패함
+store_keeps_digests() {
+  docker info -f '{{.DriverStatus}}' >"$tmp/store" || return 1
+  grep -qF io.containerd.snapshotter "$tmp/store" && return
+  echo "docker가 containerd 이미지 저장소를 쓰지 않음. 켜는 방법은 README 「개인 맥에서 띄우기」"
+  return 1
+}
+
+# 맥의 /usr/bin/openssl은 LibreSSL이라 인증서 발급이 실패하고, Homebrew의 openssl@3은 PATH에 들어가지 않음
+use_openssl() {
+  local prefix
+  case $(openssl version) in OpenSSL*) return ;; esac
+  prefix=$(brew --prefix openssl@3) && [ -x "$prefix/bin/openssl" ] || die "OpenSSL 없음. brew install openssl@3"
+  export PATH="$prefix/bin:$PATH"
+}
+
 # as_versions: 표준 입력의 repository:tag@digest 목록을 preload.sh가 읽는 표로 바꿈
 as_versions() {
   echo "images:"
