@@ -550,9 +550,22 @@ tests/images.sh
 - PgBouncer 경유 접속은 되고, 원격 superuser 접속과 다른 DB 접속은 `pg_hba.conf`에서 거부
 - 데이터 볼륨만 지운 경우와 `PG_INIT=deny`에서 초기화를 거부
 
+### 기동 스모크
+
+`ci/compose/smoke.sh`(#16)가 PR마다 `env/local.env`의 전체 구성을 띄움. CI 작업은 `.github/workflows/compose-smoke.yml`의 `compose-smoke`
+
+- 임시 비밀값과 인증서로 `compose/deploy.sh`를 그대로 실행. 프로젝트 이름은 실행마다 다르고 프록시 포트는 `127.0.0.1`의 빈 포트
+- `up --wait`의 종료 코드와 따로, Compose에 정의된 서비스마다 컨테이너 상태를 봄. 상시 서비스는 실행 중이고 `healthy`, 일회성 서비스는 종료 코드 0
+- Postgres 넷에 쓰기, Temporal은 UI의 클라이언트 인증서로 `cluster health`와 `cluster describe`, OpenSearch는 문서 저장과 조회, Collector는 `botrecord-emit`의 예제 기록이 ClickHouse에 저장되는지 확인
+- 상시 서비스의 주 프로세스를 하나씩 SIGKILL로 끝내 300초 안에 다시 시작해 `healthy`가 되는지 보고, 전부 끝낸 뒤 위의 확인을 되풀이
+- 실패하면 컨테이너 상태와 `docker compose logs`를 `out/compose-smoke/`에 두고 CI가 산출물 `compose-smoke`로 올림
+- 판정 함수는 `ci/compose/lib.sh`. `tests/compose-smoke.sh`가 비정상 헬스, 헬스체크 없음, 실패한 일회성 서비스, 없는 컨테이너, 돌아오지 않는 서비스를 만들어 실패하는지 확인
+- 관문 → 워커 → 기록은 봇 서비스가 들어온 뒤 bot-loop/bot-runtime#30에서 더함
+- 구현 확인(CI `ubuntu-24.04`, 2026-12-23): 이미지 내려받기 64초, 전체 기동 100초. 상시 서비스 27개가 SIGKILL 뒤 모두 복귀. 24개는 13초 안, SeaweedFS 18초, `langfuse-web` 28초, OpenSearch 52초
+
 ## 확인 못 한 것
 
-- 관측 구성요소와 Temporal, OpenSearch까지 한 번에 띄우는 것과 부하 중 메모리 상한의 적정성: `tests/obs-live.sh`는 `compose/obs.yaml`, `langfuse-pg`, `langfuse-pg-backup`만 띄움
+- 부하 중 메모리 상한의 적정성. 스모크는 요청이 거의 없는 상태
 - 이 구현을 arm64에서 띄우는 것: arm64는 시제품으로만 확인
 - 데몬 재시작이 아닌 실제 서버 재부팅
 - Temporal 연결 상한 10의 부하 중 성능: #30의 부하 테스트에서 확인
