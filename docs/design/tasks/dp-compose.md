@@ -164,7 +164,7 @@ networks:
 ### 명령
 
 ```sh
-# 로컬. PG_INIT=allow가 기본
+# 로컬. PG_INIT=allow가 기본. local/up.sh가 차례로 실행
 local/preload.sh
 local/secrets.sh files
 compose/tls/certs.sh issue out/secrets
