@@ -551,7 +551,10 @@ kind_reuses_prepared_statements() { reuses_prepared_statements; }
 kind_limits_server_connections() {
   local most
   overload ontology_api ontology_derive ontology_sync && most=$(admin 'SELECT max(total) FROM seen') || return 1
-  [ "$most" -ge 5 ] && [ "$most" -le 10 ] || { echo "서버 연결 ${most}개. 5에서 10이어야 함"; return 1; }
+  if [ "$most" -lt 5 ] || [ "$most" -gt 10 ]; then
+    echo "서버 연결 ${most}개. 5에서 10이어야 함"
+    return 1
+  fi
 }
 
 # 접속을 유지한 채 0.1초마다 요청을 보냄. 요청이나 접속이 실패하면 0.2초 뒤에 새로 접속함
