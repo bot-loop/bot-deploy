@@ -355,8 +355,10 @@ missed_schedule_runs_by_itself() {
     return 1
   fi
   dc exec -T restore-check cat /var/lib/restore-check/results/runtime.json >"$tmp/state.json" || return 1
-  [[ $(yq -p=json '.results[0].started' "$tmp/state.json") > $before ]] && [ "$(yq -p=json '.results[0].ok' "$tmp/state.json")" = true ] ||
-    { cat "$tmp/state.json"; return 1; }
+  if [[ $(yq -p=json '.results[0].started' "$tmp/state.json") < $before ]] || [ "$(yq -p=json '.results[0].ok' "$tmp/state.json")" != true ]; then
+    cat "$tmp/state.json"
+    return 1
+  fi
 }
 fresh_heartbeat() { [ "$(sql runtime postgres -c "SELECT at > clock_timestamp() - interval '30 seconds' FROM ops.heartbeat")" = t ]; }
 
