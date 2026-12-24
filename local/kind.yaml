@@ -1,0 +1,8 @@
+# local/kind-up.sh가 만드는 클러스터. 포트를 더할 때는 listenAddress: 127.0.0.1을 적음. 생략하면 0.0.0.0에 열림
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  apiServerAddress: 127.0.0.1
+nodes:
+  - role: control-plane
+    image: docker.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
