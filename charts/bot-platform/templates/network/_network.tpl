@@ -13,6 +13,12 @@ components:
   {{ $cluster }}-pg-next: {cnpg.io/cluster: {{ $cluster }}-pg-next}
   {{ $cluster }}-pg-heartbeat: {app.kubernetes.io/name: {{ $cluster }}-pg-heartbeat, app.kubernetes.io/instance: {{ $instance }}}
   {{- end }}
+  # 풀의 파드에는 cnpg.io/cluster 라벨도 있어 Postgres와 API 서버로 가는 길은 <클러스터>-pg의 것을 씀
+  {{- range $cluster, $pools := .Values.postgres.pooler.serverConnections }}
+  {{- range $type, $_ := $pools }}
+  {{ $cluster }}-pooler-{{ $type }}: {cnpg.io/poolerName: {{ $cluster }}-pooler-{{ $type }}}
+  {{- end }}
+  {{- end }}
   postgres-snapshot-cleanup: {app.kubernetes.io/name: postgres-snapshot-cleanup, app.kubernetes.io/instance: {{ $instance }}}
   temporal: {app.kubernetes.io/name: temporal, app.kubernetes.io/instance: {{ $instance }}}
   temporal-frontend: {app.kubernetes.io/name: temporal, app.kubernetes.io/instance: {{ $instance }}, app.kubernetes.io/component: frontend}

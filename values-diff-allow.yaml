@@ -11,6 +11,8 @@ values:
   - {key: "postgres.backup.volumeSnapshotClass", why: "자원: 스냅샷 종류"}
   - {key: "postgres.backup.endpointCIDRs", why: "외부 의존 주소: 원격지 백업 저장소"}
   - {key: "postgres.backup.sidecarResources.*.*", why: "자원"}
+  - {key: "postgres.pooler.instances", why: "레플리카 수"}
+  - {key: "postgres.pooler.resources.*.*", why: "자원"}
   - {key: "tls.clusterIssuer", why: "인증서 발급자"}
   - {key: "ingress.className", why: "도메인: 그 도메인을 받는 인그레스 컨트롤러"}
   - {key: "ingress.hosts.*", why: "도메인"}
@@ -73,6 +75,11 @@ rendered:
   - {resource: "Cluster/*-pg", path: "spec/*torage/storageClass", why: 디스크 종류}
   - {resource: "Cluster/*-pg", path: spec/postgresql/parameters/max_slot_wal_keep_size, why: 템플릿이 WAL 볼륨 크기에서 계산}
   - {resource: "Cluster/*-pg", path: spec/backup/volumeSnapshot/className, why: 스냅샷 종류}
+  - {resource: "Pooler/*", path: spec/instances, why: 레플리카 수}
+  - {resource: "Pooler/*", path: "spec/template/spec/containers/*/resources/*/*", why: 자원}
+  - {resource: "Pooler/*", path: spec/pgbouncer/parameters/max_db_connections, why: 템플릿이 파드 수에서 계산}
+  - {resource: "Pooler/*", path: spec/pgbouncer/parameters/default_pool_size, why: 템플릿이 파드 수에서 계산}
+  - {resource: Pooler/ontology-pooler-ro, path: spec/type, why: 1인스턴스에는 읽을 대기가 없어 주 서버를 봄}
   - {resource: ObjectStore/postgres-backup, path: spec/configuration/endpointURL, why: 원격지 백업 저장소}
   - {resource: ObjectStore/postgres-backup, path: spec/configuration/destinationPath, why: 원격지 백업 저장소}
   - {resource: ObjectStore/postgres-backup, path: spec/retentionPolicy, why: 보관 기간}
