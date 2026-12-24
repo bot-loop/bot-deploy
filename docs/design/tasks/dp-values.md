@@ -89,6 +89,9 @@ helm template bot-platform charts/bot-platform -n bot-platform \
 | `postgres.backup.endpointCIDRs` | `[postgres-backup-address.invalid]` | `[]` | Postgres 파드가 클러스터 밖으로 나갈 수 있는 저장소 주소 |
 | `postgres.backup.sidecarResources` | 500m, 1Gi(요청과 상한이 같음) | 50m, 128Mi / 상한 1 CPU, 512Mi | 백업 사이드카의 자원 |
 | `postgres.backup.endpointCASecret`, `postgres.backup.snapshotsToKeep` | 공통 값. 오버레이에 두지 않음 | 공통 값 | 저장소 인증서의 CA, 남길 스냅샷 수 |
+| `postgres.pooler.instances` | 2 | 1 | 풀마다 PgBouncer 파드 수([연결 풀](../postgres.md#연결-풀)) |
+| `postgres.pooler.resources.requests` | 250m, 256Mi | 20m, 64Mi | PgBouncer의 자원 요청. 상한은 공통 값 |
+| `postgres.pooler.image`, `postgres.pooler.serverConnections` | 공통 값. 오버레이에 두지 않음 | 공통 값 | 이미지, 풀마다 서버 연결 상한 |
 | `tls.clusterIssuer` | `tls-cluster-issuer.invalid` | `local-ca` | `Certificate`의 발급자 |
 | `tls.certificates.<이름>` | 공통 값. 오버레이에 두지 않음 | 공통 값 | `Certificate`와 Secret 이름, SAN(`dnsNames`), 용도(`usages`). `compose/tls/certs.sh`도 읽음([TLS 인증서](../tls.md)) |
 | `ingress.className` | `ingress-class.invalid` | `none` | `Ingress`의 컨트롤러([웹훅 인바운드](../ingress.md)) |

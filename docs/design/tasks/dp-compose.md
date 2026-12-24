@@ -38,7 +38,8 @@
 | `compose/pg-exporter.yaml`, `compose/monitor/prometheus.yaml` | `<이름>-pg-exporter` 넷, `node-exporter`, `prometheus`, `alertmanager`, 일회성 `monitor-owner`([모니터링](../postgres.md#모니터링과-경보)) | #26이 만듦 | #26 |
 | `compose/postgres/pair.yaml` | `postgres-peer`. 서버 2대 구성에서만 `-f`로 더함 | #28이 만듦 | #28 |
 | `compose/data.yaml` | `temporal-schema`, `temporal`, `temporal-ui`, `opensearch`, `pg-audit-index`, `pg-audit`([감사 로그](../postgres.md#감사-로그)) | 구현 | #32, #33, #34 |
-| `compose/services.yaml` | `secrets-owner`, `pgbouncer` | 구현 | #14. 봇 서비스가 여기에 들어감 |
+| `compose/pgbouncer.yaml` | `pgbouncer` | `services.yaml`에 구현. #25가 파일을 나눔 | #25 |
+| `compose/services.yaml` | `secrets-owner` | 구현 | #14. 봇 서비스가 여기에 들어감 |
 | `compose/obs.yaml` | `otel-collector`, `langfuse-web`, `langfuse-worker`, `clickhouse`, `clickhouse-keeper`, `valkey`, `seaweedfs`, `obs-daily`, 일회성 `otel-probe`, `langfuse-buckets`([관측 구성](../obs.md)) | main에 있으면 아래 규칙에 맞게 고침, 없으면 빈 파일 | #13 |
 | `compose/proxy.yaml` | `proxy`([웹훅 인바운드](../ingress.md)) | 같음 | #11 |
 | `compose/egress.yaml` | `egress-gateway`, `egress-worker`, `egress-outbox`, `egress-guard`, `egress-obs` | 같음 | #10 |
@@ -57,6 +58,7 @@ include:
   - pg-exporter.yaml
   - data.yaml
   - obs.yaml
+  - pgbouncer.yaml
   - services.yaml
   - proxy.yaml
   - egress.yaml
@@ -162,7 +164,7 @@ networks:
 
 - Compose 파일에 `repository:tag@digest` 전체를 적고 `versions.yaml`과 대조
 - `versions.yaml`의 `images`는 `tests/schema.sh`가 Helm 렌더링 결과와 같은지 비교하므로 Compose에만 나오는 이미지는 새 목록 `composeImages`에 둠. 항목 형식은 `images`와 같고 `tools/images.sh`가 함께 출력
-- 첫 항목은 PgBouncer: `ghcr.io/cloudnative-pg/pgbouncer`, `1.26.2-202612211230-trixie`, `sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28`. CNPG `Pooler`가 차트에 들어오면 `images`로 옮김
+- PgBouncer는 CNPG `Pooler`와 같은 이미지라 `images`에 있음(#25)
 
 ## 공개 인터페이스
 
@@ -339,7 +341,7 @@ Postgres 넷은 이름과 자원만 다르고 `temporal-pg`의 `PG_DATABASES`는
 
 - 실행하는 파일은 권한 0755로 커밋. 바인드 마운트라 Compose의 `mode`가 무시되고 파일 권한이 그대로 쓰임
 - 내려간 뒤 프로세스의 유효 권한은 0(`CapEff` 0, 시제품 확인)
-- Postgres 진입점은 `max_connections` 100을 받음. `runtime`과 `ontology`는 PgBouncer 풀 20과 10이 상한
+- Postgres 진입점은 `max_connections` 100을 받음. PgBouncer의 상한은 `runtime` 20, `ontology`는 쓰기 10과 읽기 20
 - 백업 방식과 경보는 [Postgres 구성](../postgres.md#compose의-pgbackrest), 서버 2대의 절차는 [수동 승격 런북](../../runbooks/postgres-manual-promote.md)
 
 ### `compose/services.yaml`
@@ -372,82 +374,14 @@ services:
     logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
     volumes: [{type: bind, source: "${BOT_SECRETS_DIR:?}", target: /secrets, bind: {create_host_path: false}}]
     deploy: {resources: {limits: {cpus: "0.25", memory: 32M, pids: 16}}}
-
-  pgbouncer:
-    labels: {bot-platform.config: "0b81d950b2f6"}
-    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.2-202612211230-trixie@sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28
-    user: root
-    entrypoint:
-      - sh
-      - -euc
-      - |
-        umask 077
-        for file in /run/secrets/role-*; do
-          printf '"%s" "%s"\n' "$${file##*/role-}" "$$(cat "$$file")"
-        done >/run/pgbouncer/userlist.txt
-        cat /run/secrets/runtime-pg-server-tls-ca /run/secrets/ontology-pg-server-tls-ca >/run/pgbouncer/server-ca.crt
-        cp /run/secrets/pgbouncer-tls-crt /run/pgbouncer/tls.crt
-        cp /run/secrets/pgbouncer-tls-key /run/pgbouncer/tls.key
-        chown -R pgbouncer:pgbouncer /run/pgbouncer
-        exec setpriv --reuid=pgbouncer --regid=pgbouncer --init-groups pgbouncer /etc/pgbouncer/bot.ini
-    restart: unless-stopped
-    stop_signal: SIGINT
-    cap_drop: [ALL]
-    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
-    security_opt: ["no-new-privileges:true"]
-    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
-    configs: [{source: pgbouncer-config, target: /etc/pgbouncer/bot.ini}]
-    # DB 소유자(runtime, ontology)는 마이그레이션만 쓰고 여기를 거치지 않음
-    secrets:
-      - {source: bot-approval-db-password, target: role-bot_approval}
-      - {source: bot-runtime-db-password, target: role-bot_runtime}
-      - {source: ontology-analyst-db-password, target: role-ontology_analyst}
-      - {source: ontology-api-db-password, target: role-ontology_api}
-      - {source: ontology-derive-db-password, target: role-ontology_derive}
-      - {source: ontology-sync-db-password, target: role-ontology_sync}
-      - runtime-pg-server-tls-ca
-      - ontology-pg-server-tls-ca
-      - pgbouncer-tls-crt
-      - pgbouncer-tls-key
-    tmpfs: [/run/pgbouncer]
-    depends_on:
-      runtime-pg: {condition: service_healthy}
-      runtime-pg-roles: {condition: service_completed_successfully}
-      ontology-pg: {condition: service_healthy}
-      ontology-pg-roles: {condition: service_completed_successfully}
-    networks: [data, app]
-    healthcheck:
-      test: [CMD, pg_isready, -q, -h, 127.0.0.1, -p, "6432"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-      start_period: 15s
-    deploy: {resources: {limits: {cpus: "${PGBOUNCER_CPUS:?}", memory: "${PGBOUNCER_MEMORY:?}", pids: 64}}}
-
-configs:
-  pgbouncer-config:
-    content: |
-      [databases]
-      runtime = host=runtime-pg-rw pool_size=20
-      ontology = host=ontology-pg-rw pool_size=10
-
-      [pgbouncer]
-      listen_addr = *
-      listen_port = 6432
-      unix_socket_dir =
-      auth_type = scram-sha-256
-      auth_file = /run/pgbouncer/userlist.txt
-      client_tls_sslmode = require
-      client_tls_cert_file = /run/pgbouncer/tls.crt
-      client_tls_key_file = /run/pgbouncer/tls.key
-      server_tls_sslmode = verify-full
-      server_tls_ca_file = /run/pgbouncer/server-ca.crt
-      pool_mode = transaction
-      max_prepared_statements = 200
-      max_client_conn = 1000
 ```
 
 - `secrets-owner`가 없는 디렉터리를 건너뛰는 이유: `edge-tls`처럼 뒤 이슈가 만드는 Secret이 있음. 실제로 쓰는 파일이 없으면 그 서비스의 마운트가 `bind source path does not exist`로 실패함(시제품 확인)
+
+### `compose/pgbouncer.yaml`
+
+- 값과 이유는 [연결 풀](../postgres.md#연결-풀)
+- root로 시작해 역할별 비밀번호로 `userlist.txt`를 만들고 `pgbouncer` 사용자로 내려감. 비밀번호나 인증서를 바꾸면 컨테이너를 다시 만들어야 함
 
 ### `compose/data.yaml`
 

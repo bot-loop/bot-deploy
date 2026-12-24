@@ -61,6 +61,12 @@ postgres:
       limits:
         cpu: "1"
         memory: 512Mi
+  pooler:
+    instances: 1
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
 
 tls:
   clusterIssuer: local-ca

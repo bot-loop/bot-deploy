@@ -1,0 +1,30 @@
+# PgBouncer가 비밀번호 조회용 역할로 Postgres에 접속할 때 쓰는 인증서. 이유: docs/design/postgres.md 「CloudNativePG의 인증서와 접속 규칙」
+{{- if .Values.tags.operators }}
+{{- range $key, $_ := .Values.postgres.pooler.serverConnections }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $key }}-pg-pooler
+  namespace: {{ $.Release.Namespace }}
+spec:
+  secretName: {{ $key }}-pg-pooler
+  # CNPG는 이 라벨이 있는 Secret의 변경만 다시 읽음
+  secretTemplate:
+    labels:
+      cnpg.io/reload: ""
+  # CNPG의 비밀번호 조회용 역할 이름
+  commonName: cnpg_pooler_pgbouncer
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages: [client auth]
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: {{ $key }}-pg-client-ca
+{{- end }}
+{{- end }}

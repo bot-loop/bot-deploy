@@ -20,7 +20,7 @@
 | `temporal-frontend-tls` | `temporal-frontend` | 서버, 클라이언트 | Temporal frontend, admin-tools |
 | `temporal-web-tls` | `temporal-web` | 클라이언트 | Temporal UI |
 | `<클러스터>-pg-server-tls` | `<클러스터>-pg-rw`, `-r`, `-ro` | 서버 | CNPG `Cluster` 넷(`runtime`, `ontology`, `temporal`, `langfuse`). `temporal`의 CA는 Temporal 서버와 스키마 Job도 읽음 |
-| `pgbouncer-tls` | `pgbouncer` | 서버 | Compose의 PgBouncer. 쿠버네티스의 `Pooler`는 #25 |
+| `pgbouncer-tls` | `pgbouncer`, `runtime-pooler-rw`, `ontology-pooler-rw`, `ontology-pooler-ro` | 서버 | Compose의 PgBouncer, CNPG `Pooler` 셋 |
 
 - SAN: 접속 이름마다 `<이름>`, `<이름>.<네임스페이스>`, `.svc`, `.svc.cluster.local`
 - 키: ECDSA P-256. 갱신 때마다 새 키
@@ -28,7 +28,7 @@
 
 - 웹훅 도메인의 `edge-tls`는 이 목록 밖. 도메인이 대상마다 달라 `templates/ingress/ingress.yaml`과 `compose/proxy/cert.sh`가 만듦([웹훅 인바운드](ingress.md#인증서))
 
-- 복제용 `<클러스터>-pg-replication-tls`와 그 CA도 이 목록 밖. 클러스터마다 다른 CA가 발급하고 Compose는 비밀번호로 복제함([Postgres 구성](postgres.md#cloudnativepg의-인증서와-접속-규칙))
+- 복제용 `<클러스터>-pg-replication-tls`, `Pooler`의 `<클러스터>-pg-pooler`, 두 인증서의 CA도 이 목록 밖. 클러스터마다 다른 CA가 발급하고 Compose는 비밀번호로 복제함([Postgres 구성](postgres.md#cloudnativepg의-인증서와-접속-규칙))
 
 ## 발급 순서
 

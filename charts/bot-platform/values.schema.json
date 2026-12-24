@@ -49,6 +49,7 @@
         "storageClass",
         "clusters",
         "backup",
+        "pooler",
         "roles",
         "replica"
       ],
@@ -138,6 +139,66 @@
             "snapshotsToKeep": {
               "type": "integer",
               "minimum": 1
+            }
+          }
+        },
+        "pooler": {
+          "type": "object",
+          "required": [
+            "image",
+            "instances",
+            "resources",
+            "serverConnections"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "image": {
+              "$ref": "#/definitions/image"
+            },
+            "instances": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "resources": {
+              "$ref": "#/definitions/pgResources"
+            },
+            "serverConnections": {
+              "type": "object",
+              "required": [
+                "runtime",
+                "ontology"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "runtime": {
+                  "type": "object",
+                  "required": [
+                    "rw"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "rw": {
+                      "$ref": "#/definitions/pgPoolSize"
+                    }
+                  }
+                },
+                "ontology": {
+                  "type": "object",
+                  "required": [
+                    "rw",
+                    "ro"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "rw": {
+                      "$ref": "#/definitions/pgPoolSize"
+                    },
+                    "ro": {
+                      "$ref": "#/definitions/pgPoolSize"
+                    }
+                  }
+                }
+              }
             }
           }
         },
@@ -647,6 +708,12 @@
                     "numHistoryShards": {
                       "const": 512
                     },
+                    "defaultStore": {
+                      "const": "default"
+                    },
+                    "visibilityStore": {
+                      "const": "visibility"
+                    },
                     "datastores": {
                       "type": "object",
                       "required": [
@@ -662,7 +729,18 @@
                           "additionalProperties": false,
                           "properties": {
                             "sql": {
-                              "$ref": "#/definitions/temporalSql"
+                              "allOf": [
+                                {
+                                  "$ref": "#/definitions/temporalSql"
+                                },
+                                {
+                                  "properties": {
+                                    "databaseName": {
+                                      "const": "temporal"
+                                    }
+                                  }
+                                }
+                              ]
                             }
                           }
                         },
@@ -674,7 +752,18 @@
                           "additionalProperties": false,
                           "properties": {
                             "sql": {
-                              "$ref": "#/definitions/temporalSql"
+                              "allOf": [
+                                {
+                                  "$ref": "#/definitions/temporalSql"
+                                },
+                                {
+                                  "properties": {
+                                    "databaseName": {
+                                      "const": "temporal_visibility"
+                                    }
+                                  }
+                                }
+                              ]
                             }
                           }
                         }
@@ -1772,6 +1861,11 @@
       "items": {
         "$ref": "#/definitions/egressHost"
       }
+    },
+    "pgPoolSize": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 60
     },
     "pgResources": {
       "type": "object",
