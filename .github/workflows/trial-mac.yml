@@ -29,6 +29,8 @@ jobs:
           gh release download -R google/go-containerregistry -p go-containerregistry_Darwin_x86_64.tar.gz && tar xzf go-containerregistry_Darwin_x86_64.tar.gz crane && sudo install -m 755 crane /usr/local/bin/crane
           gh release download -R kubernetes-sigs/kind -p kind-darwin-amd64 && sudo install -m 755 kind-darwin-amd64 /usr/local/bin/kind
           gh release download -R mikefarah/yq -p yq_darwin_amd64 && sudo install -m 755 yq_darwin_amd64 /usr/local/bin/yq
+          curl -fsSLO https://get.helm.sh/helm-v4.3.1-darwin-amd64.tar.gz && tar xzf helm-v4.3.1-darwin-amd64.tar.gz && sudo install -m 755 darwin-amd64/helm /usr/local/bin/helm
+          curl -fsSLO https://dl.k8s.io/release/v1.37.0/bin/darwin/amd64/kubectl && sudo install -m 755 kubectl /usr/local/bin/kubectl
           docker --version; docker compose version; yq --version; helm version --short || true; kubectl version --client || true; openssl version
           helm repo add temporal https://go.temporal.io/helm-charts
           helm repo add langfuse https://langfuse.github.io/langfuse-k8s
