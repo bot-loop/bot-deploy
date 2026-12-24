@@ -61,6 +61,12 @@ postgres:
       limits:
         cpu: 500m
         memory: 1Gi
+  pooler:
+    instances: 2
+    resources:
+      requests:
+        cpu: 250m
+        memory: 256Mi
 
 tls:
   clusterIssuer: tls-cluster-issuer.invalid

@@ -97,6 +97,27 @@ postgres:
       endpointCIDRs: []
       endpointCASecret: ""
       credentialsSecret: postgres-backup-s3
+  # 봇 서비스가 거치는 PgBouncer(docs/design/postgres.md 「연결 풀」). Temporal, Langfuse, 마이그레이션은 거치지 않음
+  pooler:
+    image:
+      repository: ghcr.io/cloudnative-pg/pgbouncer
+      tag: "1.26.2-202612211230-trixie@sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28"
+    # 풀마다 파드 수
+    instances: 1
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        cpu: "1"
+        memory: 256Mi
+    # 풀마다 파드를 모두 합친 서버 연결의 상한. rw는 주 서버, ro는 대기
+    serverConnections:
+      runtime:
+        rw: 20
+      ontology:
+        rw: 10
+        ro: 20
   # 서비스마다 로그인 역할 하나(docs/design/roles.md). CNPG가 비밀번호를 만들어 Secret <역할의 _를 -로 바꾼 이름>-db에 둠
   # setRole은 로그인하지 않고 SET ROLE로만 쓰는 역할
   roles:
@@ -192,8 +213,9 @@ tls:
     langfuse-pg-server-tls:
       dnsNames: [langfuse-pg-rw, langfuse-pg-r, langfuse-pg-ro]
       usages: [server auth]
+    # Compose의 PgBouncer와 쿠버네티스의 풀 셋
     pgbouncer-tls:
-      dnsNames: [pgbouncer]
+      dnsNames: [pgbouncer, runtime-pooler-rw, ontology-pooler-rw, ontology-pooler-ro]
       usages: [server auth]
 
 ingress:

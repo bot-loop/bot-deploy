@@ -118,7 +118,7 @@ migrate_job_verifies_server() {
 }
 
 pgbouncer_verifies_servers() {
-  yq '.configs.pgbouncer-config.content' compose/services.yaml | sed -n 's/^ *\(.*_tls_sslmode = .*\)/\1/p' >"$tmp/modes"
+  yq '.configs.pgbouncer-config.content' compose/pgbouncer.yaml | sed -n 's/^ *\(.*_tls_sslmode = .*\)/\1/p' >"$tmp/modes"
   diff <(printf '%s\n' 'client_tls_sslmode = require' 'server_tls_sslmode = verify-full') "$tmp/modes"
 }
 

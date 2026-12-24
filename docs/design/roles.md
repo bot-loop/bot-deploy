@@ -59,7 +59,7 @@ PASSWORD_runtime=... PASSWORD_bot_approval=... PASSWORD_bot_runtime=... \
 | `charts/bot-platform/values.yaml` | `postgres.roles.<클러스터>` |
 | `sql/roles/create/<클러스터>.sql`, `sql/roles/<클러스터>.sql` | 역할, 접속 권한 |
 | `sql/roles/services/<서비스>.sql` | 표와 열 권한. 표가 이 저장소의 소관일 때 |
-| `compose/postgres.yaml`, `compose/services.yaml` | `PG_SERVICE_ROLES`, `<클러스터>-pg-roles`와 `pgbouncer`의 비밀값 |
+| `compose/postgres.yaml`, `compose/pgbouncer.yaml` | `PG_SERVICE_ROLES`, `<클러스터>-pg-roles`와 `pgbouncer`의 비밀값 |
 | `secrets.schema.yaml`, [비밀값](secrets.md) | `<역할>-db` |
 
 하나라도 빠지면 `tests/roles.sh`의 `roles_match_everywhere`가 실패함.
@@ -69,8 +69,8 @@ PASSWORD_runtime=... PASSWORD_bot_approval=... PASSWORD_bot_runtime=... \
 | 접속 | 서버가 요구 | 클라이언트가 확인 |
 |---|---|---|
 | 마이그레이션 → Postgres | `hostssl` | `bot-migrate`는 `PGSSLMODE`가 `verify-full`이 아니면 접속하기 전에 종료 코드 2 |
-| 서비스 → PgBouncer(C) | `client_tls_sslmode = require` | 인증서 `pgbouncer-tls`, 이름 `pgbouncer` |
-| PgBouncer → Postgres(C) | `hostssl` | `server_tls_sslmode = verify-full` |
+| 서비스 → PgBouncer | `client_tls_sslmode = require` | 인증서 `pgbouncer-tls`, 이름은 A가 풀 이름, C가 `pgbouncer` |
+| PgBouncer → Postgres | `hostssl` | `server_tls_sslmode = verify-full` |
 | 비상 접속 → Postgres | `hostssl` | 접속하는 사람이 `verify-full`을 씀 |
 
 - `tests/compose.sh`가 `PGSSLMODE`나 접속 문자열의 `sslmode`가 `verify-full`이 아닌 Compose 서비스를 거부함

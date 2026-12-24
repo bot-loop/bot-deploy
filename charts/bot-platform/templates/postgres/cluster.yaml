@@ -38,6 +38,9 @@ spec:
         # 나이 지표를 읽는 CNPG의 cnpg_metrics_exporter는 이때 아직 없고 pg_monitor에 속함
         - GRANT USAGE ON SCHEMA ops TO pg_monitor
         - GRANT SELECT ON ops.heartbeat TO pg_monitor
+        {{- if hasKey $pg.pooler.serverConnections $key }}
+        {{- include "bot-platform.pooler.auth-sql" . | nindent 8 }}
+        {{- end }}
     {{- end }}
   {{- if $pg.replica.peer }}
   {{- include "bot-platform.pg-replica.cluster" (dict "root" $ "key" $key) | nindent 2 }}
