@@ -147,7 +147,7 @@
 | `PostgresReplicaClusterAgeMissing` | 나이 지표가 5분 동안 없음 |
 
 - 쿠버네티스 1.30 이상이 필요함(`ValidatingAdmissionPolicy`의 `v1`)
-- `Pooler`(#25)와 서비스별 역할(#24)이 들어오면 두 데이터센터에 같은 역할과 Secret이 있어야 함
+- `Pooler`와 서비스별 역할이 쓰는 역할과 Secret은 두 데이터센터에 같게 있어야 함
 - 절차와 리허설 기록은 [데이터센터 전환 런북](../runbooks/postgres-dr.md)
 
 ### Compose의 pgBackRest
@@ -254,10 +254,74 @@ docker compose exec -u postgres restore-check /opt/restore-check/restore-check r
 
 ## 연결 풀
 
-- PgBouncer 1.26.2 이상(그 아래 버전에 transaction 모드 관련 CVE가 있음), transaction 모드, `max_prepared_statements` 200(1.24부터 기본값)
-- A는 CNPG `Pooler`, B·C는 PgBouncer 컨테이너. 쓰기 풀은 주 서버, 읽기 풀은 대기로 간다
-- 시작값: 서버 연결 풀 `runtime` 20, `ontology` 쓰기 10·읽기 20, Postgres `max_connections` 100(추정). Temporal은 자체 연결 풀이 있어 PgBouncer를 거치지 않고 상한을 서비스 설정으로 건다
-- 세션 기능(advisory lock, `LISTEN`)은 transaction 모드에서 쓸 수 없다. 마이그레이션 Job은 Postgres에 직접 연결한다
+A는 CNPG `Pooler`(`charts/bot-platform/templates/pooler/`), B와 C는 같은 설정의 PgBouncer 컨테이너(`compose/pgbouncer.yaml`). 두 파일의 값이 같은지와 상한의 합계는 `tests/pool.sh render`가 대조함.
+
+- PgBouncer 1.26.2 이상. 그 아래 버전에 transaction 모드 관련 CVE가 있음
+- 봇 서비스만 거침. 마이그레이션과 heartbeat는 `<클러스터>-pg-rw`, Temporal과 Langfuse는 자기 연결 풀로 Postgres에 바로 접속함. DB 소유자(`runtime`, `ontology`)의 접속은 풀이 거부함
+
+### 접속 주소
+
+| 풀 | A(포트 5432) | C(포트 6432) | 가는 곳 |
+|---|---|---|---|
+| runtime 쓰기 | `runtime-pooler-rw`, DB `runtime` | `pgbouncer`, DB `runtime` | 주 서버 |
+| ontology 쓰기 | `ontology-pooler-rw`, DB `ontology` | `pgbouncer`, DB `ontology` | 주 서버 |
+| ontology 읽기 | `ontology-pooler-ro`, DB `ontology` | `pgbouncer`, DB `ontology_ro` | A는 대기, C는 주 서버 |
+
+- 인증서는 `pgbouncer-tls`이고 클라이언트는 `verify-full`로 접속함. 평문은 풀이 거부함
+- 인스턴스가 1개인 클러스터(로컬)는 대기가 없어 읽기 풀이 주 서버를 봄(`type: r`). 이때는 쓰기도 됨
+- C의 읽기 풀은 새 서버 연결마다 `default_transaction_read_only`를 켜 쓰기를 거부함. 클라이언트가 `SET`으로 풀 수 있으므로 권한은 역할로 막음
+- 읽기 풀의 값은 주 서버보다 늦을 수 있음. 방금 쓴 값을 바로 읽어야 하면 쓰기 풀을 씀
+- 대기 데이터센터의 풀은 파드 0개. 승격하면 값 파일의 개수로 돌아옴
+
+### 비밀번호 확인
+
+- 풀은 역할 `cnpg_pooler_pgbouncer`로 `postgres` DB의 함수 `public.user_search`를 불러 접속한 역할의 비밀번호 해시를 읽음. C는 이 대신 비밀값으로 만든 사용자 목록을 씀
+- CNPG가 역할, 함수, 인증서를 만드는 자동 통합은 쓰지 않음. 자동 통합은 클라이언트 CA의 키가 필요하고, 다른 곳에서 발급한 인증서를 `<클러스터>-pooler` Secret에 넣으면 CNPG가 역할을 만들지 않음(1.31.0, kind에서 `role "cnpg_pooler_pgbouncer" does not exist`)
+- 역할과 함수는 클러스터를 처음 만들 때 `postInitSQL`이 만듦. 이미 있는 클러스터에는 적용되지 않으므로 `templates/pooler/_helpers.tpl`의 구문을 주 서버의 `postgres` DB에서 superuser로 한 번 실행
+
+### 풀 크기
+
+| 풀 | 서버 연결 상한(파드 합계) | 사내 파드 2개일 때 파드당 | 역할 하나의 몫 |
+|---|---|---|---|
+| runtime 쓰기 | 20 | 10 | 절반 |
+| ontology 쓰기 | 10 | 5 | 절반(홀수는 올림) |
+| ontology 읽기 | 20 | 10 | 절반 |
+
+- 값은 `postgres.pooler.serverConnections`. 템플릿이 파드 수로 나눠 `max_db_connections`에, 그 절반을 `default_pool_size`에 넣음. `default_pool_size`만 쓰면 (역할, DB)마다 따로 세서 역할이 늘 때 합계도 늘어남
+- 위쪽 한계는 Postgres의 `max_connections` 100. 풀을 다시 배포하는 동안 파드가 2개에서 3개가 되므로 상한도 1.5배. ontology 주 서버는 최대 15개, runtime 주 서버는 30개를 쓰고 나머지가 마이그레이션, 복제, 백업, 지표 수집, 비상 접속의 몫. 로컬은 파드가 1개라 배포하는 동안 2배가 되고 읽기 풀도 주 서버를 봐 ontology 주 서버가 최대 60개
+- 스키마가 한 풀의 상한을 60으로 막음. 파드 2개일 때 1.5배가 90이라 100 안에 남음. 파드가 1개일 때와 두 풀을 함께 올릴 때의 합은 검사하지 않음
+- 필요한 연결 수는 초당 트랜잭션 수 × 트랜잭션 하나의 시간. 상한 10은 10ms짜리 트랜잭션 초당 1,000건에 해당하는 계산값. 봇 서비스가 아직 없어 실제 트래픽으로는 재지 않았고 20, 10, 20은 추정한 시작값
+- 상한을 바꾸는 근거는 `cnpg_pgbouncer_pools_cl_waiting`(기다리는 클라이언트)과 `cnpg_pgbouncer_pools_maxwait`(가장 오래 기다린 초). 0보다 큰 상태가 이어지면 느린 쿼리를 먼저 찾고 그다음 상한을 올림. 차트의 Prometheus는 아직 풀의 지표(파드 포트 9127)를 모으지 않음
+- 상한을 넘은 요청은 오류 없이 기다리고 `query_wait_timeout` 120초가 지나면 끊김
+- 주 서버에 접속하지 못하는 동안은 기다리지 않음. 접속에 한 번 실패하면 다음 재시도(`server_login_retry` 1초)까지 온 요청을 `server login has been failing`으로 바로 거부함
+
+### 서비스가 지킬 것
+
+- prepared statement는 드라이버의 프로토콜 기능으로 씀(`max_prepared_statements` 200). SQL의 `PREPARE`, 세션 단위 `SET`, advisory lock, `LISTEN`은 transaction 모드에서 다음 트랜잭션에 남지 않음
+- 접속이 끊기거나 거부되면 간격을 두고 다시 접속하고, 커밋 응답을 받지 못한 쓰기는 멱등 키로 다시 보냄
+- 끊긴 노드를 빨리 알아채도록 접속 제한 시간 5초, `keepalives_idle=5`, `keepalives_interval=2`, `keepalives_count=3`, `tcp_user_timeout=10000`(libpq 이름). 아래 측정이 이 값을 씀
+
+### 풀을 거친 장애 조치 측정
+
+`tests/pool.sh kind`가 PR마다 CI에서 잼.
+
+- 조건: GitHub Actions 러너의 kind, 쿠버네티스 1.37.0, 워커 3대, `ontology-pg` 3인스턴스, 풀마다 파드 2개, 빈 DB. 차트의 NetworkPolicy 적용
+- 부하: 접속을 유지한 채 0.1초마다 요청하는 흐름 여덟(쓰기 풀 넷, 읽기 풀 넷). 실패하면 0.2초 뒤에 다시 접속
+- 재연결 시간은 장애를 넣은 뒤 한 흐름에서 성공과 성공 사이의 가장 긴 간격. 실패 요청 수는 오류로 끝난 요청이나 접속 시도의 수
+- 아래는 2026-12-24의 실행 두 번([1](https://github.com/bot-loop/bot-deploy/actions/runs/51499222324), [2](https://github.com/bot-loop/bot-deploy/actions/runs/51506286591))
+
+| 장애 | 실행 | 승격(초) | 쓰기 풀 재연결(초) | 쓰기 풀 실패 요청 | 읽기 풀 재연결(초) | 읽기 풀 실패 요청 | 확인된 커밋 유실 |
+|---|---|---|---|---|---|---|---|
+| 주 노드 차단 | 1 | 74.9 | 82.2~82.3 | 530건 | 0.1~0.2 | 0건 | 0건(대조 539건) |
+| 주 노드 차단 | 2 | 103.3 | 112.6~112.7 | 680건 | 0.1~16.2 | 5건 | 0건(대조 539건) |
+| 주 파드 삭제(`--grace-period=1`) | 1 | 6.7 | 13.4~13.5 | 44건 | 0.1~0.3 | 0건 | 0건(누적 대조 1557건) |
+| 주 파드 삭제(`--grace-period=1`) | 2 | 20.8 | 27.3~27.4 | 47건 | 0.1~0.2 | 0건 | 0건(누적 대조 1616건) |
+
+- 실패의 대부분은 풀이 바로 거부한 접속 시도라 건수는 재시도 간격 0.2초에 따라 달라짐. 흐름 하나로는 노드 차단에 약 130건에서 170건
+- 노드 차단의 공백은 대부분 승격까지의 시간이고 승격 뒤 7~9초가 더 걸림. 풀을 거치지 않은 [장애 조치 측정](#장애-조치-측정)처럼 실행마다 달라짐
+- 2번 실행의 쓰기 공백은 RTO 2분까지 여유가 7초. 테스트는 2분을 넘으면 실패함
+- 2번 실행에서는 차단한 노드에 읽기 풀의 파드도 있었음. 그 파드에 붙은 접속은 시간 초과 뒤 다른 파드로 다시 접속하느라 10.9~16.2초 끊김
+- 사내 스토리지와 운영 크기의 DB에서는 재지 않음
 
 ## 모니터링과 경보
 
@@ -333,9 +397,10 @@ docker compose exec -u postgres restore-check /opt/restore-check/restore-check r
 |---|---|---|
 | `serverTLSSecret`, `serverCASecret` | `<클러스터>-pg-server-tls` | `tls.clusterIssuer` |
 | `replicationTLSSecret`, `clientCASecret` | `<클러스터>-pg-replication-tls`(CN `streaming_replica`) | 클러스터마다 따로 둔 `<클러스터>-pg-client-ca` |
+| `Pooler`의 `serverTLSSecret` | `runtime-pg-pooler`, `ontology-pg-pooler`(CN `cnpg_pooler_pgbouncer`) | 같은 `<클러스터>-pg-client-ca` |
 
 - 복제용 CA를 플랫폼 CA와 나눔. Postgres는 `clientCASecret`의 CA가 서명한 CN만 보고 복제를 허용하므로, 플랫폼 CA를 넣으면 다른 용도로 발급한 `CN=streaming_replica` 인증서로 데이터 전체를 복제할 수 있음
-- CA 키는 `<클러스터>-pg-client-ca`에만 있고 `Cluster`는 이 Secret을 읽지 않음. 그래서 CNPG가 클라이언트 인증서를 대신 발급하는 기능(`kubectl cnpg certificate`, `DatabaseRole`의 `clientCertificate`, `Pooler`의 자동 인증서)은 쓸 수 없음. `Pooler`(#25)는 이 CA의 `Issuer`로 인증서를 따로 발급
+- CA 키는 `<클러스터>-pg-client-ca`에만 있고 `Cluster`는 이 Secret을 읽지 않음. 그래서 CNPG가 클라이언트 인증서를 대신 발급하는 기능(`kubectl cnpg certificate`, `DatabaseRole`의 `clientCertificate`, `Pooler`의 자동 인증서)은 쓸 수 없음. `Pooler`의 인증서는 `templates/pooler/certificates.yaml`이 이 CA의 `Issuer`로 발급
 - CA는 5년, 갱신해도 키가 같아 옛 CA로 발급한 복제 인증서가 그대로 통함. CA 키를 바꾸려면 `<클러스터>-pg-client-ca` Secret을 지우고 복제 인증서를 다시 발급. 그동안 복제가 끊길 수 있음
 - CNPG는 사용자 규칙 뒤에 `host all all all scram-sha-256`을 붙임. `pg_hba`의 마지막 `host all all all reject`가 없으면 평문 접속이 통과
 - Langfuse(Prisma)는 TLS로 접속하지만 서버 인증서를 검증하지 않음(기본값 `sslmode=prefer`)

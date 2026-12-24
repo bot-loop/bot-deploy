@@ -79,6 +79,10 @@ images:
     repository: ghcr.io/cloudnative-pg/postgresql
     tag: "18.7-202612210809-standard-trixie"
     digest: sha256:098d55e73d851849dc7eb0cc4d7f2c93c33c57696bcccccedbde746641e21b54
+  - name: pgbouncer
+    repository: ghcr.io/cloudnative-pg/pgbouncer
+    tag: "1.26.2-202612211230-trixie"
+    digest: sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28
   - name: server
     repository: docker.io/temporalio/server
     tag: "1.33.0"
@@ -141,10 +145,6 @@ images:
     digest: sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
 # Compose에만 나오는 이미지. images는 Helm 렌더링 결과와 같아야 해서 나눔(tests/schema.sh)
 composeImages:
-  - name: pgbouncer
-    repository: ghcr.io/cloudnative-pg/pgbouncer
-    tag: "1.26.2-202612211230-trixie"
-    digest: sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28
   - name: pgbackrest
     repository: docker.io/percona/percona-pgbackrest
     tag: "2.60.1-6"
