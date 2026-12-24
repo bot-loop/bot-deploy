@@ -80,7 +80,7 @@ rules, tests = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:])
 alerts = {r["alert"] for g in rules["groups"] for r in g["rules"] if "alert" in r}
 fires, quiet = set(), set()
 for t in tests["tests"]:
-    for c in t["alert_rule_test"]:
+    for c in t.get("alert_rule_test", []):
         (fires if c["exp_alerts"] else quiet).add(c["alertname"])
 missing = [f"울리는 사례 없음: {a}" for a in sorted(alerts - fires)]
 missing += [f"울리지 않는 사례 없음: {a}" for a in sorted(alerts - quiet)]
