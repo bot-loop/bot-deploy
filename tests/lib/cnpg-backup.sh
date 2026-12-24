@@ -28,12 +28,24 @@ preload_images() {
   local/preload.sh --kind "$kind_name" "$tmp/images.yaml"
 }
 
-# 플러그인의 gRPC 인증서를 cert-manager가 발급함
+# 플러그인의 gRPC 인증서와 Postgres의 서버·복제 인증서를 cert-manager가 발급함
 install_cert_manager() {
   helm install cert-manager oci://quay.io/jetstack/charts/cert-manager \
     --version "$(yq '.prerequisites[] | select(.name == "cert-manager") | .version' versions.yaml)" \
     -n cert-manager --create-namespace -f charts/cert-manager-values.yaml --set startupapicheck.enabled=false \
-    --wait --timeout 180s >/dev/null
+    --wait --timeout 180s >/dev/null || return 1
+  # 웹훅은 준비 상태가 된 뒤에도 잠시 거부할 수 있음
+  wait_until 60 "발급자 적용" kubectl apply -f compose/tls/clusterissuer-local.yaml >"$tmp/issuer" 2>&1 ||
+    { tail -n 5 "$tmp/issuer"; return 1; }
+}
+
+# 발급이 끝나기 전에 Cluster를 만들면 CNPG가 길게는 16분 뒤에 다시 시도함(docs/design/tls.md)
+certificates_ready() { k wait certificate --all --for=condition=Ready --timeout=180s >/dev/null; }
+
+# apply_certificates <매니페스트>: Certificate와 Issuer만 먼저 적용
+apply_certificates() {
+  yq 'select(.kind == "Certificate" or .kind == "Issuer")' "$1" >"$tmp/certificates.yaml" &&
+    k apply -f "$tmp/certificates.yaml" >/dev/null && certificates_ready
 }
 
 # 시험용 비밀값. 네임스페이스가 먼저 있어야 함

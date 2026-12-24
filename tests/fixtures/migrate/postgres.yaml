@@ -34,7 +34,6 @@ spec:
           env:
             - {name: PG_ROLE, value: runtime}
             - {name: PG_DATABASES, value: runtime}
-            - {name: PG_OWNER_CONNECTION, value: hostssl}
             - {name: PG_SERVICE_ROLES, value: ""}
             - {name: PG_INIT, value: allow}
             - {name: PG_PEER, value: none}

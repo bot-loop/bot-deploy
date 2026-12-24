@@ -49,7 +49,8 @@ cert_manager_is_installed() {
 
 operators_are_installed() {
   helm install bot-platform "$chart" -n "$ns" --create-namespace -f values-local.yaml \
-    --set tags.data=false,tags.services=false --wait
+    --set tags.data=false,tags.services=false --wait &&
+    k wait certificate --all --for=condition=Ready --timeout=3m
 }
 
 secrets_are_created() {

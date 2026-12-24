@@ -133,7 +133,7 @@ with open(sys.argv[1], encoding="utf-8") as f:
 policies = {d["metadata"]["name"]: d["spec"] for d in docs if d["kind"] == "NetworkPolicy"}
 # API 서버가 Job 파드에 붙이는 라벨
 pods = [{**(d["spec"]["template"]["metadata"].get("labels") or {}), "batch.kubernetes.io/job-name": d["metadata"]["name"]}
-        for d in docs if d["kind"] in ("Deployment", "StatefulSet", "Job")]
+        for d in docs if d["kind"] in ("Deployment", "StatefulSet", "DaemonSet", "Job")]
 pods += [d["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"] for d in docs if d["kind"] == "CronJob"]
 # 운영자나 뒤의 서비스 차트가 만드는 파드
 later = ("cnpg.io/cluster", "clickhouse.com/role", "bot-platform/egress")
