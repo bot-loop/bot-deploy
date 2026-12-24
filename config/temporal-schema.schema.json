@@ -9,6 +9,9 @@
     "SQL_PORT": {"type": "string", "pattern": "^[0-9]+$"},
     "SQL_DATABASE": {"type": "string", "enum": ["temporal", "temporal_visibility"], "x-only": "helm", "x-why": "Compose는 한 컨테이너가 DB 둘을 차례로 처리하며 시작 명령에서 정함"},
     "SQL_USER": {"type": "string", "pattern": "."},
-    "SQL_PASSWORD": {"type": "string", "x-runtime": true}
+    "SQL_PASSWORD": {"type": "string", "x-runtime": true},
+    "SQL_TLS": {"type": "string", "enum": ["true"]},
+    "SQL_TLS_CA_FILE": {"type": "string", "pattern": "^/"},
+    "SQL_TLS_DISABLE_HOST_VERIFICATION": {"type": "string", "enum": ["false"]}
   }
 }

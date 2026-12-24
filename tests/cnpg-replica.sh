@@ -371,7 +371,8 @@ create_site() {
     yq 'select(.metadata.name | test("clickhouse|egress-|edge-") | not)' >"$tmp/operators.yaml" || return 1
   kubectl apply -n "$ns" --server-side -f "$tmp/operators.yaml" >/dev/null || return 1
   k rollout status deployment/bot-platform-cloudnative-pg --timeout=180s >/dev/null &&
-    k rollout status deployment/bot-platform-plugin-barman-cloud --timeout=180s >/dev/null
+    k rollout status deployment/bot-platform-plugin-barman-cloud --timeout=180s >/dev/null &&
+    certificates_ready
 }
 
 # render_site <데이터센터> <주 데이터센터> [helm 인자...]

@@ -310,12 +310,15 @@ create_cluster() {
   apply_secrets && apply_object_store || return 1
 
   # 인스턴스 수와 복제 설정은 사내 값 그대로, 디스크와 자원만 kind에 맞춤
-  helm template bot-platform "$chart" -n "$ns" --show-only templates/postgres/cluster.yaml \
+  helm template bot-platform "$chart" -n "$ns" --set tls.clusterIssuer=local-ca \
     -f values-company.yaml -f tests/fixtures/values/company-site.yaml \
     --set "postgres.storageClass=standard,postgres.clusters.$db.storageSize=1Gi,postgres.clusters.$db.walStorageSize=1Gi" \
     --set "postgres.clusters.$db.resources.requests.cpu=100m,postgres.clusters.$db.resources.requests.memory=256Mi" \
     --set "postgres.clusters.$db.resources.limits.cpu=1000m,postgres.clusters.$db.resources.limits.memory=512Mi" |
-    pg=$pg yq 'select(.kind == "Cluster" and .metadata.name == strenv(pg))' >"$tmp/cluster.yaml" || return 1
+    pg=$pg yq 'select((.kind == "Cluster" and .metadata.name == strenv(pg)) or
+      ((.kind == "Certificate" or .kind == "Issuer") and
+        (.metadata.name | test("^(pg-selfsigned|" + strenv(pg) + "-.*)$"))))' >"$tmp/cluster.yaml" || return 1
+  apply_certificates "$tmp/cluster.yaml" || return 1
   wait_until 60 "Cluster 적용" k apply -f "$tmp/cluster.yaml" || return 1
   wait_until 600 "3인스턴스 준비" healthy || return 1
   k wait "cluster/$pg" --for=condition=ContinuousArchiving --timeout=180s || return 1
@@ -326,7 +329,7 @@ create_cluster() {
 # statement_timeout을 걸면 동기 대기가 취소되면서 복제 안 된 커밋이 성공으로 돌아오므로 프로세스를 끊음
 start_writer() {
   local image
-  image=$(yq '.spec.imageName' "$tmp/cluster.yaml")
+  image=$(yq 'select(.kind == "Cluster") | .spec.imageName' "$tmp/cluster.yaml")
   k apply -f - >/dev/null <<YAML || return 1
 apiVersion: v1
 kind: Pod

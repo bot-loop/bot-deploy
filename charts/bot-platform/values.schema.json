@@ -1553,7 +1553,8 @@
         "connectAddr",
         "user",
         "existingSecret",
-        "secretKey"
+        "secretKey",
+        "tls"
       ],
       "properties": {
         "pluginName": {
@@ -1598,7 +1599,25 @@
           "minimum": 1
         },
         "tls": {
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "enableHostVerification",
+            "caFile"
+          ],
+          "properties": {
+            "enabled": {
+              "const": true
+            },
+            "enableHostVerification": {
+              "const": true
+            },
+            "caFile": {
+              "type": "string",
+              "pattern": "^/"
+            }
+          }
         }
       }
     },

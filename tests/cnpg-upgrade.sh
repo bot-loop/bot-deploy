@@ -220,10 +220,7 @@ render_cluster() {
     --set "postgres.clusters.$db.resources.requests.cpu=100m,postgres.clusters.$db.resources.requests.memory=256Mi" \
     --set "postgres.clusters.$db.resources.limits.memory=512Mi" \
     --set-string "postgres.clusters.$db.resources.limits.cpu=1" |
-    # 확장 둘은 값이 있으면 CNPG가 불러오고 만듦(#21)
-    pg=$pg yq 'select(.kind == "Cluster" and .metadata.name == strenv(pg)) |
-      .spec.postgresql.parameters."pgaudit.log" = "ddl, role" |
-      .spec.postgresql.parameters."pg_stat_statements.track" = "top"'
+    pg=$pg yq 'select(.kind == "Cluster" and .metadata.name == strenv(pg))'
 }
 
 create_cluster() {
@@ -247,7 +244,8 @@ create_cluster() {
     yq 'select(.metadata.name | test("clickhouse|egress-|edge-") | not)' >"$tmp/operators.yaml" || return 1
   kubectl apply -n "$ns" --server-side -f "$tmp/operators.yaml" >/dev/null || return 1
   k rollout status deployment/bot-platform-cloudnative-pg --timeout=180s >/dev/null &&
-    k rollout status deployment/bot-platform-plugin-barman-cloud --timeout=180s >/dev/null || return 1
+    k rollout status deployment/bot-platform-plugin-barman-cloud --timeout=180s >/dev/null &&
+    certificates_ready || return 1
   apply_object_store || return 1
 
   helm template bot-platform "$chart" -n "$ns" --show-only templates/postgres/image-guard.yaml |

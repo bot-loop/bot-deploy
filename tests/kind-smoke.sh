@@ -66,6 +66,7 @@ case "$*" in
     printf '%s\n' temporal-pg ontology-pg langfuse-pg
     ;;
   "wait clusters.postgresql.cnpg.io "*) ! fault cluster-not-ready ;;
+  "wait certificate "*) ! fault certificates-not-ready ;;
   "wait databaseroles.postgresql.cnpg.io "*) ! fault role-not-applied ;;
   "wait job -l app.kubernetes.io/name=temporal "*) ! fault temporal-schema ;;
   "wait clickhousecluster,"*) ! fault clickhouse-not-ready ;;
@@ -131,7 +132,7 @@ fails_at() {
 
 stops_when_cluster_is_not_created() { fails_at cluster_is_created 1 no-cluster; }
 stops_when_images_are_not_loaded() { fails_at images_are_loaded 2 preload; }
-stops_when_operators_time_out() { fails_at operators_are_installed 4 operators-timeout; }
+stops_when_operators_time_out() { fails_at operators_are_installed 4 operators-timeout certificates-not-ready; }
 stops_when_data_install_times_out() { fails_at data_is_installed 6 data-timeout; }
 fails_when_postgres_is_not_ready() {
   fails_at postgres_clusters_are_ready 11 cluster-not-ready cluster-missing role-not-applied

@@ -39,5 +39,5 @@ spec:
             items: [{key: password, path: example-password}]
         - name: postgres-ca
           secret:
-            secretName: runtime-pg-ca
+            secretName: runtime-pg-server-tls
             items: [{key: ca.crt, path: ca.crt}]
