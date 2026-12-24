@@ -24,6 +24,7 @@ components:
   s3-bucket-job: {batch.kubernetes.io/job-name: {{ $instance }}-bucket-hook}
   clickhouse: {app: {{ $instance }}-langfuse-clickhouse, clickhouse.com/role: clickhouse-server}
   clickhouse-keeper: {app: {{ $instance }}-langfuse-keeper, clickhouse.com/role: clickhouse-keeper}
+  pg-audit: {app.kubernetes.io/name: pg-audit, app.kubernetes.io/instance: {{ $instance }}}
   opensearch: {app.kubernetes.io/name: opensearch, app.kubernetes.io/instance: {{ $instance }}}
   migrate: {app.kubernetes.io/name: migrate, app.kubernetes.io/instance: {{ $instance }}}
   {{- range $group, $_ := .Values.egress.allow }}
@@ -63,6 +64,7 @@ paths:
   - {from: clickhouse-operator, to: clickhouse, ports: [9001, 9002]}
   - {from: clickhouse-operator, to: clickhouse-keeper, ports: [2181, 9123]}
   - {from: opensearch, to: opensearch, ports: [9200, 9300]}
+  - {from: pg-audit, to: opensearch, ports: [9200]}
   - {from: migrate, to: runtime-pg, ports: [5432]}
   - {from: migrate, to: ontology-pg, ports: [5432]}
   {{- range $group, $_ := .Values.egress.allow }}

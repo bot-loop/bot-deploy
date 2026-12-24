@@ -215,12 +215,12 @@ migrate:
       host: runtime-pg-rw
       user: runtime
       secretName: runtime-pg-app
-      caSecretName: runtime-pg-ca
+      caSecretName: runtime-pg-server-tls
     ontology:
       host: ontology-pg-rw
       user: ontology
       secretName: ontology-pg-app
-      caSecretName: ontology-pg-ca
+      caSecretName: ontology-pg-server-tls
   # <서비스 하위 차트의 키>: {database: runtime}
   services: {}
 ```

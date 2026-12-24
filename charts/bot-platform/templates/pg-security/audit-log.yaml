@@ -1,0 +1,92 @@
+{{- /* 대기 데이터센터에는 OpenSearch가 없음 */ -}}
+{{- if and .Values.tags.data (ne (toString .Values.workloads.enabled) "false") }}
+{{- $labels := dict "app.kubernetes.io/name" "pg-audit" "app.kubernetes.io/instance" .Release.Name }}
+{{- $files := print .Template.BasePath "/pg-security/_audit-" }}
+{{- /* compose/data.yaml도 아래 세 파일을 그대로 읽으므로 템플릿 구문을 넣지 않음.
+  retention: 색인은 달마다 하나. 월말 기록도 13개월(최대 397일)을 채우도록 색인을 만든 날부터 31일을 더 둠
+  index: 감사 구문이 날짜처럼 생겨도 문자열로 저장. 형이 어긋난 문서는 색인이 거부하고 뒤 기록까지 막힘 */}}
+{{- $data := dict
+  "collector.yaml" (include "bot-platform.pg-security.collector" .)
+  "retention.json" (include (print $files "retention.json.tpl") .)
+  "index.json" (include (print $files "index.json.tpl") .)
+  "index.sh" (include (print $files "index.sh.tpl") .) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pg-audit
+  namespace: {{ .Release.Namespace }}
+data: {{- toYaml $data | nindent 2 }}
+---
+# Postgres 파드가 어느 노드에 뜨든 그 노드의 로그를 읽음
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: pg-audit
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    matchLabels: {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- toYaml $labels | nindent 8 }}
+      annotations:
+        checksum/config: {{ toJson $data | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      tolerations: [{operator: Exists}]
+      # /var/log/pods의 파일은 root만 읽을 수 있음
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: index
+          image: {{ include "bot-platform.image" .Values.opensearch.image }}
+          command: [bash, -o, pipefail, /etc/pg-audit/index.sh]
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/pg-audit, readOnly: true}
+            - {name: opensearch, mountPath: /run/secrets/opensearch, readOnly: true}
+      containers:
+        - name: collector
+          image: {{ include "bot-platform.image" (index .Values "otel-collector").image }}
+          # 이 기능이 꺼져 있으면 메모리에만 있는 기록도 읽은 것으로 저장됨
+          args: [--config=/etc/pg-audit/collector.yaml, --feature-gates=stanza.synchronousLogEmitter]
+          ports:
+            - {name: health, containerPort: 13133}
+          readinessProbe:
+            httpGet: {path: /, port: health}
+          livenessProbe:
+            httpGet: {path: /, port: health}
+          resources:
+            requests: {cpu: 20m, memory: 96Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/pg-audit, readOnly: true}
+            - {name: opensearch, mountPath: /run/secrets/opensearch, readOnly: true}
+            - {name: pods, mountPath: /var/log/pods, readOnly: true}
+            - {name: offsets, mountPath: /var/lib/otelcol}
+      volumes:
+        - name: config
+          configMap: {name: pg-audit}
+        - name: opensearch
+          secret:
+            secretName: opensearch-admin
+            items: [{key: password, path: password}]
+        - name: pods
+          hostPath: {path: /var/log/pods, type: Directory}
+        # 파드가 바뀌어도 읽은 위치가 남아야 함
+        - name: offsets
+          hostPath: {path: /var/lib/{{ .Release.Namespace }}/pg-audit, type: DirectoryOrCreate}
+{{- end }}

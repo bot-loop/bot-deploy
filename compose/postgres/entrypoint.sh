@@ -18,7 +18,7 @@ write_hba() {
   {
     echo 'local all postgres peer'
     for db in $PG_DATABASES; do
-      echo "$PG_OWNER_CONNECTION $db $PG_ROLE samenet scram-sha-256"
+      echo "hostssl $db $PG_ROLE samenet scram-sha-256"
       [ -z "$PG_SERVICE_ROLES" ] || echo "hostssl $db $PG_SERVICE_ROLES samenet scram-sha-256"
       # sql/roles/emergency.sh가 시간 제한을 걸어 만드는 역할
       echo "hostssl $db /^emergency_ samenet scram-sha-256"
@@ -35,6 +35,10 @@ serve() {
   push="$backrest_bin --config=$conf --stanza=$PG_ROLE --pg1-path=$dir"
   if [ "$PG_PEER" != none ]; then
     set -- -c "primary_conninfo=$peer" -c wal_keep_size=1GB "$@"
+  fi
+  # 역할은 sql/roles/create/ontology.sql이 만듦
+  if [ "$PG_ROLE" = ontology ]; then
+    set -- -c pgaudit.role=action_audit "$@"
   fi
   exec setpriv --reuid=postgres --regid=postgres --init-groups postgres -D "$dir" \
     -c ssl=on -c "ssl_cert_file=$run/tls.crt" -c "ssl_key_file=$run/tls.key" \

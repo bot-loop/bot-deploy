@@ -9,6 +9,7 @@ GRANT USAGE ON SCHEMA public TO ontology_analyst, ontology_api, ontology_derive,
     ontology_sync_issue, ontology_sync_ops_board, ontology_sync_slack;
 
 -- 액션 기록은 추가만 함. 마이그레이션이 권한을 줬어도 거둠. 표에서 거두면 열 권한도 함께 사라짐
+-- action_audit에 준 권한은 pgAudit이 그 표의 쓰기를 기록하는 기준. 로그인하는 역할은 이 권한을 쓰지 못함
 DO $$
 DECLARE
     service_roles text := (SELECT string_agg(quote_ident(rolname), ', ') FROM pg_roles WHERE rolname LIKE 'ontology\_%');
@@ -20,5 +21,6 @@ BEGIN
            AND relname IN ('proposal', 'proposal_event', 'approval', 'execution', 'outcome')
     LOOP
         EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON %s FROM PUBLIC, %s', journal, service_roles);
+        EXECUTE format('GRANT INSERT, UPDATE, DELETE ON %s TO action_audit', journal);
     END LOOP;
 END $$;
