@@ -1,0 +1,86 @@
+# 매주 원격 백업을 이 컨테이너 안의 임시 Postgres에 복구해 확인함. 설명은 docs/design/postgres.md 「복구 리허설」
+# 도구 이미지를 아직 발행하지 않아 compose.yaml의 include에 없음. 발행한 뒤 넣는 순서도 같은 절에 있음
+x-common: &common
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "5"}
+
+services:
+  # Postgres 이미지에 없는 실행 파일을 볼륨으로 넘김
+  restore-check-files:
+    <<: *common
+    image: ghcr.io/bot-loop/restore-check
+    user: root
+    command: [install, /opt/restore-check]
+    restart: "no"
+    network_mode: none
+    read_only: true
+    volumes: ["restore-check-files:/opt/restore-check"]
+    deploy: {resources: {limits: {cpus: "0.25", memory: 32M, pids: 16}}}
+
+  # 운영 Postgres의 볼륨과 소켓을 붙이지 않음. 운영 DB에는 읽기 전용 세션으로만 접속함
+  restore-check:
+    <<: *common
+    labels: {bot-platform.config: "d5539fbcb09a"}
+    image: ghcr.io/cloudnative-pg/postgresql:18.7-202612210809-standard-trixie@sha256:098d55e73d851849dc7eb0cc4d7f2c93c33c57696bcccccedbde746641e21b54
+    user: root
+    entrypoint: [/usr/local/bin/restore-check-pg]
+    command: [serve]
+    init: true
+    restart: unless-stopped
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    environment:
+      POSTGRES_BACKUP_ENDPOINT_URL: ${POSTGRES_BACKUP_ENDPOINT_URL:?}
+      POSTGRES_BACKUP_BUCKET: ${POSTGRES_BACKUP_BUCKET:?}
+      POSTGRES_BACKUP_RETENTION_DAYS: "${POSTGRES_BACKUP_RETENTION_DAYS:?}"
+    configs:
+      - {source: restore-check-config, target: /etc/restore-check/config.json}
+      - {source: restore-check-postgres, target: /usr/local/bin/restore-check-pg}
+      - {source: postgres-lib, target: /usr/local/lib/bot-postgres.sh}
+    secrets:
+      - runtime-pg-app-password
+      - runtime-pg-server-tls-ca
+      - ontology-pg-app-password
+      - ontology-pg-server-tls-ca
+      - temporal-pg-app-password
+      - temporal-pg-server-tls-ca
+      - langfuse-pg-app-password
+      - langfuse-pg-server-tls-ca
+      - postgres-backup-cipher
+      - postgres-backup-s3-access-key
+      - postgres-backup-s3-secret-key
+    tmpfs: [/run/restore-check]
+    volumes:
+      # 가장 큰 DB 하나가 들어갈 디스크. 끝나면 지움
+      - ${RESTORE_CHECK_DATA:?}:/var/lib/restore-check
+      # 원격 저장소가 없는 개인 맥에서만 읽음
+      - ${POSTGRES_BACKUP_DATA:?}:/var/lib/pgbackrest:ro
+      - restore-check-files:/opt/restore-check:ro
+      - pgbackrest-files:/opt/pgbackrest:ro
+      - pg-metrics:/var/lib/bot-metrics
+    depends_on:
+      restore-check-files: {condition: service_completed_successfully}
+      pgbackrest-files: {condition: service_completed_successfully}
+      backup-relay: {condition: service_healthy}
+    networks: [data]
+    # 리허설이 길면 지표 파일을 몇 시간 쓰지 않으므로 프로세스만 봄. 멈춘 것은 PostgresRestoreCheckStale이 알림
+    healthcheck:
+      test: [CMD, bash, -c, "grep -qsx restore-check /proc/[0-9]*/comm"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    stop_grace_period: 1m
+    deploy: {resources: {limits: {cpus: "1", memory: 1G, pids: 128}}}
+
+configs:
+  restore-check-config:
+    file: ../tools/restore-check/compose.json
+  restore-check-postgres:
+    file: ../tools/restore-check/postgres.sh
+
+volumes:
+  restore-check-files:
+  restore-check-data:

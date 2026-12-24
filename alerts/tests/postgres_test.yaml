@@ -1156,3 +1156,47 @@ tests:
             exp_annotations: {summary: "runtime-pg: sync_standbys 지표가 15분 동안 없음. 이 지표를 보는 경보는 울리지 않음"}
           - exp_labels: {severity: ticket, cluster: runtime-pg, metric: last_backup}
             exp_annotations: {summary: "runtime-pg: last_backup 지표가 15분 동안 없음. 이 지표를 보는 경보는 울리지 않음"}
+
+  - name: 복구 리허설의 첫 실패는 티켓이고 연속 두 번째부터 호출
+    interval: 1m
+    input_series:
+      - {series: 'bot_platform_restore_check_consecutive_failures{cluster="runtime-pg",instance="restore-check-1"}', values: '0x4 1x4 2x4 3x4 0x4'}
+    alert_rule_test:
+      - {eval_time: 4m, alertname: PostgresRestoreCheckFailed, exp_alerts: []}
+      - {eval_time: 4m, alertname: PostgresRestoreCheckFailedRepeatedly, exp_alerts: []}
+      - eval_time: 5m
+        alertname: PostgresRestoreCheckFailed
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 백업 복구 리허설 실패. restore-check의 로그에서 실패한 확인 항목을 봄"}
+      - {eval_time: 5m, alertname: PostgresRestoreCheckFailedRepeatedly, exp_alerts: []}
+      - {eval_time: 10m, alertname: PostgresRestoreCheckFailed, exp_alerts: []}
+      - eval_time: 10m
+        alertname: PostgresRestoreCheckFailedRepeatedly
+        exp_alerts:
+          - exp_labels: {severity: page, cluster: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 백업 복구 리허설이 2회 연속 실패. 백업으로 복구하지 못할 수 있음"}
+      - eval_time: 15m
+        alertname: PostgresRestoreCheckFailedRepeatedly
+        exp_alerts:
+          - exp_labels: {severity: page, cluster: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 백업 복구 리허설이 3회 연속 실패. 백업으로 복구하지 못할 수 있음"}
+      - {eval_time: 20m, alertname: PostgresRestoreCheckFailed, exp_alerts: []}
+      - {eval_time: 20m, alertname: PostgresRestoreCheckFailedRepeatedly, exp_alerts: []}
+
+  # -687600은 시작 시점에서 7일 23시간 전. 도구가 사라져 지표가 없어진 클러스터와 그사이 다시 실행한 클러스터를 함께 봄
+  - name: 리허설이 8일 넘게 끝나지 않으면 티켓
+    interval: 1m
+    input_series:
+      - {series: 'bot_platform_restore_check_last_run_timestamp_seconds{cluster="runtime-pg",instance="restore-check-1"}', values: '-687600x200'}
+      - {series: 'bot_platform_restore_check_last_run_timestamp_seconds{cluster="ontology-pg",instance="restore-check-1"}', values: '-687600x20 stale'}
+      - {series: 'bot_platform_restore_check_last_run_timestamp_seconds{cluster="temporal-pg",instance="restore-check-1"}', values: '-687600x50 3000x150'}
+    alert_rule_test:
+      - {eval_time: 2h, alertname: PostgresRestoreCheckStale, exp_alerts: []}
+      - eval_time: 121m
+        alertname: PostgresRestoreCheckStale
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg}
+            exp_annotations: {summary: "runtime-pg: 복구 리허설이 8일 넘게 끝나지 않음"}
+          - exp_labels: {severity: ticket, cluster: ontology-pg}
+            exp_annotations: {summary: "ontology-pg: 복구 리허설이 8일 넘게 끝나지 않음"}

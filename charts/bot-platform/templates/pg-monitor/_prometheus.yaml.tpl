@@ -19,6 +19,17 @@ scrape_configs:
       - {source_labels: [__meta_kubernetes_pod_name], target_label: instance}
       - {source_labels: [__meta_kubernetes_pod_name], target_label: pod}
       - {source_labels: [__meta_kubernetes_namespace], target_label: namespace}
+  {{- if include "bot-platform.restore-check.enabled" . }}
+  # 복구 리허설의 결과. 지표에 적힌 cluster를 그대로 씀
+  - job_name: restore-check
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: {names: [{{ .Release.Namespace }}]}
+        selectors: [{role: pod, label: app.kubernetes.io/name=restore-check}]
+    relabel_configs:
+      - {action: keep, source_labels: [__meta_kubernetes_pod_container_port_number], regex: "8080"}
+      - {source_labels: [__meta_kubernetes_pod_name], target_label: instance}
+  {{- end }}
   # 볼륨 사용률은 Postgres가 내지 않아 kubelet에서 받음. kubelet 인증서를 클러스터 CA로 검증함
   - job_name: kubelet
     scrape_interval: 60s

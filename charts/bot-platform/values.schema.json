@@ -50,7 +50,8 @@
         "clusters",
         "backup",
         "roles",
-        "replica"
+        "replica",
+        "restoreCheck"
       ],
       "additionalProperties": false,
       "properties": {
@@ -340,6 +341,55 @@
                   }
                 }
               }
+            }
+          }
+        },
+        "restoreCheck": {
+          "type": "object",
+          "required": [
+            "image",
+            "weekday",
+            "hour",
+            "timeout"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "image": {
+              "type": "object",
+              "required": [
+                "repository",
+                "tag"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "repository": {
+                  "$ref": "#/definitions/name"
+                },
+                "tag": {
+                  "anyOf": [
+                    {
+                      "const": ""
+                    },
+                    {
+                      "$ref": "#/definitions/pinnedTag"
+                    }
+                  ]
+                }
+              }
+            },
+            "weekday": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 6
+            },
+            "hour": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 23
+            },
+            "timeout": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*[mh]$"
             }
           }
         }

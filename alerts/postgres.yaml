@@ -152,6 +152,24 @@ groups:
         labels: {severity: ticket}
         annotations:
           summary: "{{ $labels.cluster }}: 트랜잭션 ID 나이 {{ $value | humanize }}. 21억에 닿기 전에 VACUUM FREEZE가 끝나야 함"
+      # tools/restore-check가 매주 냄. 연속 실패 수는 도구가 세어 다시 떠도 이어짐
+      - alert: PostgresRestoreCheckFailed
+        expr: max by (cluster) (bot_platform_restore_check_consecutive_failures) == 1
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.cluster }}: 백업 복구 리허설 실패. restore-check의 로그에서 실패한 확인 항목을 봄"
+      - alert: PostgresRestoreCheckFailedRepeatedly
+        expr: max by (cluster) (bot_platform_restore_check_consecutive_failures) >= 2
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.cluster }}: 백업 복구 리허설이 {{ $value }}회 연속 실패. 백업으로 복구하지 못할 수 있음"
+      # 도구가 사라져 지표가 없어져도 울림. 처음부터 두지 않았으면 울리지 않음
+      - alert: PostgresRestoreCheckStale
+        expr: time() - max by (cluster) (max_over_time(bot_platform_restore_check_last_run_timestamp_seconds[30d:1h])) > 8 * 86400
+        for: 1h
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.cluster }}: 복구 리허설이 8일 넘게 끝나지 않음"
       # 지표가 없으면 위 규칙이 울리지 않음. 대기 서버의 Compose에는 주 서버의 지표가 없는 것이 정상
       - alert: PostgresMetricsMissing
         expr: |
