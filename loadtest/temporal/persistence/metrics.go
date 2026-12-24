@@ -23,6 +23,12 @@ var stores = map[string]string{
 	"visibility_persistence_latency": "visibility",
 }
 
+// shardMetrics는 history shard의 잠금 지표다. lock_latency는 메모리 안의 잠금,
+// semaphore_latency는 같은 shard의 앞선 DB 쓰기를 기다린 시간이다. 다른 잠금도 같은 이름을 쓰므로 operation으로 고른다.
+var shardMetrics = []string{"lock_latency", "semaphore_latency"}
+
+const shardOperation = "ShardInfo"
+
 type series struct{ store, operation string }
 
 // histogram은 상한별 누적 개수다. +Inf의 개수가 전체 개수다.
@@ -32,8 +38,9 @@ type histograms map[series]histogram
 
 // snapshot은 한 시점의 지표다.
 type snapshot struct {
-	latency histograms
-	pools   []pool
+	latency    histograms
+	pools      []pool
+	shardWaits map[string]histogram
 }
 
 func scrape(ctx context.Context, url string) (snapshot, error) {
@@ -75,16 +82,36 @@ func parse(r io.Reader) (snapshot, error) {
 			if out[key] == nil {
 				out[key] = histogram{}
 			}
-			for _, b := range m.GetHistogram().Bucket {
-				out[key][b.GetUpperBound()] += float64(b.GetCumulativeCount())
-			}
+			out[key].add(m)
 			// 단위가 밀리초로 바뀌면 이 경계가 없음. 그대로 두면 모든 지연이 문턱보다 작게 나옴
 			if _, ok := out[key][maxP99Millis/1000.0]; !ok {
 				return snapshot{}, fmt.Errorf("지표 %s에 %dms 경계가 없음", metric, maxP99Millis)
 			}
 		}
 	}
-	return snapshot{out, pools(families)}, nil
+	return snapshot{out, pools(families), shardHistograms(families)}, nil
+}
+
+func shardHistograms(families map[string]*dto.MetricFamily) map[string]histogram {
+	out := map[string]histogram{}
+	for _, metric := range shardMetrics {
+		h := histogram{}
+		for _, m := range families[metric].GetMetric() {
+			if label(m, "operation") == shardOperation {
+				h.add(m)
+			}
+		}
+		if len(h) > 0 {
+			out[metric] = h
+		}
+	}
+	return out
+}
+
+func (h histogram) add(m *dto.Metric) {
+	for _, b := range m.GetHistogram().GetBucket() {
+		h[b.GetUpperBound()] += float64(b.GetCumulativeCount())
+	}
 }
 
 func label(m *dto.Metric, name string) string {
@@ -115,12 +142,9 @@ func pools(families map[string]*dto.MetricFamily) []pool {
 func latencies(before, after histograms) ([]latency, error) {
 	var out []latency
 	for key, h := range after {
-		diff := histogram{}
-		for bound, n := range h {
-			diff[bound] = n - before[key][bound]
-			if diff[bound] < 0 {
-				return nil, errors.New("지표가 줄어듦. 측정 중에 Temporal이 다시 시작함")
-			}
+		diff, err := h.since(before[key])
+		if err != nil {
+			return nil, err
 		}
 		if count := diff[math.Inf(1)]; count > 0 {
 			out = append(out, latency{key.store, key.operation, count, diff.quantile(0.5) * 1000, diff.quantile(0.99) * 1000})
@@ -130,6 +154,32 @@ func latencies(before, after histograms) ([]latency, error) {
 		return cmp.Or(cmp.Compare(b.P99, a.P99), cmp.Compare(a.Store, b.Store), cmp.Compare(a.Operation, b.Operation))
 	})
 	return out, nil
+}
+
+// shardWaits는 두 시점 사이에 shard 잠금을 기다린 시간이다.
+func shardWaits(before, after map[string]histogram) ([]shardWait, error) {
+	var out []shardWait
+	for _, metric := range shardMetrics {
+		diff, err := after[metric].since(before[metric])
+		if err != nil {
+			return nil, err
+		}
+		if count := diff[math.Inf(1)]; count > 0 {
+			out = append(out, shardWait{metric, count, diff.quantile(0.5) * 1000, diff.quantile(0.95) * 1000, diff.quantile(0.99) * 1000})
+		}
+	}
+	return out, nil
+}
+
+func (h histogram) since(before histogram) (histogram, error) {
+	diff := histogram{}
+	for bound, n := range h {
+		diff[bound] = n - before[bound]
+		if diff[bound] < 0 {
+			return nil, errors.New("지표가 줄어듦. 측정 중에 Temporal이 다시 시작함")
+		}
+	}
+	return diff, nil
 }
 
 // quantile은 Prometheus의 histogram_quantile과 같은 방법으로 구간 안을 직선으로 나눈다.

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # compose/의 temporal-pg와 Temporal을 새로 띄워 persistence 부하 테스트를 하고 ADR-0005의 문턱을 판정
-# 사용법: loadtest/temporal/persistence/run.sh [--smoke] [--data <빈 폴더>] [--env <파일>]
+# 사용법: loadtest/temporal/persistence/run.sh [--smoke] [--data <빈 폴더>] [--env <파일>] [--shards <수>]
 #   --smoke  개인 맥 자원으로 짧게 돌려 도구를 확인. 문턱은 판정하지 않음
 #   --data   DB 볼륨을 둘 폴더. 운영에서 temporal-pg가 쓸 디스크여야 판정함. 끝나면 비움
 #   --env    TEMPORAL_*의 CPU·메모리·shared_buffers를 덮어쓸 파일. 수직 확장 뒤 다시 측정할 때 씀
+#   --shards history shard 수. 없으면 compose/의 값. loadtest/temporal/shards/run.sh가 씀
 # 결과는 out/temporal-persistence/<시각>/에 남고 컨테이너·네트워크·볼륨은 지움. docker, go, openssl, yq가 필요함
 # A && B || fail은 둘 중 하나라도 실패하면 fail
 # shellcheck disable=SC2015
@@ -12,13 +13,17 @@ set -euo pipefail
 usage() { sed -n 's/^# 사용법: /사용법: /p' "$0" >&2; exit 2; }
 die() { echo "$*" >&2; exit 2; }
 
-smoke='' data='' extra=''
+smoke='' data='' extra='' shards=''
 while [ $# -gt 0 ]; do
   case $1 in
     --smoke) smoke=1 ;;
-    --data | --env)
+    --data | --env | --shards)
       [ $# -ge 2 ] || usage
-      if [ "$1" = --data ]; then data=$2; else extra=$2; fi
+      case $1 in
+        --data) data=$2 ;;
+        --env) extra=$2 ;;
+        *) shards=$2 ;;
+      esac
       shift
       ;;
     *) usage ;;
@@ -34,6 +39,7 @@ if [ -n "$extra" ]; then
   [ -f "$extra" ] || die "파일이 없음: $extra"
   extra=$(cd "$(dirname "$extra")" && pwd)/$(basename "$extra")
 fi
+[[ $shards =~ ^([1-9][0-9]*)?$ ]] || die "shard 수가 아님: $shards"
 cd "$(dirname "$0")/../../.."
 
 for tool in docker go openssl yq; do
@@ -56,7 +62,7 @@ mkdir -p "$work" "$result"
 
 dc() {
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} docker compose -p "$id" \
-    --env-file env/local.env --env-file "$work/run.env" -f compose/compose.yaml "$@"
+    --env-file env/local.env --env-file "$work/run.env" -f compose/compose.yaml ${shards:+-f "$work/shards.yaml"} "$@"
 }
 image() { n=$1 yq '.images[] | select(.name == strenv(n)) | .repository + ":" + .tag + "@" + .digest' versions.yaml; }
 sql() { dc exec -T -u postgres temporal-pg psql -XAtq -v ON_ERROR_STOP=1 -d "$1" -c "$2"; }
@@ -123,6 +129,36 @@ sample_cpu() {
   done'
 }
 
+# configs의 내용은 일부만 덮어쓸 수 없어 compose/의 것을 옮기고 shard 수만 바꿈
+set_shards() {
+  {
+    printf 'configs:\n  temporal-config:\n    content: |\n'
+    yq '.configs.temporal-config.content' compose/data.yaml |
+      sed -E "s/^( *numHistoryShards: ).*/\1$1/; s/^/      /"
+  } >"$work/shards.yaml"
+  grep -q "numHistoryShards: $1\$" "$work/shards.yaml" || fail 'compose/에 numHistoryShards가 없음'
+}
+
+run_load() {
+  docker run --rm --name "$load" --network "${id}_app" --user 1000 --cap-drop ALL --security-opt no-new-privileges:true \
+    -v "$work/client:/load:ro" "$(image busybox)" /load/persistence load \
+    -address bot-platform-temporal-frontend:7233 -server-name temporal-frontend -tls /load \
+    -metrics http://bot-platform-temporal-frontend:9090/metrics \
+    -actions "$actions" -warmup "$warmup" -window "$window" -shards "${shards:-0}"
+}
+
+# 이미 만든 DB에 shard 수가 다른 서버를 붙이면 부하를 거부하는지
+refuses_other_shards() {
+  local made=$shards
+  shards=$((made * 2))
+  set_shards "$shards"
+  dc up -d --wait --wait-timeout 300 temporal >"$work/up" 2>&1 || { cat "$work/up" >&2; return 1; }
+  if run_load >"$work/refused" 2>&1; then
+    fail "shard ${made}개로 만든 DB에 ${shards}개로 부하를 걺"
+  fi
+  grep -qF "DB의 history shard 수가 $made." "$work/refused" || { cat "$work/refused" >&2; return 1; }
+}
+
 # 두 저장소의 표가 서로의 DB에 없고 실행 기록이 제자리에 있는지
 stores_are_separate() {
   local completed
@@ -135,6 +171,7 @@ stores_are_separate() {
 }
 
 prepare
+[ -z "$shards" ] || set_shards "$shards"
 echo "기동"
 dc up -d --quiet-pull --wait --wait-timeout 300 temporal temporal-pg-backup >"$work/up" 2>&1 || { cat "$work/up" >&2; exit 1; }
 db=$(dc ps -q temporal-pg)
@@ -144,11 +181,7 @@ cpus=$(docker exec "$db" awk '$1 != "max" { print $1 / $2 }' /sys/fs/cgroup/cpu.
 echo "부하: 초당 $actions 액션, 준비 $warmup, 측정 $window"
 sample_cpu "$db" >"$result/cpu.txt" &
 sampler=$!
-docker run --name "$load" --network "${id}_app" --user 1000 --cap-drop ALL --security-opt no-new-privileges:true \
-  -v "$work/client:/load:ro" "$(image busybox)" /load/persistence load \
-  -address bot-platform-temporal-frontend:7233 -server-name temporal-frontend -tls /load \
-  -metrics http://bot-platform-temporal-frontend:9090/metrics \
-  -actions "$actions" -warmup "$warmup" -window "$window" >"$result/measurement.json" 2>"$result/load.log" ||
+run_load >"$result/measurement.json" 2>"$result/load.log" ||
   { cat "$result/load.log" >&2; exit 1; }
 kill "$sampler" 2>/dev/null || true
 sampler=''
@@ -160,7 +193,8 @@ holds=()
 [ "$(uname -s)" = Linux ] || holds+=(-hold '사내 서버가 아닌 개인 기기의 VM에서 실행함')
 [ -n "$data" ] || holds+=(-hold '운영 DB가 쓸 디스크를 --data로 주지 않음')
 {
-  "$work/report" report -measurement "$result/measurement.json" -cpu "$result/cpu.txt" -cpus "$cpus" ${holds[@]+"${holds[@]}"}
+  "$work/report" report -measurement "$result/measurement.json" -cpu "$result/cpu.txt" -cpus "$cpus" \
+    -summary "$result/summary.json" ${holds[@]+"${holds[@]}"}
   printf '\n구성: %s, 호스트 %s코어\n\n' "$(git rev-parse --short HEAD)" "$(docker info -f '{{.NCPU}}')"
   sed 's/^/- /' "$work/sizes.env"
 } >"$result/report.md"
@@ -171,5 +205,6 @@ if [ -n "$smoke" ]; then
     .executions_completed == .executions_started' "$result/measurement.json" >/dev/null ||
     fail '스모크 부하를 처리하지 못함'
   grep -qx '판정: 판정 보류' "$result/report.md" || fail '스모크가 문턱을 판정함'
+  [ -z "$shards" ] || refuses_other_shards
 fi
 echo "결과: $result"
