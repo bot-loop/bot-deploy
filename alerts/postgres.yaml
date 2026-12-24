@@ -29,10 +29,9 @@ groups:
         expr: |
           max by (cluster, instance) (cnpg_pg_replication_is_wal_receiver_up) and on (cluster, instance) pg:instance:primary == 0
           or pg:ops:wal_receiver_up
+      # 주 서버에서는 두 exporter 모두 0
       - record: pg:instance:replication_lag_seconds
-        expr: |
-          max by (cluster, instance) (cnpg_pg_replication_lag or pg_replication_lag_seconds)
-          and on (cluster, instance) pg:instance:primary == 0
+        expr: max by (cluster, instance) (cnpg_pg_replication_lag or pg_replication_lag_seconds)
       - record: pg:cluster:sync_standbys
         expr: |
           max by (cluster) (cnpg_collector_sync_replicas{value="observed"})
