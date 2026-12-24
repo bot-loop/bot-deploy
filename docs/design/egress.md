@@ -23,7 +23,7 @@ egress-<구성요소>(Envoy, 허용 목록) ──▶ 외부 호스트:443      
 | `worker` | 모델 호출, 에이전트 실행 | `api.anthropic.com` |
 | `outbox` | 결과 게시 | `slack.com`, `api.github.com` |
 | `guard` | 변경 토큰을 쥔 bot-guard 실행기 | `api.github.com` |
-| `obs` | 관측 일일 작업의 실패 알림([관측 구성](obs.md)) | `hooks.slack.com` |
+| `obs` | 관측 일일 작업의 실패 알림([관측 구성](obs.md))과 [Postgres 경보](postgres.md#알림) | `hooks.slack.com` |
 
 - `worker`와 `guard`에 같은 호스트가 있으면 렌더링이 실패함. 워커가 GitHub에 닿으면 읽은 내용을 이슈나 gist로 내보낼 수 있음
 - Slack은 WebSocket 호스트를 연결할 때 정해 줌([Socket Mode 문서](https://docs.slack.dev/apis/events-api/using-socket-mode/)). 목록은 그 문서의 예시와 [연결 문제 도움말](https://slack.com/help/articles/360001603387-Manage-Slack-connection-issues)에 나온 이름. 실제 계정으로는 확인하지 못함

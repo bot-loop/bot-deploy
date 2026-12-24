@@ -19,6 +19,7 @@
 - 저장소 루트의 `.env`(`--env`로 바꿈). 권한이 0600이 아니면 거부
 - 한 줄에 `이름=값`. 값은 `=` 뒤의 글자 그대로이고 셸로 실행하지 않음. 따옴표로 시작하는 값, 앞뒤 공백, CR, 같은 이름 두 번은 거부
 - `#`로 시작하는 줄과 빈 줄은 무시
+- 개인 맥에서 `.env`가 없으면 `local/up.sh`와 `local/kind-up.sh`가 `local/random-env.sh`의 무작위 값으로 만듦. 이전 데이터 볼륨이나 클러스터가 남아 있으면 만들지 않고 멈춤
 - 아래 이름이 하나라도 없거나 비면 이름을 모두 알리고 아무것도 만들지 않음
 
 | 이름 | Secret / 키 | 비고 |
@@ -41,7 +42,7 @@
 | `LANGFUSE_NEXTAUTH_SECRET` | `langfuse-app` / `nextauth-secret` | |
 | `LANGFUSE_PROJECT_PUBLIC_KEY` | `langfuse-app` / `project-public-key` | `pk-lf-`로 시작하는 임의 값. Collector와 일일 작업이 씀 |
 | `LANGFUSE_PROJECT_SECRET_KEY` | `langfuse-app` / `project-secret-key` | `sk-lf-`로 시작하는 임의 값 |
-| `OBS_ALERT_WEBHOOK_URL` | `langfuse-app` / `alert-webhook-url` | [일일 작업](obs.md#일일-작업)의 실패 알림을 받을 `https://` 웹훅 주소. 보내지 않으려면 `none` |
+| `OBS_ALERT_WEBHOOK_URL` | `langfuse-app` / `alert-webhook-url` | [일일 작업](obs.md#일일-작업)의 실패와 [Postgres 경보](postgres.md#알림)를 받을 Slack 웹훅의 `https://` 주소. 보내지 않으려면 `none` |
 | `LANGFUSE_REDIS_PASSWORD` | `langfuse-redis-auth` / `default` | |
 | `LANGFUSE_CLICKHOUSE_PASSWORD` | `langfuse-clickhouse` / `password` | |
 | `LANGFUSE_S3_ACCESS_KEY` | `langfuse-s3` / `accessKey` | Langfuse와 일일 작업이 씀 |

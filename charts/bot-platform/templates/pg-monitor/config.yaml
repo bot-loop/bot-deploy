@@ -1,0 +1,42 @@
+{{- /* 규칙과 알림 설정은 Compose와 같은 alerts/의 파일 */ -}}
+{{- if .Values.tags.data }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bot-platform-postgres-alerts
+  namespace: {{ .Release.Namespace }}
+data:
+  postgres.yaml: |
+    {{- .Files.Get "alerts/postgres.yaml" | required "alerts/postgres.yaml이 없음" | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus
+  namespace: {{ .Release.Namespace }}
+data:
+  prometheus.yaml: |
+    {{- include (print .Template.BasePath "/pg-monitor/_prometheus.yaml.tpl") . | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager
+  namespace: {{ .Release.Namespace }}
+data:
+  alertmanager.yaml: |
+    {{- .Files.Get "alerts/alertmanager.yaml" | required "alerts/alertmanager.yaml이 없음" | nindent 4 }}
+  alertmanager.sh: |
+    {{- include (print .Template.BasePath "/pg-monitor/_alertmanager.sh.tpl") . | nindent 4 }}
+---
+# Grafana는 이 차트에 없음. 라벨은 Grafana 차트의 사이드카가 찾는 기본값
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bot-platform-postgres-dashboard
+  namespace: {{ .Release.Namespace }}
+  labels: {grafana_dashboard: "1"}
+data:
+  postgres.json: |
+    {{- include (print .Template.BasePath "/pg-monitor/_dashboard.json.tpl") . | nindent 4 }}
+{{- end }}

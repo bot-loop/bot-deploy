@@ -1,0 +1,167 @@
+# Postgres 경보. Helm과 Compose의 Prometheus가 같은 파일을 읽음
+# 앞의 기록 규칙이 CNPG 내장 exporter, postgres_exporter, node_exporter의 이름을 pg:*로 모으고 경보는 pg:*만 봄
+# 수집 설정이 붙이는 라벨: cluster(<이름>-pg), instance(파드나 컨테이너). 임계값의 근거: docs/design/postgres.md 「모니터링과 경보」
+groups:
+  - name: bot-platform-postgres
+    rules:
+      # 지표가 통째로 사라져도 울리도록 있어야 할 클러스터를 적어 둠
+      - {record: "pg:cluster:expected", expr: vector(1), labels: {cluster: runtime-pg}}
+      - {record: "pg:cluster:expected", expr: vector(1), labels: {cluster: ontology-pg}}
+      - {record: "pg:cluster:expected", expr: vector(1), labels: {cluster: temporal-pg}}
+      - {record: "pg:cluster:expected", expr: vector(1), labels: {cluster: langfuse-pg}}
+
+      # compose/postgres/ops.sh가 파일로 남기는 지표는 쓰는 쪽이 멈춰도 옛 값이 남음. 2분 안에 쓴 것만 봄
+      - record: pg:ops:fresh
+        expr: time() - max by (cluster) (bot_platform_pg_ops_timestamp_seconds) < 120
+      # Compose의 대기 서버. 주 서버는 다른 서버에 있어 그쪽 Prometheus가 봄
+      - record: pg:ops:wal_receiver_up
+        expr: max by (cluster, instance) (bot_platform_pg_wal_receiver_up) and on (cluster) pg:ops:fresh
+      # 상대 데이터센터의 WAL 파일을 읽는 CNPG 대기 클러스터. 경보는 bot-platform-postgres-replica-alerts가 맡음
+      - record: pg:cluster:replica_mode
+        expr: max by (cluster) (cnpg_collector_replica_mode) == 1
+
+      # 쓰기를 받는 인스턴스면 1, 대기면 0. 접속하지 못하면 두 exporter 모두 값을 내지 않음
+      - record: pg:instance:primary
+        expr: |
+          max by (cluster, instance) (cnpg_pg_replication_in_recovery == bool 0)
+          or max by (cluster, instance) (pg_replication_is_replica == bool 0)
+      - record: pg:instance:wal_receiver_up
+        expr: |
+          max by (cluster, instance) (cnpg_pg_replication_is_wal_receiver_up) and on (cluster, instance) pg:instance:primary == 0
+          or pg:ops:wal_receiver_up
+      # 주 서버에서는 두 exporter 모두 0
+      - record: pg:instance:replication_lag_seconds
+        expr: max by (cluster, instance) (cnpg_pg_replication_lag or pg_replication_lag_seconds)
+      - record: pg:cluster:sync_standbys
+        expr: |
+          max by (cluster) (cnpg_collector_sync_replicas{value="observed"})
+          or max by (cluster) (bot_platform_pg_sync_standbys) and on (cluster) pg:ops:fresh
+      # 있어야 할 동기 대기 수. standbys는 대기의 수. 1이면 그 대기가 끊긴 동안 모든 쓰기가 멈춤
+      - record: pg:cluster:sync_required
+        labels: {standbys: "2"}
+        expr: max by (cluster) (cnpg_collector_sync_replicas{value="expected"})
+      - record: pg:cluster:sync_required
+        labels: {standbys: "1"}
+        expr: max by (cluster) (bot_platform_pg_sync_required) and on (cluster) pg:ops:fresh
+      - record: pg:instance:connections_ratio
+        expr: |
+          sum by (cluster, instance) (cnpg_backends_total or pg_stat_database_numbackends)
+          / max by (cluster, instance) (cnpg_pg_settings_setting{name="max_connections"} or pg_settings_max_connections)
+      # 한 번도 아카이브하지 못했으면 -1. postgres_exporter는 그때 값을 내지 않고, 대기에서는 주 서버였을 때의 값을 냄
+      - record: pg:instance:wal_archive_age_seconds
+        expr: |
+          max by (cluster, instance) (cnpg_pg_stat_archiver_seconds_since_last_archival)
+          or max by (cluster, instance) (pg_stat_archiver_last_archive_age) and on (cluster, instance) pg:instance:primary == 1
+          or max by (cluster, instance) (pg_replication_is_replica == 0) - 1
+      # 백업이 하나도 없으면 0. repo는 pgBackRest의 저장소 번호
+      - record: pg:cluster:last_backup_timestamp_seconds
+        expr: |
+          max by (cluster) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp)
+          or max by (cluster, repo) (bot_platform_pg_last_backup_timestamp_seconds) and on (cluster) pg:ops:fresh
+      - record: pg:cluster:xid_age
+        expr: max by (cluster) (cnpg_pg_database_xid_age or pg_database_wraparound_age_datfrozenxid)
+      # df와 같은 계산. 파일 시스템이 root 몫으로 남긴 칸은 쓸 수 없는 것으로 봄
+      - record: pg:volume:used_ratio
+        expr: |
+          max by (cluster, volume) (label_replace(label_replace(
+            kubelet_volume_stats_used_bytes / (kubelet_volume_stats_used_bytes + kubelet_volume_stats_available_bytes),
+            "cluster", "$1", "persistentvolumeclaim", "(.+-pg)-[0-9]+(-wal)?"),
+            "volume", "$1", "persistentvolumeclaim", "(.+)"))
+          or
+          max by (cluster, volume) (label_replace(label_replace(
+            (node_filesystem_size_bytes{mountpoint=~"/volumes/.+"} - node_filesystem_free_bytes)
+            / (node_filesystem_size_bytes - node_filesystem_free_bytes + node_filesystem_avail_bytes),
+            "cluster", "$1", "mountpoint", "/volumes/([^/]+)/.+"),
+            "volume", "$1", "mountpoint", "/volumes/[^/]+/(.+)"))
+
+      # 주 서버가 없으면 대기의 WAL 수신도 끊김. 주 서버를 볼 수 없는 Compose 대기 서버에서는 이것으로 앎
+      - alert: PostgresPrimaryMissing
+        expr: |
+          pg:cluster:expected
+          unless on (cluster) pg:instance:primary == 1
+          unless on (cluster) pg:instance:wal_receiver_up == 1
+          unless on (cluster) pg:cluster:replica_mode
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.cluster }}: 쓰기를 받는 주 서버가 1분 동안 보이지 않음"
+      - alert: PostgresSyncStandbyMissing
+        expr: pg:cluster:sync_standbys < 1 and on (cluster) pg:cluster:sync_required{standbys="2"} > 0
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.cluster }}: 동기 대기가 5분 동안 없음. 돌아올 때까지 커밋이 끝나지 않음"
+      - alert: PostgresOnlySyncStandbyMissing
+        expr: pg:cluster:sync_standbys < 1 and on (cluster) pg:cluster:sync_required{standbys="1"} > 0
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.cluster }}: 하나뿐인 동기 대기가 1분 동안 없음. 동기 복제가 켜져 있으면 쓰기가 멈춘 상태"
+      # 지연은 받은 WAL을 모두 재생했으면 연결이 끊겨도 0이라 수신 상태를 함께 봄
+      - alert: PostgresReplicationLagHigh
+        expr: |
+          (pg:instance:replication_lag_seconds > 30 or on (cluster, instance) pg:instance:wal_receiver_up == 0)
+          unless on (cluster) pg:cluster:replica_mode
+        for: 5m
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.cluster }}: 대기 {{ $labels.instance }}가 5분 넘게 30초 이상 뒤처지거나 WAL을 받지 못함"
+      - alert: PostgresConnectionsHigh
+        expr: pg:instance:connections_ratio > 0.8
+        for: 2m
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.cluster }}: {{ $labels.instance }}의 연결이 max_connections의 {{ $value | humanizePercentage }}"
+      - alert: PostgresWalArchiveStale
+        expr: pg:instance:wal_archive_age_seconds > 300
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.cluster }}: 마지막 WAL 아카이브가 5분을 넘김. 원격지 RPO 5분을 지키지 못하는 중"
+      # 승격했거나 비정상 종료 뒤 다시 뜬 CNPG 주 서버도 첫 아카이브가 성공할 때까지 -1
+      - alert: PostgresWalArchiveNeverSucceeded
+        expr: pg:instance:wal_archive_age_seconds == -1
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.cluster }}: {{ $labels.instance }}가 5분 동안 WAL을 하나도 아카이브하지 못함"
+      - alert: PostgresBaseBackupStale
+        expr: time() - (pg:cluster:last_backup_timestamp_seconds > 0) > 26 * 3600
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.cluster }}: 마지막 기본 백업이 26시간을 넘김{{ with $labels.repo }}(저장소 {{ . }}){{ end }}"
+      - alert: PostgresBaseBackupNeverSucceeded
+        expr: pg:cluster:last_backup_timestamp_seconds == 0
+        for: 1h
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.cluster }}: 기본 백업이 하나도 없음{{ with $labels.repo }}(저장소 {{ . }}){{ end }}"
+      - alert: PostgresDiskUsageHigh
+        expr: pg:volume:used_ratio > 0.8
+        for: 5m
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.cluster }}: 볼륨 {{ $labels.volume }}의 사용률 {{ $value | humanizePercentage }}"
+      - alert: PostgresDiskUsageCritical
+        expr: pg:volume:used_ratio > 0.9
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.cluster }}: 볼륨 {{ $labels.volume }}의 사용률 {{ $value | humanizePercentage }}. 가득 차면 쓰기가 멈춤"
+      - alert: PostgresTransactionIdAgeHigh
+        expr: pg:cluster:xid_age > 1e9
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.cluster }}: 트랜잭션 ID 나이 {{ $value | humanize }}. 21억에 닿기 전에 VACUUM FREEZE가 끝나야 함"
+      # 지표가 없으면 위 규칙이 울리지 않음. 대기 서버의 Compose에는 주 서버의 지표가 없는 것이 정상
+      - alert: PostgresMetricsMissing
+        expr: |
+          label_replace(pg:cluster:expected unless on (cluster) pg:instance:connections_ratio, "metric", "connections", "", "")
+          or label_replace(pg:cluster:expected unless on (cluster) pg:cluster:xid_age, "metric", "xid_age", "", "")
+          or label_replace(pg:cluster:expected unless on (cluster) pg:volume:used_ratio, "metric", "volume", "", "")
+          or label_replace(pg:cluster:expected unless on (cluster) pg:cluster:sync_required unless on (cluster) pg:ops:wal_receiver_up, "metric", "sync_standbys", "", "")
+          or label_replace(pg:cluster:expected unless on (cluster) pg:instance:wal_archive_age_seconds unless on (cluster) pg:ops:wal_receiver_up, "metric", "wal_archive", "", "")
+          or label_replace(pg:cluster:expected unless on (cluster) pg:cluster:last_backup_timestamp_seconds unless on (cluster) pg:ops:wal_receiver_up, "metric", "last_backup", "", "")
+        for: 15m
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.cluster }}: {{ $labels.metric }} 지표가 15분 동안 없음. 이 지표를 보는 경보는 울리지 않음"

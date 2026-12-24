@@ -1,0 +1,32 @@
+# 알림의 묶음과 받는 곳. Helm과 Compose의 Alertmanager가 같은 파일을 읽음
+# 웹훅 주소가 none이면 시작 명령이 맨 위 receiver를 none으로 바꿈
+route:
+  receiver: slack
+  group_by: [alertname, cluster]
+  group_wait: 10s
+  group_interval: 5m
+  repeat_interval: 24h
+  routes:
+    - matchers: [severity="page"]
+      repeat_interval: 1h
+
+inhibit_rules:
+  - source_matchers: [alertname="PostgresDiskUsageCritical"]
+    target_matchers: [alertname="PostgresDiskUsageHigh"]
+    equal: [cluster, volume]
+  # Postgres가 멈추면 지표도 없음
+  - source_matchers: [alertname="PostgresPrimaryMissing"]
+    target_matchers: [alertname="PostgresMetricsMissing"]
+    equal: [cluster]
+
+receivers:
+  - name: slack
+    slack_configs:
+      - api_url_file: /run/secrets/alert-webhook-url
+        http_config: {proxy_url: "http://egress-obs:3128"}
+        send_resolved: true
+        title: '[{{ if ne .Status "firing" }}해소{{ else if eq .CommonLabels.severity "page" }}호출{{ else }}티켓{{ end }}] {{ .GroupLabels.alertname }} {{ .GroupLabels.cluster }}'
+        title_link: ""
+        text: '{{ range .Alerts }}{{ .Annotations.summary }}{{ "\n" }}{{ end }}'
+        fallback: '{{ .GroupLabels.alertname }} {{ .GroupLabels.cluster }}'
+  - name: none
