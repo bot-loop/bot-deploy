@@ -299,10 +299,11 @@ reuses_prepared_statements() {
 }
 
 # overload <역할>...: 역할마다 클라이언트 20개가 0.1초짜리 트랜잭션을 5번씩 보냄. 하나라도 실패하면 1
+# -M prepared는 쓰지 않음. 준비 요청이 스레드를 막아 연결을 쥔 클라이언트가 같은 스레드에 있으면 서로 기다림
 overload() {
   local role pids=() pid bad=0
   for role in "$@"; do
-    pooled "$role" rw pgbench -n -M prepared -c 20 -j 2 -t 5 -f /dev/stdin <<<"$slow" >"$tmp/load.$role" 2>&1 &
+    pooled "$role" rw pgbench -n -c 20 -j 2 -t 5 -f /dev/stdin <<<"$slow" >"$tmp/load.$role" 2>&1 &
     pids+=("$!")
   done
   for pid in "${pids[@]}"; do wait "$pid" || bad=1; done
