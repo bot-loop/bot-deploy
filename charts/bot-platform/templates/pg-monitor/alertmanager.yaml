@@ -1,0 +1,75 @@
+{{- /* 바깥으로 나가는 길은 egress-obs 프록시. 라벨 bot-platform/egress가 엶 */ -}}
+{{- if .Values.tags.data }}
+{{- $base := print .Template.BasePath "/pg-monitor" }}
+{{- $labels := dict "app.kubernetes.io/name" "alertmanager" "app.kubernetes.io/instance" .Release.Name }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector: {{- toYaml $labels | nindent 4 }}
+  ports:
+    - {name: http, port: 9093, targetPort: http}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: alertmanager
+  namespace: {{ .Release.Namespace }}
+spec:
+  serviceName: alertmanager
+  replicas: 1
+  selector:
+    matchLabels: {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $labels | nindent 8 }}
+        bot-platform/egress: obs
+      annotations:
+        checksum/config: {{ print (.Files.Get "alerts/alertmanager.yaml") (include (print $base "/_alertmanager.sh.tpl") .) | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: alertmanager
+          image: {{ include "bot-platform.image" .Values.monitoring.alertmanager.image }}
+          command: [sh, /etc/alertmanager/alertmanager.sh]
+          ports:
+            - {name: http, containerPort: 9093}
+          readinessProbe:
+            httpGet: {path: /-/ready, port: http}
+          livenessProbe:
+            httpGet: {path: /-/healthy, port: http}
+          resources: {{- toYaml .Values.monitoring.alertmanager.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/alertmanager, readOnly: true}
+            - {name: webhook, mountPath: /run/secrets/alert-webhook-url, subPath: alert-webhook-url, readOnly: true}
+            - {name: data, mountPath: /alertmanager}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: alertmanager}
+        - name: webhook
+          secret:
+            secretName: langfuse-app
+            items: [{key: alert-webhook-url, path: alert-webhook-url}]
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 1Gi}}
+{{- end }}

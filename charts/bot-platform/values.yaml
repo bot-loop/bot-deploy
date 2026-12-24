@@ -144,6 +144,29 @@ postgres:
           - ontology_sync_ops_board
           - ontology_sync_slack
 
+# Postgres 지표 수집과 경보(docs/design/postgres.md 「모니터링과 경보」)
+monitoring:
+  prometheus:
+    image:
+      repository: docker.io/prom/prometheus
+      tag: "v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c"
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        memory: 512Mi
+  alertmanager:
+    image:
+      repository: docker.io/prom/alertmanager
+      tag: "v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36"
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 128Mi
+
 # 스키마 마이그레이션 Job(docs/design/tasks/dp-migrate.md). 서비스 이미지는 하위 차트의 <서비스>.image를 읽음
 migrate:
   # 첫 발행 전이라 비어 있음. services가 있으면 렌더링이 실패함

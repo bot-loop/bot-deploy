@@ -3,6 +3,7 @@ name: bot-platform
 
 include:
   - postgres.yaml
+  - pg-exporter.yaml
   - data.yaml
   - obs.yaml
   - pgbouncer.yaml
@@ -22,6 +23,8 @@ x-internal: &internal
 networks:
   data: *internal
   app: *internal
+  # 지표 수집과 알림. 다른 서비스는 붙지 않음
+  monitor: *internal
   edge: {}
   # backup-relay가 원격 백업 저장소로 나가는 길
   backup: {}

@@ -135,6 +135,14 @@ images:
     repository: docker.io/envoyproxy/envoy
     tag: "v1.40.2"
     digest: sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
+  - name: prometheus
+    repository: docker.io/prom/prometheus
+    tag: "v3.17.0"
+    digest: sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+  - name: alertmanager
+    repository: docker.io/prom/alertmanager
+    tag: "v0.35.1"
+    digest: sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
 # Compose에만 나오는 이미지. images는 Helm 렌더링 결과와 같아야 해서 나눔(tests/schema.sh)
 composeImages:
   - name: pgbackrest
@@ -145,3 +153,11 @@ composeImages:
     repository: docker.io/library/haproxy
     tag: "3.4.10"
     digest: sha256:83dffabaa2d52b0df01eb1c5bfb1e09e0264091324a9cdcc05bc2ea732b9d4ee
+  - name: postgres-exporter
+    repository: docker.io/prometheuscommunity/postgres-exporter
+    tag: "v0.21.1"
+    digest: sha256:3b8e05a84282cd1199ad2fb6c66f362738bf4c68c1547d8f4226a34a7dd6d8d7
+  - name: node-exporter
+    repository: docker.io/prom/node-exporter
+    tag: "v1.13.1"
+    digest: sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe

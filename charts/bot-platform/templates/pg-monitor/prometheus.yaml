@@ -1,0 +1,80 @@
+{{- /* 결정과 이유: docs/design/postgres.md 「모니터링과 경보」 */ -}}
+{{- if .Values.tags.data }}
+{{- $base := print .Template.BasePath "/pg-monitor" }}
+{{- $labels := dict "app.kubernetes.io/name" "prometheus" "app.kubernetes.io/instance" .Release.Name }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector: {{- toYaml $labels | nindent 4 }}
+  ports:
+    - {name: http, port: 9090, targetPort: http}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: prometheus
+  namespace: {{ .Release.Namespace }}
+spec:
+  serviceName: prometheus
+  replicas: 1
+  selector:
+    matchLabels: {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- toYaml $labels | nindent 8 }}
+      annotations:
+        checksum/config: {{ print (include (print $base "/_prometheus.yaml.tpl") .) (.Files.Get "alerts/postgres.yaml") (include (print .Template.BasePath "/pg-replica/metrics.yaml") .) | sha256sum }}
+    spec:
+      serviceAccountName: prometheus
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: prometheus
+          image: {{ include "bot-platform.image" .Values.monitoring.prometheus.image }}
+          args:
+            - --config.file=/etc/prometheus/prometheus.yaml
+            - --storage.tsdb.path=/prometheus
+          ports:
+            - {name: http, containerPort: 9090}
+          # 기록이 쌓인 뒤에는 WAL을 다시 읽느라 뜨는 데 몇 분 걸릴 수 있음
+          startupProbe:
+            httpGet: {path: /-/ready, port: http}
+            periodSeconds: 5
+            failureThreshold: 180
+          readinessProbe:
+            httpGet: {path: /-/ready, port: http}
+          livenessProbe:
+            httpGet: {path: /-/healthy, port: http}
+          resources: {{- toYaml .Values.monitoring.prometheus.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/prometheus/prometheus.yaml, subPath: prometheus.yaml, readOnly: true}
+            - {name: rules, mountPath: /etc/prometheus/rules, readOnly: true}
+            - {name: data, mountPath: /prometheus}
+      volumes:
+        - name: config
+          configMap: {name: prometheus}
+        - name: rules
+          projected:
+            sources:
+              - configMap: {name: bot-platform-postgres-alerts}
+              # 대기 데이터센터에만 있음(templates/pg-replica/metrics.yaml)
+              - configMap: {name: bot-platform-postgres-replica-alerts, optional: true}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 10Gi}}
+{{- end }}

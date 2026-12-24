@@ -38,7 +38,7 @@
 
 ## 만료 경보
 
-- 쿠버네티스: ConfigMap `bot-platform-tls-alerts`의 `tls.rules.yaml`. cert-manager 지표로 만료 14일 미만이 1시간 이어지면 경보. 이 차트에는 Prometheus가 없어 지표 수집 쪽이 규칙 파일과 cert-manager 지표를 읽어야 동작
+- 쿠버네티스: ConfigMap `bot-platform-tls-alerts`의 `tls.rules.yaml`. cert-manager 지표로 만료 14일 미만이 1시간 이어지면 경보. 차트의 Prometheus([Postgres 모니터링](postgres.md#모니터링과-경보))는 Postgres 지표만 모음. 이 규칙은 cert-manager 지표를 모으는 쪽이 읽어야 동작
 - Compose: `compose/tls/certs.sh check <디렉터리>`가 14일 안 만료, SAN, CA, 키 짝이 어긋나면 종료 코드 1. 주기 실행과 알림 연결은 Compose 구성(#14)에서
 
 ## Compose 발급

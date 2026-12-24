@@ -10,11 +10,12 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 |---|---|---|
 | `charts/bot-platform/` | 우산 Helm 차트, `values.schema.json`. 운영자와 데이터 구성요소([계약](docs/design/tasks/dp-umbrella.md)) | 일부 있음 |
 | `versions.yaml` | 차트·이미지·Postgres·Temporal 버전 고정 표 | 있음 |
+| `alerts/` | Postgres 경보 규칙과 테스트, Alertmanager 설정. Helm과 Compose가 같이 읽음([모니터링과 경보](docs/design/postgres.md#모니터링과-경보)) | 있음 |
 | `charts/cert-manager-values.yaml` | 먼저 설치하는 cert-manager의 고정값 | 있음 |
 | `compose/tls/` | cert-manager `ClusterIssuer`와 Compose용 인증서 발급·검사([TLS 인증서](docs/design/tls.md)) | 있음 |
 | `compose/proxy/` | Compose 프록시의 인증서 발급·검사([웹훅 인바운드](docs/design/ingress.md)) | 있음 |
 | `tools/images.sh` | `versions.yaml`에서 뽑은 이미지 목록 | 있음 |
-| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `compose-pg.sh`(Compose Postgres의 백업·승격·복구, docker 필요), `obs.sh`(관측 설정과 일일 작업), `obs-collector.sh`(Collector가 개인정보를 자리마다 가리는지, docker 필요), `obs-live.sh`(관측 구성요소 실제 기동), `cnpg-failover.sh`(Postgres 클러스터 렌더링, kind 장애 조치), `cnpg-pitr.sh`(CNPG 백업 렌더링, kind 시점 복구와 아카이브 경보), `cnpg-upgrade.sh`(업그레이드 스크립트의 중단 조건과 대조, kind 마이너·메이저 리허설), `cnpg-replica.sh`(원격지 replica cluster 렌더링, kind 둘의 데이터센터 전환), `pg-security.sh`(Postgres 접속 TLS와 감사 로그, kind와 Compose), `migrate.sh`·`migrate-kind.sh`(마이그레이션 도구와 실패했을 때의 배포), `pool.sh`(연결 풀 렌더링과 Compose 대조, 상한을 넘은 요청의 대기, 풀을 거친 장애 조치, docker와 kind 필요), `roles.sh`(서비스 역할마다 되는 동작과 거부되는 동작, TLS 검증, 비상 접속, docker 필요), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `egress.sh`(아웃바운드 허용 목록, 프록시와 정책을 띄운 접속 확인), `egress-components.sh`(차트를 kind에 설치해 정책 아래에서 구성요소 기동 확인), `kind-smoke.sh`(kind 스모크의 실패 처리), `local.sh`(맥 기동·정리·점검 스크립트의 거부 조건과 순서. 컨테이너는 띄우지 않음), `ingress.sh`(웹훅 프록시의 경로·발신 IP·크기·속도 제한, docker와 kind 필요), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
+| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `compose-pg.sh`(Compose Postgres의 백업·승격·복구, docker 필요), `pg-monitor.sh`(Postgres 경보 규칙, 수집 설정 대조, 웹훅까지 가는 알림, docker 필요), `obs.sh`(관측 설정과 일일 작업), `obs-collector.sh`(Collector가 개인정보를 자리마다 가리는지, docker 필요), `obs-live.sh`(관측 구성요소 실제 기동), `cnpg-failover.sh`(Postgres 클러스터 렌더링, kind 장애 조치), `cnpg-pitr.sh`(CNPG 백업 렌더링, kind 시점 복구와 아카이브 경보), `cnpg-upgrade.sh`(업그레이드 스크립트의 중단 조건과 대조, kind 마이너·메이저 리허설), `cnpg-replica.sh`(원격지 replica cluster 렌더링, kind 둘의 데이터센터 전환), `pg-security.sh`(Postgres 접속 TLS와 감사 로그, kind와 Compose), `migrate.sh`·`migrate-kind.sh`(마이그레이션 도구와 실패했을 때의 배포), `pool.sh`(연결 풀 렌더링과 Compose 대조, 상한을 넘은 요청의 대기, 풀을 거친 장애 조치, docker와 kind 필요), `roles.sh`(서비스 역할마다 되는 동작과 거부되는 동작, TLS 검증, 비상 접속, docker 필요), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `egress.sh`(아웃바운드 허용 목록, 프록시와 정책을 띄운 접속 확인), `egress-components.sh`(차트를 kind에 설치해 정책 아래에서 구성요소 기동 확인), `kind-smoke.sh`(kind 스모크의 실패 처리), `local.sh`(맥 기동·정리·점검 스크립트의 거부 조건과 순서. 컨테이너는 띄우지 않음), `ingress.sh`(웹훅 프록시의 경로·발신 IP·크기·속도 제한, docker와 kind 필요), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
 | `ci/kind/smoke.sh` | `values-local.yaml`을 kind에 설치하는 스모크. 서비스를 거치는 확인은 bot-loop/bot-runtime#30에서 더함 | 일부 있음 |
 | `values-company.yaml`, `values-local.yaml` | 두 대상에서 다른 Helm 값([계약](docs/design/tasks/dp-values.md)) | 있음 |
 | `ci/compose/` | `env/local.env` 전체 구성의 기동 스모크([계약](docs/design/tasks/dp-compose.md#기동-스모크)). 판정 함수의 테스트는 `tests/compose-smoke.sh`(docker 필요) | 있음 |
@@ -97,6 +98,7 @@ go run ./tools/values-diff
 go test ./tools/deploy-consistency/...   # docker compose도 필요. 컨테이너는 띄우지 않음
 go run ./tools/deploy-consistency
 tests/argocd.sh
+tests/pg-monitor.sh static               # promtool, amtool이 없으면 docker 필요
 tests/obs.sh                             # docker compose와 node도 필요. 컨테이너는 띄우지 않음
 tests/obs-collector.sh                   # docker 필요
 ```
