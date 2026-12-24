@@ -216,6 +216,12 @@ A는 CNPG `Pooler`(`charts/bot-platform/templates/pooler/`), B와 C는 같은 �
 - 읽기 풀의 값은 주 서버보다 늦을 수 있음. 방금 쓴 값을 바로 읽어야 하면 쓰기 풀을 씀
 - 대기 데이터센터의 풀은 파드 0개. 승격하면 값 파일의 개수로 돌아옴
 
+### 비밀번호 확인
+
+- 풀은 역할 `cnpg_pooler_pgbouncer`로 `postgres` DB의 함수 `public.user_search`를 불러 접속한 역할의 비밀번호 해시를 읽음. C는 이 대신 비밀값으로 만든 사용자 목록을 씀
+- CNPG가 역할, 함수, 인증서를 만드는 자동 통합은 쓰지 않음. 자동 통합은 클라이언트 CA의 키가 필요하고, 다른 곳에서 발급한 인증서를 `<클러스터>-pooler` Secret에 넣으면 CNPG가 역할을 만들지 않음(1.31.0, kind에서 `role "cnpg_pooler_pgbouncer" does not exist`)
+- 역할과 함수는 클러스터를 처음 만들 때 `postInitSQL`이 만듦. 이미 있는 클러스터에는 적용되지 않으므로 `templates/pooler/_helpers.tpl`의 구문을 주 서버의 `postgres` DB에서 superuser로 한 번 실행
+
 ### 풀 크기
 
 | 풀 | 서버 연결 상한(파드 합계) | 사내 파드 2개일 때 파드당 | 역할 하나의 몫 |
@@ -280,10 +286,10 @@ A는 CNPG `Pooler`(`charts/bot-platform/templates/pooler/`), B와 C는 같은 �
 |---|---|---|
 | `serverTLSSecret`, `serverCASecret` | `<클러스터>-pg-server-tls` | `tls.clusterIssuer` |
 | `replicationTLSSecret`, `clientCASecret` | `<클러스터>-pg-replication-tls`(CN `streaming_replica`) | 클러스터마다 따로 둔 `<클러스터>-pg-client-ca` |
-| `Pooler`의 접속 인증서(이름은 CNPG가 정함) | `runtime-pg-pooler`, `ontology-pg-pooler`(CN `cnpg_pooler_pgbouncer`) | 같은 `<클러스터>-pg-client-ca` |
+| `Pooler`의 `serverTLSSecret` | `runtime-pg-pooler`, `ontology-pg-pooler`(CN `cnpg_pooler_pgbouncer`) | 같은 `<클러스터>-pg-client-ca` |
 
 - 복제용 CA를 플랫폼 CA와 나눔. Postgres는 `clientCASecret`의 CA가 서명한 CN만 보고 복제를 허용하므로, 플랫폼 CA를 넣으면 다른 용도로 발급한 `CN=streaming_replica` 인증서로 데이터 전체를 복제할 수 있음
-- CA 키는 `<클러스터>-pg-client-ca`에만 있고 `Cluster`는 이 Secret을 읽지 않음. 그래서 CNPG가 클라이언트 인증서를 대신 발급하는 기능(`kubectl cnpg certificate`, `DatabaseRole`의 `clientCertificate`, `Pooler`의 자동 인증서)은 쓸 수 없음. `Pooler`의 인증서는 `templates/pooler/certificates.yaml`이 이 CA의 `Issuer`로 발급. 이 Secret이 없으면 CNPG가 CA 키를 찾다가 실패하고 `Cluster` 조정까지 멈추므로 운영자 단계에서 먼저 발급
+- CA 키는 `<클러스터>-pg-client-ca`에만 있고 `Cluster`는 이 Secret을 읽지 않음. 그래서 CNPG가 클라이언트 인증서를 대신 발급하는 기능(`kubectl cnpg certificate`, `DatabaseRole`의 `clientCertificate`, `Pooler`의 자동 인증서)은 쓸 수 없음. `Pooler`의 인증서는 `templates/pooler/certificates.yaml`이 이 CA의 `Issuer`로 발급
 - CA는 5년, 갱신해도 키가 같아 옛 CA로 발급한 복제 인증서가 그대로 통함. CA 키를 바꾸려면 `<클러스터>-pg-client-ca` Secret을 지우고 복제 인증서를 다시 발급. 그동안 복제가 끊길 수 있음
 - CNPG는 사용자 규칙 뒤에 `host all all all scram-sha-256`을 붙임. `pg_hba`의 마지막 `host all all all reject`가 없으면 평문 접속이 통과
 - Langfuse(Prisma)는 TLS로 접속하지만 서버 인증서를 검증하지 않음(기본값 `sslmode=prefer`)

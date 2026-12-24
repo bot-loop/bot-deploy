@@ -28,6 +28,10 @@ spec:
     # 풀의 접속 이름이 든 인증서. 비우면 Cluster의 인증서라 verify-full이 실패함
     clientTLSSecret:
       name: pgbouncer-tls
+    # CA 키를 CNPG에 주지 않아 자동 통합을 쓸 수 없음. 인증서는 certificates.yaml, 역할과 함수는 _helpers.tpl
+    serverTLSSecret:
+      name: {{ $key }}-pg-pooler
+    authQuery: SELECT usename, passwd FROM public.user_search($1)
     # DB 소유자는 마이그레이션만 쓰고 풀을 거치지 않음
     pg_hba:
       - host all {{ $key }} 0.0.0.0/0 reject

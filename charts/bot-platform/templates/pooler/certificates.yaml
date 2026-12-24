@@ -1,5 +1,4 @@
 # PgBouncer가 비밀번호 조회용 역할로 Postgres에 접속할 때 쓰는 인증서. 이유: docs/design/postgres.md 「CloudNativePG의 인증서와 접속 규칙」
-# 이름은 CNPG가 정한 것. 이 Secret이 없으면 CNPG가 CA 키를 찾다가 실패하고 Cluster 조정까지 멈춤
 {{- if .Values.tags.operators }}
 {{- range $key, $_ := .Values.postgres.pooler.serverConnections }}
 ---

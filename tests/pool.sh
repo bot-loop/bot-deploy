@@ -200,7 +200,7 @@ def certificate_covers_every_pool():
 
 
 def pooler_has_its_client_certificate():
-    """Secret 이름, CN, CA가 어긋나면 CNPG가 CA 키로 새로 발급하려다 실패하고 Cluster 조정까지 멈춤"""
+    """자동 통합을 쓰지 않으므로 인증서, 역할, 함수 가운데 하나라도 없으면 풀이 모든 로그인을 거부함"""
     for target, args in TARGETS.items():
         docs = DOCS[target]
         certificates = {d["spec"]["secretName"]: d["spec"] for d in docs if d["kind"] == "Certificate"}
@@ -208,10 +208,17 @@ def pooler_has_its_client_certificate():
         for name, spec in poolers(docs).items():
             cluster = spec["cluster"]["name"]
             ca = named(docs, "Cluster")[cluster]["spec"]["certificates"]["clientCASecret"]
-            got = certificates[f"{cluster}-pooler"]
+            secret = spec["pgbouncer"]["serverTLSSecret"]["name"]
+            got = certificates[secret]
             same((got["commonName"], got["usages"], got["issuerRef"]),
                  ("cnpg_pooler_pgbouncer", ["client auth"], certificates[ca]["issuerRef"]), f"{target} {name}")
-            check(f"{cluster}-pooler" in first_stage, f"{target} {name}: 인증서가 Cluster보다 먼저 만들어지지 않음")
+            check(secret in first_stage, f"{target} {name}: 인증서가 Cluster보다 먼저 만들어지지 않음")
+            same(spec["pgbouncer"]["authQuery"], "SELECT usename, passwd FROM public.user_search($1)", f"{target} {name}")
+        for cluster, d in named(docs, "Cluster").items():
+            sql = " ".join(d["spec"]["bootstrap"]["initdb"]["postInitSQL"])
+            pooled = cluster in {spec["cluster"]["name"] for spec in poolers(docs).values()}
+            same("CREATE ROLE cnpg_pooler_pgbouncer" in sql and "CREATE FUNCTION public.user_search" in sql, pooled,
+                 f"{target} {cluster}의 비밀번호 조회용 역할과 함수")
 
 
 def owner_cannot_use_the_pool():
@@ -465,9 +472,9 @@ kind_starts() {
   { echo 'SET ROLE ontology;' && cat sql/roles/ontology.sql; } |
     k exec -i "$(status currentPrimary)" -c postgres -- psql -XAtq -v ON_ERROR_STOP=1 -d ontology -f - &&
     admin "$load_tables" && start_client &&
-    wait_until 120 "풀을 거친 첫 접속" pools_answer
+    # 역할의 비밀번호와 권한이 대기까지 복제될 때까지
+    wait_until 60 "풀을 거친 첫 접속" pools_answer
 }
-# 비밀번호 조회용 역할은 풀의 파드가 준비된 뒤에 생길 수 있음
 pools_answer() {
   pooled ontology_api rw psql -XAtq -c 'SELECT 1' >/dev/null 2>&1 && pooled ontology_api ro psql -XAtq -c 'SELECT 1' >/dev/null 2>&1
 }
