@@ -85,3 +85,15 @@ k logs deployment/bot-platform-obs-daily | grep -F 'ok 개인정보 가림' || d
 echo "ok Collector로 보낸 trace가 ClickHouse에 저장됨"
 k exec deployment/bot-platform-temporal-admintools -- temporal operator cluster health || die "admintools → frontend"
 echo "ok admintools가 frontend에 닿음"
+query() { k exec statefulset/prometheus -- promtool query instant http://127.0.0.1:9090 "$1" 2>/dev/null; }
+# 인스턴스는 runtime-pg 셋과 나머지 클러스터 하나씩
+collected() { [ -n "$(query 'count(pg:instance:primary) == 6 and count(pg:instance:primary == 1) == 4')" ]; }
+for _ in $(seq 36); do collected && break; sleep 5; done
+collected || { query 'up'; query 'pg:instance:primary'; die "Prometheus → Postgres의 지표"; }
+# kind의 kubelet은 스스로 서명한 인증서라 수집은 안 됨. 인증서 오류까지 갔으면 경로는 열려 있음
+targets=$(k exec statefulset/prometheus -- wget -q -O - 'http://127.0.0.1:9090/api/v1/targets?scrapePool=kubelet')
+[ "$(yq -p=json '[.data.activeTargets[] | select(.lastError | contains("x509"))] | length' <<<"$targets")" = 4 ] ||
+  { echo "$targets"; die "Prometheus → 노드 넷의 kubelet"; }
+k exec statefulset/prometheus -- wget -q -O /dev/null http://alertmanager:9093/-/ready || die "Prometheus → Alertmanager"
+k exec statefulset/alertmanager -- wget -S -O /dev/null http://egress-obs:3128/ 2>&1 | grep -q 'HTTP/1' || die "Alertmanager → egress-obs"
+echo "ok Prometheus가 Postgres 지표를 모으고 Alertmanager가 프록시에 닿음"
