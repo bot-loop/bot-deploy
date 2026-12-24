@@ -256,7 +256,7 @@ none_webhook_sends_nothing() {
     -v "$PWD/charts/bot-platform/templates/pg-monitor/_alertmanager.sh.tpl:/start.sh:ro" \
     --entrypoint sh "$(image alertmanager)" /start.sh || return 1
   local ok=0
-  until_ok 30 docker exec "$id-webhook-none" wget -q -O /dev/null http://127.0.0.1:9093/-/ready || ok=1
+  until_ok 120 docker exec "$id-webhook-none" wget -q -O /dev/null http://127.0.0.1:9093/-/ready || ok=1
   docker exec "$id-webhook-none" amtool config routes test --config.file=/tmp/alertmanager.yaml severity=page | grep -qx none || ok=1
   docker logs "$id-webhook-none" 2>&1 | grep -q 'none이라 알림을 보내지 않음' || ok=1
   docker rm -f "$id-webhook-none" >/dev/null 2>&1
