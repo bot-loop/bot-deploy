@@ -22,6 +22,8 @@ components:
   postgres-snapshot-cleanup: {app.kubernetes.io/name: postgres-snapshot-cleanup, app.kubernetes.io/instance: {{ $instance }}}
   temporal: {app.kubernetes.io/name: temporal, app.kubernetes.io/instance: {{ $instance }}}
   temporal-frontend: {app.kubernetes.io/name: temporal, app.kubernetes.io/instance: {{ $instance }}, app.kubernetes.io/component: frontend}
+  # SDK 지표를 내는 워커. 라벨은 서비스 차트가 붙임(docs/design/temporal.md 「워커가 맞출 것」)
+  temporal-sdk: {bot-platform/metrics: temporal-sdk}
   langfuse: {app.kubernetes.io/name: langfuse, app.kubernetes.io/instance: {{ $instance }}}
   otel-collector: {app.kubernetes.io/name: otel-collector, app.kubernetes.io/instance: {{ $instance }}}
   obs-daily: {app.kubernetes.io/name: obs-daily, app.kubernetes.io/instance: {{ $instance }}}
@@ -55,6 +57,8 @@ paths:
   {{- end }}
   - {from: cnpg-operator, to: barman-plugin, ports: [9090]}
   - {from: prometheus, to: alertmanager, ports: [9093]}
+  - {from: prometheus, to: temporal, ports: [9090]}
+  - {from: prometheus, to: temporal-sdk, ports: [9090]}
   - {from: temporal, to: temporal-pg, ports: [5432]}
   - {from: temporal, to: temporal-frontend, ports: [7233, 7243]}
   - {from: temporal, to: temporal, ports: [6933, 6934, 6935, 6939, 7234, 7235, 7239]}
