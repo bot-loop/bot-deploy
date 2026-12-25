@@ -5,7 +5,7 @@
 ## PostgresDiskUsageCritical
 
 - 조건: 볼륨 사용률이 90%를 1분 넘게 넘음. 알림의 `volume`이 `-wal`(C는 `wal`)로 끝나면 WAL 볼륨, 아니면 데이터 볼륨. `cluster`가 `postgres-backup`이면 C의 백업 저장소
-- 80%의 `PostgresDiskUsageHigh`(티켓)도 같은 절차. 급하지 않을 뿐임
+- 80%의 `PostgresDiskUsageHigh`와 30일 안에 찬다고 예측한 `PostgresVolumeFullWithin30Days`(둘 다 티켓)도 같은 절차. 값을 정할 때는 [용량 산정](../../design/postgres.md#용량)도 확인
 - `pg_wal`의 파일을 손으로 지우면 안 됨. Postgres가 다시 뜨지 못할 수 있음
 
 ### 1. 무엇이 찼는지

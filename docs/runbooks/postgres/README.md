@@ -26,7 +26,7 @@
 |---|---|---|
 | `PostgresReplicationLagHigh`, 복제 슬롯이 WAL을 붙잡음 | [복제 지연](replication-lag.md) | A, C(2대) |
 | `PostgresConnectionsHigh`, `remaining connection slots are reserved` | [연결 고갈](connections-exhausted.md) | A, C |
-| `PostgresDiskUsageHigh` | [디스크 가득 참](disk-full.md) | A, C |
+| `PostgresDiskUsageHigh`, `PostgresVolumeFullWithin30Days` | [디스크 가득 참](disk-full.md) | A, C |
 | `PostgresRestoreCheckFailed`, `PostgresRestoreCheckStale` | [복구 리허설 실패](restore-check-failed.md) | A, C |
 | `CertificateExpiresWithin14Days`, TLS 접속 실패 | [인증서 만료](certificate-expiry.md) | A, C |
 | `failed calling webhook "mcluster.cnpg.io"`, 조정이 멈춤 | [운영자 장애](operator-down.md) | A |
