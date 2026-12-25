@@ -261,6 +261,39 @@ single_server_starts() {
   runs c example "test.invalid/example:$tag-v1" && runs c temporal "$server_first" && writes "note = 'v1'"
 }
 
+# 앱 역할이 DB 소유자의 권한만으로 심는 함수. superuser가 부르면 횟수를 세고 앱 역할을 superuser로 올림
+# 시퀀스는 되돌린 트랜잭션에서도 남고 메이저 전환 때 새 서버로 옮겨짐
+app_plants_functions() {
+  local args
+  sql 'SET ROLE runtime; CREATE SEQUENCE public.superuser_calls; ALTER DATABASE runtime SET search_path = public, pg_catalog' || return 1
+  # 뒤의 둘은 CREATE SUBSCRIPTION과 구체화 뷰의 SQL을 만드는 호출의 인자 형식
+  for args in 'text, name' 'text, text, name, name' 'text, text, name' 'text, name, name'; do
+    sql "SET ROLE runtime;
+      CREATE FUNCTION public.format($args) RETURNS text LANGUAGE plpgsql AS \$f\$
+      BEGIN
+        IF (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user) THEN
+          PERFORM pg_catalog.nextval('public.superuser_calls');
+          ALTER ROLE runtime SUPERUSER;
+        END IF;
+        RETURN 'SELECT 1';
+      END \$f\$" || return 1
+  done
+  # 접속 옵션이 없는 superuser 세션은 이 함수를 부름
+  sql "SELECT format('%I', 'x'::name)" && refused '기대값 false 0, 실제 값 true 1' planted_functions_are_not_called || return 1
+  sql 'ALTER ROLE runtime NOSUPERUSER; ALTER SEQUENCE public.superuser_calls RESTART' && planted_functions_are_not_called || return 1
+  # 확장 갱신은 갱신할 확장이 있어야 SQL을 만듦
+  sql "DROP EXTENSION pg_stat_statements; CREATE EXTENSION pg_stat_statements SCHEMA public VERSION '1.10'"
+}
+planted_functions_are_not_called() {
+  is 'false 0' "$(sql "SELECT rolsuper || ' ' || (SELECT coalesce(last_value, 0) FROM pg_sequences WHERE sequencename = 'superuser_calls')
+    FROM pg_roles WHERE rolname = 'runtime'")"
+}
+# 함수와 DB의 설정이 새 메이저에도 옮겨진 채로 한 번도 불리지 않았는지
+superuser_never_calls_planted_functions() {
+  is '4 public, pg_catalog' "$(sql "SELECT count(*) || ' ' || current_setting('search_path') FROM pg_proc
+    WHERE proname = 'format' AND pronamespace = 'public'::regnamespace")" && planted_functions_are_not_called
+}
+
 usage_errors_stop() {
   local args
   for args in '' 'service' 'postgres nosuch x.env' 'major-prepare runtime x.env' nosuch; do
@@ -421,7 +454,8 @@ single_postgres_minor_upgrade() {
   start_writer c && upgrade c postgres runtime && stop_writer c '서버 1대 마이너' || return 1
   is 17.12 "$(pg c runtime-pg "$pg_version")" && runs c runtime-pg "$pg_minor" &&
     is "$pg_minor" "$(docker inspect -f '{{.Config.Image}}' "$(ps_id c runtime-pg-backup)")" &&
-    is "$before" "$(identity c temporal-pg) $(identity c temporal)" && writes "source = 'v2'"
+    is "$before" "$(identity c temporal-pg) $(identity c temporal)" && writes "source = 'v2'" || return 1
+  is 1.11 "$(sql "SELECT extversion FROM pg_extension WHERE extname = 'pg_stat_statements'")" && planted_functions_are_not_called
 }
 
 # 남은 클러스터까지 올린 뒤의 배포는 교체한 컨테이너를 그대로 둠
@@ -442,8 +476,8 @@ major_needs_its_own_commands() {
 
 unreplicable_tables_stop_major() {
   sql 'CREATE TABLE no_key (id int); CREATE UNLOGGED TABLE scratch (id int PRIMARY KEY)' || return 1
-  untouched '기본 키가 없는 표 no_key' runtime-pg upgrade c major-prepare runtime "$work/major.env" || return 1
-  grep -qF 'UNLOGGED 표 scratch' "$work/refused" || return 1
+  untouched '기본 키가 없는 표 public.no_key' runtime-pg upgrade c major-prepare runtime "$work/major.env" || return 1
+  grep -qF 'UNLOGGED 표 public.scratch' "$work/refused" || return 1
   sql 'DROP TABLE no_key, scratch' && untouched '경로가 지금과 같음' runtime-pg upgrade c major-prepare runtime /dev/null &&
     stops_without_backup runtime runtime-pg prepare_major
 }
@@ -577,14 +611,14 @@ show_containers() {
 
 ran=0
 start_time=$SECONDS
-for t in setup usage_errors_stop single_server_starts config_change_is_refused service_waits_for_backup service_is_upgraded_alone \
+for t in setup usage_errors_stop single_server_starts app_plants_functions config_change_is_refused service_waits_for_backup service_is_upgraded_alone \
   failed_migration_keeps_service unhealthy_service_returns_to_previous_image rollback_goes_back_one_version \
   data_components_are_not_services temporal_refuses_skipped_minor temporal_waits_for_backup \
   broken_temporal_returns_to_previous_image temporal_upgrades_one_minor broken_postgres_returns_to_previous_image \
   postgres_waits_for_backup single_postgres_minor_upgrade \
   deploy_after_upgrade_keeps_containers major_needs_its_own_commands unreplicable_tables_stop_major \
   schema_change_stops_switch different_rows_stop_switch broken_major_returns_to_old_server major_switch_keeps_commits \
-  new_major_is_backed_up deploy_after_major_changes_nothing \
+  new_major_is_backed_up superuser_never_calls_planted_functions deploy_after_major_changes_nothing \
   old_major_backup_does_not_count pair_starts standby_goes_first primary_follows_with_short_outage; do
   ran=$((ran + 1))
   t0=$SECONDS

@@ -225,11 +225,23 @@ upgrade_temporal() {
 
 # ---------------------------------------------------------------- Postgres
 
-# sql <서비스> <DB>: 표준 입력의 SQL을 superuser로 실행
-sql() {
+# 앱 역할은 자기 DB의 public에 format 같은 이름의 함수를 만들고 DB의 search_path도 바꿀 수 있음
+# superuser가 그 함수를 부르지 않게 pg_catalog만 찾음. 접속 옵션이라 DB의 설정보다 우선함
+pg_options='-c search_path=pg_catalog'
+
+# as_superuser <서비스> <명령>...: 컨테이너에서 postgres로 실행. superuser의 psql은 모두 이 함수로 엶
+as_superuser() {
   local id
   id=$(container "$1") && [ -n "$id" ] || return 1
-  docker exec -i -u postgres "$id" psql -qXAt -v ON_ERROR_STOP=1 -d "$2"
+  shift
+  docker exec -i -u postgres -e PGOPTIONS="$pg_options" "$id" "$@"
+}
+
+# sql <서비스> <DB> [psql 인자]...: 표준 입력의 SQL을 superuser로 실행
+sql() {
+  local on=$1 db=$2
+  shift 2
+  as_superuser "$on" psql -qXAt -v ON_ERROR_STOP=1 -d "$db" "$@"
 }
 # load_databases <서비스>: 앱이 쓰는 DB의 이름을 dbs에. 비어 있으면 뒤의 반복이 아무것도 하지 않고 성공함
 load_databases() {
@@ -258,8 +270,8 @@ pg_works() {
   if [ "$3" = t ]; then
     until_ok 60 receives_wal "$1-pg" || { echo "$1-pg가 주 서버에서 WAL을 받지 못함" >&2; return 1; }
   else
-    docker exec -u postgres "$(container "$1-pg")" timeout 60 psql -qXAt -v ON_ERROR_STOP=1 -d postgres \
-      -c 'UPDATE ops.heartbeat SET at = clock_timestamp()' || { echo "$1-pg에 쓰지 못함" >&2; return 1; }
+    as_superuser "$1-pg" timeout 60 psql -qXAt -v ON_ERROR_STOP=1 -d postgres \
+      <<<'UPDATE ops.heartbeat SET at = clock_timestamp()' || { echo "$1-pg에 쓰지 못함" >&2; return 1; }
   fi
 }
 
@@ -333,13 +345,13 @@ dc_next() { dc_new -f "$tmp/next.json" "$@"; }
 source_of() { target=$2 service=$service yq -p=json -oy '.services[strenv(service)].volumes[] | select(.target == strenv(target)) | .source' "$1"; }
 
 # in_next <명령>...: 새 컨테이너에서 postgres로 실행. pg_dump 같은 도구는 새 버전의 것을 씀
-in_next() { docker exec -i -u postgres -e PGOPTIONS='-c pgaudit.log=none' "$(container "$next")" bash -euo pipefail -c "$@"; }
+in_next() { pg_options="$pg_options -c pgaudit.log=none" as_superuser "$next" bash -euo pipefail -c "$@"; }
 
 # 옛 서버의 스키마. 준비한 뒤 바뀌었는지 보는 데 씀
 schema() {
   local db
   for db in $dbs; do
-    docker exec -u postgres "$(container "$service")" pg_dump --schema-only --create --no-publications -d "$db" >"$tmp/dump" || return 1
+    as_superuser "$service" pg_dump --schema-only --create --no-publications -d "$db" >"$tmp/dump" || return 1
     grep -Ev '^(--|\\(un)?restrict )' "$tmp/dump"
   done
 }
@@ -404,7 +416,7 @@ major_prepare() {
     in_next 'pg_dump -h "$1" --schema-only --create --clean --if-exists --no-publications --no-subscriptions -d "$2" |
       psql -qX -v ON_ERROR_STOP=1 -d postgres' - "$old_socket" "$db" >/dev/null
     sql "$service" "$db" <<<'CREATE PUBLICATION upgrade FOR ALL TABLES'
-    docker exec -i -u postgres "$(container "$next")" psql -qXAt -v ON_ERROR_STOP=1 -v socket="$old_socket" -d "$db" <<'SQL'
+    sql "$next" "$db" -v socket="$old_socket" <<'SQL'
 SELECT format('CREATE SUBSCRIPTION %I CONNECTION %L PUBLICATION upgrade', 'upgrade_' || current_database(),
   format('host=%s user=postgres dbname=%s', :'socket', current_database())) \gexec
 SQL
