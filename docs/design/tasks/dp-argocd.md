@@ -136,8 +136,14 @@ argocd app wait bot-platform-operators --sync --health
 | 없음 | 비교가 `Failed to compare desired state to live state`로 실패. 동기화가 시작되지 않아 같은 Application의 다른 변경도 적용되지 않음 |
 | `sync-options: Force=true,Replace=true` | 같음. 비교가 먼저 실패해 옵션이 쓰이지 않음 |
 | 위에 `compare-options: ServerSideDiff=false`를 더함 | 같음 |
-| `hook: Sync`, `BeforeHookCreation` | 새 이미지의 Job이 끝나고 `Synced`. 같은 곳의 Helm `post-upgrade` hook도 `PostSync`로 돎 |
+| `hook: Sync`, `BeforeHookCreation` | 새 이미지의 Job이 끝나고 `Synced`. Argo CD 표시 없이 Helm `post-upgrade`만 붙인 시험용 Job은 `PostSync`로 돎 |
 
+- 차트 1.10은 `schema.jobAnnotations`를 네임스페이스 Job(`bot-platform-temporal-namespace`)에도 붙이고, 따로 정하는 값이 없음
+  - Argo CD 표시가 있는 객체는 Helm hook 종류를 무시함([v3.6.7 소스](https://github.com/argoproj/argo-cd/blob/v3.6.7/gitops-engine/pkg/sync/hook/hook.go)). 이 Job은 `post-install,post-upgrade`가 있어도 `PostSync`로 가지 않고 `Sync` 단계에서 스키마 Job, 서버와 함께 시작함
+  - 서버가 답하기 전의 시도는 실패하고 `OnFailure`로 다시 함. 네임스페이스가 이미 있으면 조회만 하고 끝남. 서버가 끝내 뜨지 않으면 이 Job도 `backoffLimit`(100)까지 동기화를 붙잡음
+  - 지우는 정책은 두 표시를 합침([소스](https://github.com/argoproj/argo-cd/blob/v3.6.7/gitops-engine/pkg/sync/hook/delete_policy.go)). Helm의 `hook-succeeded`가 남아 있어 성공하면 지워짐
+  - 직접 `helm`으로 설치할 때는 Helm hook 그대로 서버를 적용한 뒤에 돎
+  - 렌더링과 소스로 확인. 이 Job을 Argo CD로 돌려 보지는 못함
 - 표시가 없던 Job이 남아 있으면 hook으로 바꾸는 첫 동기화는 그 Job을 지우기만 하고 새로 만들지 않음. 이 표시가 없는 버전을 Argo CD로 배포한 적이 있으면 `kubectl -n bot-platform delete job -l app.kubernetes.io/name=temporal,app.kubernetes.io/component=database`를 먼저 실행
 
 ## 되돌림
