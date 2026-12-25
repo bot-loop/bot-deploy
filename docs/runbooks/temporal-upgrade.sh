@@ -138,7 +138,7 @@ update_schema() {
   k create -f "$tmp/job.yaml" >/dev/null
   while [ "$state" = running ]; do
     [ "$SECONDS" -lt "$end" ] ||
-      die "중단: 스키마 Job이 끝나지 않음. 서버는 그대로임. Job은 계속 도니 지우지 말고 끝난 뒤 다시 실행: job/$schema_job"
+      die "중단: 스키마 Job이 끝나지 않음. 서버는 그대로임. SQL을 실행하는 중이면 지우지 말고 끝난 뒤 다시 실행. 파드가 시작하지 못했으면 Job을 지우고 다시 실행: job/$schema_job"
     sleep 2
     # API 서버가 잠깐 답하지 않은 것은 실패로 보지 않음
     state=$(job_state) || state=running

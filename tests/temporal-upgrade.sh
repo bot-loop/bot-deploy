@@ -112,13 +112,14 @@ schema_versions() { pg_admin 'SELECT curr_version FROM schema_version' temporal 
 tctl() { k exec deployment/bot-platform-temporal-admintools -- temporal "$@"; }
 now_ms() { docker exec "${kind_name}-control-plane" date +%s%3N; }
 
-# 서버, admin-tools, web의 파드. Job의 파드는 뺌
-pods='app.kubernetes.io/name=temporal,app.kubernetes.io/component!=database'
-server_pods() { k get pods -l "$pods" -o name | sort; }
-# snapshot: 서버 파드와 이미지, 스키마 버전, Job. 거부한 명령의 앞뒤가 같아야 함
+# server_pods: 서버, admin-tools, web의 파드와 이미지. Job의 파드와 끝나는 중인 옛 파드는 뺌
+server_pods() {
+  k get pods -l 'app.kubernetes.io/name=temporal,app.kubernetes.io/component!=database' -o json |
+    yq -p=json -oy '.items[] | select(.metadata.deletionTimestamp == null) | .metadata.uid + " " + .spec.containers[0].image' | sort
+}
+# snapshot: 파드와 이미지, 스키마 버전, Job. 거부한 명령의 앞뒤가 같아야 함
 snapshot() {
-  k get pods -l "$pods" -o jsonpath='{range .items[*]}{.metadata.uid} {.spec.containers[0].image}{"\n"}{end}' | sort &&
-    k get jobs -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort && schema_versions
+  server_pods && k get jobs -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort && schema_versions
 }
 # untouched <문구> <명령>...
 untouched() {
@@ -260,7 +261,7 @@ kind_refuses_while_schema_job_runs() {
 kind_failed_schema_stops() {
   local before
   pg_admin 'ALTER TABLE executions_visibility OWNER TO postgres; GRANT ALL ON executions_visibility TO temporal' temporal_visibility || return 1
-  before=$(server_pods)
+  before=$(server_pods) || return 1
   refused '스키마 갱신이 실패함(Failed). 서버는 전 이미지로 계속 돎' script upgrade &&
     grep -qF 'must be owner of table executions_visibility' "$tmp/refused" || return 1
   [ "$before" = "$(server_pods)" ] ||
@@ -343,7 +344,7 @@ kind_next_failure_keeps_this_version() {
 # 버전 PR을 병합한 뒤의 동기화. 파드는 그대로이고, 이미지가 바뀐 스키마 Job은 지우고 다시 만들어야 적용됨
 kind_chart_applies_after_upgrade() {
   local before
-  before=$(server_pods)
+  before=$(server_pods) || return 1
   yq 'select(.kind == "Job" and .metadata.name == "bot-platform-temporal-schema-*")' "$tmp/company.yaml" >"$tmp/job.yaml"
   yq 'select(.metadata.labels."app.kubernetes.io/name" == "temporal" and .kind != "Job")' "$tmp/company.yaml" >"$tmp/rest.yaml"
   k apply --server-side --force-conflicts --field-manager=argocd-controller -f "$tmp/rest.yaml" || return 1

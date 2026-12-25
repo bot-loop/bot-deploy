@@ -88,7 +88,7 @@ docs/runbooks/temporal-upgrade.sh upgrade $VALUES
 - 서버는 시작할 때 스키마 버전을 보고, 자기 버전보다 낮으면 뜨지 않음. 스키마가 먼저인 이유
 - history가 마지막인 이유: 다시 뜰 때 shard가 옮겨 다녀 네 서비스 가운데 영향이 가장 큼. 순서는 공식 문서가 흔한 예로 든 것
 - 스키마 Job은 한 번만 시도함. 실패한 뒤 자동으로 다시 돌면 원인이 되는 첫 로그가 사라짐
-- 스키마 Job을 기다리는 시간은 `SCHEMA_TIMEOUT`(기본 14,400초). 넘으면 스크립트만 끝나고 Job은 계속 돎. 표를 다시 만드는 중이면 멈췄을 때 처음부터 다시 하므로 지우지 않음
+- 스키마 Job을 기다리는 시간은 `SCHEMA_TIMEOUT`(기본 14,400초). 넘으면 스크립트만 끝나고 Job은 계속 돎. 표를 다시 만드는 중이면 멈췄을 때 처음부터 다시 하므로 지우지 않음. 이미지를 받지 못하는 것처럼 파드가 시작하지 못한 경우에만 `kubectl -n bot-platform delete job bot-platform-temporal-schema-upgrade`로 지우고 다시 실행
 - 서비스 하나를 기다리는 시간은 `UPGRADE_TIMEOUT`(기본 600초)
 
 ### 스키마 Job이 실패했을 때
