@@ -65,12 +65,13 @@ build_flow() {
 # --- 접속. s_client를 부르는 컨테이너는 대상마다 다름
 
 # handshake <주소> <서버 이름> [<인증서 폴더>]: 서버를 실제 CA로 검증하고 받은 인증서를 냄. 폴더가 없으면 인증서 없이 접속
+# 서버가 먼저 보내는 HTTP/2 프레임의 널 바이트는 뺌
 # TLS 1.3은 서버가 악수가 끝난 뒤에 거부를 알려 s_client가 0으로 끝나므로 1.2로 접속함
 handshake() {
   local with=()
   [ $# -lt 3 ] || with=(-cert "$3/tls.crt" -key "$3/tls.key")
   s_client openssl s_client -connect "$1" -servername "$2" -verify_hostname "$2" -verify_return_error \
-    -CAfile "$server_ca" -alpn h2 -tls1_2 ${with[@]+"${with[@]}"} 2>&1
+    -CAfile "$server_ca" -alpn h2 -tls1_2 ${with[@]+"${with[@]}"} 2>&1 | tr -d '\0'
 }
 serial() { openssl x509 -noout -serial; }
 served_serial() { handshake "$@" >"$tmp/handshake" && serial <"$tmp/handshake"; }
