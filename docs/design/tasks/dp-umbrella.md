@@ -45,7 +45,7 @@
 ### 이미지는 `태그@sha256:다이제스트` 한 형식
 
 - 하위 차트 대부분이 `repository:tag`를 이어 붙이고 `digest` 키는 일부에만 있음. 모든 이미지의 `tag`에 `<태그>@sha256:<64자리>`를 넣으면 같은 규칙으로 검사할 수 있음(`postgres.image`를 뺀 16개를 렌더링으로 확인)
-- 저장소 이름은 레지스트리 호스트까지 적음(`docker.io/temporalio/server`). `versions.yaml`과 문자열로 바로 비교
+- 저장소 이름은 레지스트리 호스트까지 적음(`docker.io/temporalio/admin-tools`). `versions.yaml`과 문자열로 바로 비교
 - OpenSearch 차트는 태그를 semver로 해석해 다이제스트가 붙으면 렌더링이 실패함. `majorVersion: "3"`을 주면 해석을 건너뜀
 - OpenSearch 볼륨 권한 초기화 컨테이너의 기본값이 `busybox:latest`라 `persistence.image`와 `persistence.imageTag`를 반드시 지정
 
@@ -97,7 +97,7 @@
 | `clickhouse-operator.manager.image` | `ghcr.io/clickhouse/clickhouse-operator` | `v0.0.9` | `sha256:4328397866ca951e114fc12c2840024315158bf08df4c52f1edb2936bf2fae0b` |
 | `postgres.image` | `ghcr.io/cloudnative-pg/postgresql` | `18.7-202612210809-standard-trixie` | `sha256:098d55e73d851849dc7eb0cc4d7f2c93c33c57696bcccccedbde746641e21b54` |
 | `postgres.pooler.image` | `ghcr.io/cloudnative-pg/pgbouncer` | `1.26.2-202612211230-trixie` | `sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28` |
-| `temporal.server.image` | `docker.io/temporalio/server` | `1.33.0` | `sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518` |
+| `temporal.server.image` | `ghcr.io/bot-loop/temporal-server` | `1.33.0-53ceb09743fb` | `sha256:76a3542e7d076014ec1d314368199c8a7ecad52eab6df34f52b808e650d3df7b` |
 | `temporal.admintools.image` | `docker.io/temporalio/admin-tools` | `1.33.0` | `sha256:6a92ffde3fd4d949204e3216b0c749bcc536b2902ec808ea665059762fcca27f` |
 | `temporal.web.image` | `docker.io/temporalio/ui` | `2.61.0` | `sha256:182cf87609221e4629beb63e81642c04933b4527681f2ac0a669188e4cd2901a` |
 | `otel-collector.image` | `docker.io/otel/opentelemetry-collector-contrib` | `0.167.0` | `sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0` |
@@ -227,15 +227,15 @@ prerequisites:
         tag: "v1.22.0"
         digest: sha256:cf1702d844d598bb53e8a4dd4effe4f841b3794859283f82fb8f450dd0e46802
 images:
-  - name: server              # 저장소 경로의 마지막 마디
-    repository: docker.io/temporalio/server
-    tag: "1.33.0"             # 다이제스트를 뺀 태그
-    digest: sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518
+  - name: server              # 저장소 경로의 마지막 마디. 직접 빌드하는 서버는 예외
+    repository: ghcr.io/bot-loop/temporal-server
+    tag: "1.33.0-53ceb09743fb" # 다이제스트를 뺀 태그
+    digest: sha256:76a3542e7d076014ec1d314368199c8a7ecad52eab6df34f52b808e650d3df7b
 ```
 
 - 예시는 항목 하나씩만 적음. 파일에는 하위 차트 7개, 이미지 17개, cert-manager 이미지 5개가 모두 들어감
 - 받을 이미지 문자열은 `repository:tag@digest`. 앞에서부터 이어 붙이면 됨
-- `platform.postgres`와 `platform.temporal`은 사람이 읽는 버전. `platform.temporal`은 `server` 태그와 같고 `platform.postgres`는 `postgresql` 태그의 앞부분과 같음
+- `platform.postgres`와 `platform.temporal`은 사람이 읽는 버전. 두 값은 각각 `server`와 `postgresql` 태그의 앞부분과 같음
 
 ### cert-manager 선행 설치
 

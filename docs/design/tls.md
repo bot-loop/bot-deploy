@@ -15,16 +15,17 @@
 
 이름과 Secret 이름이 같고, 목록은 `charts/bot-platform/values.yaml`의 `tls.certificates` 하나. Helm 템플릿과 `certs.sh`가 함께 읽음.
 
-| 이름 | 접속 이름 | 용도 | 읽는 쪽 |
-|---|---|---|---|
-| `temporal-internode-tls` | `temporal-internode` | 서버, 클라이언트 | Temporal 서버 |
-| `temporal-frontend-tls` | `temporal-frontend` | 서버, 클라이언트 | Temporal frontend, admin-tools |
-| `temporal-worker-tls` | `temporal-worker` | 클라이언트 | Temporal 서버의 시스템 워크플로가 frontend에 접속할 때 |
-| `temporal-web-tls` | `temporal-web` | 클라이언트 | Temporal UI |
-| `bot-dispatcher-tls`, `bot-worker-tls` | `bot-dispatcher`, `bot-worker` | 클라이언트 | bot-runtime의 디스패처와 워커. 서비스를 더하는 PR이 붙임 |
-| `<클러스터>-pg-server-tls` | `<클러스터>-pg-rw`, `-r`, `-ro` | 서버 | CNPG `Cluster` 넷(`runtime`, `ontology`, `temporal`, `langfuse`). `temporal`의 CA는 Temporal 서버와 스키마 Job도 읽음 |
-| `pgbouncer-tls` | `pgbouncer`, `runtime-pooler-rw`, `ontology-pooler-rw`, `ontology-pooler-ro` | 서버 | Compose의 PgBouncer, CNPG `Pooler` 셋 |
+| 이름 | 접속 이름 | 용도 | Temporal 역할 | 읽는 쪽 |
+|---|---|---|---|---|
+| `temporal-internode-tls` | `temporal-internode` | 서버, 클라이언트 | 없음 | Temporal 서버 |
+| `temporal-frontend-tls` | `temporal-frontend` | 서버, 클라이언트 | `admin` | Temporal frontend, admin-tools |
+| `temporal-worker-tls` | `temporal-worker` | 클라이언트 | `system` | Temporal 서버의 시스템 워크플로가 frontend에 접속할 때 |
+| `temporal-web-tls` | `temporal-web` | 클라이언트 | `operator` | Temporal UI |
+| `bot-dispatcher-tls`, `bot-worker-tls` | `bot-dispatcher`, `bot-worker` | 클라이언트 | `dispatcher`, `worker` | bot-runtime의 디스패처와 워커. 서비스를 더하는 PR이 붙임 |
+| `<클러스터>-pg-server-tls` | `<클러스터>-pg-rw`, `-r`, `-ro` | 서버 | 없음 | CNPG `Cluster` 넷(`runtime`, `ontology`, `temporal`, `langfuse`). `temporal`의 CA는 Temporal 서버와 스키마 Job도 읽음 |
+| `pgbouncer-tls` | `pgbouncer`, `runtime-pooler-rw`, `ontology-pooler-rw`, `ontology-pooler-ro` | 서버 | 없음 | Compose의 PgBouncer, CNPG `Pooler` 셋 |
 
+- Temporal frontend는 인증서의 CN(첫 접속 이름)으로 역할을 정함([권한](temporal.md#권한)). 첫 접속 이름을 바꾸면 서버의 주체 표에 없는 이름이 되어 모든 요청이 거부됨
 - SAN: 접속 이름마다 `<이름>`, `<이름>.<네임스페이스>`, `.svc`, `.svc.cluster.local`
 - 키: ECDSA P-256. 갱신 때마다 새 키
 - 유효 90일, 만료 30일 전 갱신

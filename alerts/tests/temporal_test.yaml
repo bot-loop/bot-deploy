@@ -258,6 +258,22 @@ tests:
         eval_time: 3m
         exp_samples: [{labels: 'temporal:task_queue:backlog{namespace="bot-runtime",taskqueue="core",bot_group="core",task_type="Activity",worker_version="__unversioned__"}', value: 9}]
 
+  # --- 권한 없는 요청
+  - name: "워커의 거부 한 건. 5분이 지나면 풀림. 0만 내는 조합은 울리지 않음"
+    interval: 1m
+    input_series:
+      - {series: 'authz_denied_requests{role="worker",reason="api_not_allowed",instance="frontend-1"}', values: '0x9 1x20'}
+      - {series: 'authz_denied_requests{role="worker",reason="api_not_allowed",instance="frontend-2"}', values: '0x30'}
+      - {series: 'authz_denied_requests{role="unknown",reason="unknown_subject",instance="frontend-1"}', values: '0x30'}
+    alert_rule_test:
+      - {eval_time: 9m, alertname: TemporalRequestDenied, exp_alerts: []}
+      - eval_time: 10m
+        alertname: TemporalRequestDenied
+        exp_alerts:
+          - exp_labels: {severity: ticket, role: worker, reason: api_not_allowed}
+            exp_annotations: {summary: "Temporal frontend: 역할 worker의 요청이 권한 검사에서 거부됨(api_not_allowed). 주체와 API는 서버 로그의 「Temporal API 요청 거부」"}
+      - {eval_time: 16m, alertname: TemporalRequestDenied, exp_alerts: []}
+
   # --- 워크플로 실패율
   - name: "core는 넷 가운데 하나가 실패나 시간 초과. domain-docs-team은 20%"
     interval: 1m

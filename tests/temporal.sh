@@ -187,7 +187,7 @@ def company_runs_three_of_each():
 
 def compose_runs_all_services_in_one():
     for target in COMPOSE:
-        servers = [(n, s) for n, s in compose(target)["services"].items() if s["image"].startswith("docker.io/temporalio/server:")]
+        servers = [(n, s) for n, s in compose(target)["services"].items() if s["image"].startswith("ghcr.io/bot-loop/temporal-server:")]
         check([n for n, _ in servers] == ["temporal"], f"{target}: 서버 {[n for n, _ in servers]}")
         env = servers[0][1]["environment"]
         for key in ("SERVICES", "TEMPORAL_SERVICES"):
@@ -358,8 +358,8 @@ compose_cli() { dc run --rm --no-deps -T --entrypoint temporal temporal-namespac
 compose_starts() {
   make_secrets "$tmp" && build_flow || return 1
   # secrets-owner가 소유자를 바꾸므로 클라이언트는 사본을 씀
-  mkdir "$tmp/client" && cp "$tmp"/secrets/temporal-web-tls/{tls.crt,tls.key,ca.crt} "$tmp/flow" "$tmp/client/" &&
-    chmod 755 "$tmp/client" "$tmp/client/flow" && chmod 644 "$tmp"/client/{tls.crt,tls.key,ca.crt} || return 1
+  mkdir "$tmp/client" && cp -R "$tmp"/secrets/{bot-worker-tls,bot-dispatcher-tls} "$tmp/flow" "$tmp/client/" &&
+    chmod -R a+rX "$tmp/client" || return 1
   printf '%s\n' "BOT_SECRETS_DIR=$tmp/secrets" PG_INIT=allow >"$tmp/test.env"
   dc up -d --wait --wait-timeout 300 --quiet-pull --pull "${PULL:-missing}" temporal-ui >"$tmp/up" 2>&1 ||
     { cat "$tmp/up"; dc logs --tail 40 temporal temporal-schema temporal-namespaces; return 1; }
@@ -378,7 +378,8 @@ compose_runs_workflows() {
   local image
   image=$(yq '.services.temporal-namespaces.image' compose/data.yaml)
   docker run --rm --name "$project-flow" --network "${project}_app" -v "$tmp/client:/client:ro" --entrypoint /client/flow "$image" \
-    -address bot-platform-temporal-frontend:7233 -server-name temporal-frontend -tls /client -namespace bot-runtime -for 15s \
+    -address bot-platform-temporal-frontend:7233 -server-name temporal-frontend -tls /client/bot-worker-tls \
+    -starter-tls /client/bot-dispatcher-tls -namespace bot-runtime -for 15s \
     >"$tmp/compose-flow" 2>"$tmp/compose-flow.err" || { tail -n 20 "$tmp/compose-flow.err"; return 1; }
   awk '$3 == "start" {next} $3 != "ok" {bad = 1; print} {n[$2]++} END {for (s in n) if (n[s] >= 5) k++; if (k != 5) {print "진행한 흐름 " k + 0 "개"; bad = 1}; exit bad}' \
     "$tmp/compose-flow"
@@ -477,11 +478,17 @@ spec:
       env:
         - {name: TEMPORAL_ADDRESS, value: "bot-platform-temporal-frontend:7233"}
         - {name: TEMPORAL_TLS_SERVER_NAME, value: temporal-frontend}
-        - {name: TEMPORAL_TLS_SERVER_CA_CERT_PATH, value: /tls/ca.crt}
-        - {name: TEMPORAL_TLS_CLIENT_CERT_PATH, value: /tls/tls.crt}
-        - {name: TEMPORAL_TLS_CLIENT_KEY_PATH, value: /tls/tls.key}
-      volumeMounts: [{name: tls, mountPath: /tls}]
-  volumes: [{name: tls, secret: {secretName: temporal-web-tls}}]
+        - {name: TEMPORAL_TLS_SERVER_CA_CERT_PATH, value: /tls/temporal-web-tls/ca.crt}
+        - {name: TEMPORAL_TLS_CLIENT_CERT_PATH, value: /tls/temporal-web-tls/tls.crt}
+        - {name: TEMPORAL_TLS_CLIENT_KEY_PATH, value: /tls/temporal-web-tls/tls.key}
+      volumeMounts:
+        - {name: web, mountPath: /tls/temporal-web-tls}
+        - {name: worker, mountPath: /tls/bot-worker-tls}
+        - {name: dispatcher, mountPath: /tls/bot-dispatcher-tls}
+  volumes:
+    - {name: web, secret: {secretName: temporal-web-tls}}
+    - {name: worker, secret: {secretName: bot-worker-tls}}
+    - {name: dispatcher, secret: {secretName: bot-dispatcher-tls}}
 YAML
   k apply -f "$tmp/client.yaml" && k wait --for=condition=Ready pod/client --timeout=60s &&
     k exec -i client -- sh -c 'cat >/tmp/flow && chmod +x /tmp/flow' <"$tmp/flow"
@@ -515,7 +522,7 @@ kind_starts() {
   yq 'select(.apiVersion == "postgresql.cnpg.io/v1" and .kind != "ScheduledBackup" and
       (.metadata.name == "temporal-pg" or .spec.cluster.name == "temporal-pg"))' "$tmp/company.yaml" >"$tmp/postgres.yaml"
   yq 'select((.kind == "Certificate" or .kind == "Issuer") and
-      (.metadata.name | test("^(pg-selfsigned|temporal-.*)$")))' "$tmp/company.yaml" >"$tmp/pki.yaml"
+      (.metadata.name | test("^(pg-selfsigned|temporal-.*|bot-(worker|dispatcher)-tls)$")))' "$tmp/company.yaml" >"$tmp/pki.yaml"
   yq 'select(.metadata.labels."app.kubernetes.io/name" == "temporal")' "$tmp/company.yaml" >"$tmp/temporal.yaml"
   apply_certificates "$tmp/pki.yaml" && apply_policies || return 1
   wait_until 60 "Cluster 적용" k apply -f "$tmp/postgres.yaml" && wait_until 600 "3인스턴스 준비" postgres_healthy || return 1
@@ -548,8 +555,8 @@ flows_ok_after() {
     awk -v t="$1" -v n="$2" '$3 == "ok" && $1 > t {c[$2]++} END {for (s in c) if (c[s] >= n) k++; exit k != 5}' "$tmp/flow.log"
 }
 kind_flows_start() {
-  k exec client -- sh -c '{ /tmp/flow -address "$TEMPORAL_ADDRESS" -server-name "$TEMPORAL_TLS_SERVER_NAME" -tls /tls \
-    -namespace bot-runtime >/tmp/flow.log 2>/tmp/flow.err; echo $? >/tmp/flow.rc; } >/dev/null 2>&1 &'
+  k exec client -- sh -c '{ /tmp/flow -address "$TEMPORAL_ADDRESS" -server-name "$TEMPORAL_TLS_SERVER_NAME" \
+    -tls /tls/bot-worker-tls -starter-tls /tls/bot-dispatcher-tls -namespace bot-runtime >/tmp/flow.log 2>/tmp/flow.err; echo $? >/tmp/flow.rc; } >/dev/null 2>&1 &'
   wait_until 120 "흐름마다 20건" flows_ok_after 0 20 || { k exec client -- tail -n 20 /tmp/flow.err; return 1; }
 }
 

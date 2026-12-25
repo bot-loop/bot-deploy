@@ -66,6 +66,10 @@ RAW_TLS_VALUES = [
     {"frontend": {"client": {"disableHostVerification": True}}},
     {"frontend": {"server": {"requireClientAuth": True}}},
 ]
+PINNED_DYNAMIC_CONFIG = [
+    "system.disableStreamingAuthorizer", "system.enableCrossNamespaceCommands",
+    "frontend.enableTokenNamespaceEnforcement", "frontend.exposeAuthorizerErrors",
+]
 CLUSTERS = ["runtime", "ontology", "temporal", "langfuse"]
 CLOSED_OBJECTS = [
     "postgres", "postgres.clusters", "postgres.clusters.runtime", "postgres.backup", "tls",
@@ -398,6 +402,20 @@ def schema_rejects_raw_temporal_tls():
     rejected_lines([*LOCAL, "--set-json", f"{path}=null"], [(path, "got null, want object")])
 
 
+def schema_rejects_authorization_bypass():
+    server = "temporal.server"
+    rejected_lines([*LOCAL, "--set", f"{server}.config.authorization.authorizer=default"],
+                   [(f"{server}.config.authorization", "false schema")])
+    rejected_lines([*LOCAL, "--set", f"{server}.internal-frontend.enabled=true"],
+                   [(f"{server}.internal-frontend.enabled", "value must be false")])
+    for key in PINNED_DYNAMIC_CONFIG:
+        # 서버는 키를 대소문자 구분 없이 읽음
+        for name in (key, key.lower()):
+            out = helm(*LOCAL, "--set-json", f"{server}.dynamicConfig={json.dumps({name: [{'value': True}]})}")
+            check(out.returncode != 0 and f"at '/temporal/server/dynamicConfig/{name}': false schema" in out.stderr,
+                  f"막지 않음: {name}\n{out.stderr}")
+
+
 def schema_rejects_two_instances():
     paths = [f"postgres.clusters.{c}.instances" for c in CLUSTERS]
     rejected_lines(sets("--set", [(p, 2) for p in paths]), [(p, "value must be one of 1, 3") for p in paths])
@@ -422,7 +440,7 @@ TESTS = [
     allow_rules_all_used, overlay_keys_take_effect, renders_no_secret_values,
     rendered_env_has_no_inline_secret, schema_rejects_plaintext_secret,
     schema_rejects_proxy_credentials, schema_rejects_malformed_size, schema_rejects_malformed_retention,
-    schema_rejects_mtls_off, schema_rejects_raw_temporal_tls,
+    schema_rejects_mtls_off, schema_rejects_raw_temporal_tls, schema_rejects_authorization_bypass,
     schema_rejects_two_instances, schema_rejects_unknown_platform_key, private_values_ignored,
 ]
 failed = 0

@@ -90,7 +90,7 @@ services:
   # Postgres나 exporter를 기다리지 않음. 떠 있지 않은 것이 경보의 대상
   prometheus:
     <<: *common
-    labels: {bot-platform.config: "bfed84d32669"}
+    labels: {bot-platform.config: "9430279cc385"}
     image: docker.io/prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     user: "1001:1001"
     command:

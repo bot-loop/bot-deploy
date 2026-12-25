@@ -63,6 +63,12 @@ groups:
         labels: {severity: ticket}
         annotations:
           summary: "Temporal history shard: {{ if eq $labels.wait \"io\" }}DB 쓰기 차례{{ else }}잠금{{ end }} 대기 p95가 {{ $value | humanizeDuration }}. 기준은 5ms"
+      # 정상 운영에서는 0. 서버가 시작할 때 모든 라벨 조합을 0으로 내므로 첫 거부부터 잡힘
+      - alert: TemporalRequestDenied
+        expr: sum by (role, reason) (increase(authz_denied_requests[5m])) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: "Temporal frontend: 역할 {{ $labels.role }}의 요청이 권한 검사에서 거부됨({{ $labels.reason }}). 주체와 API는 서버 로그의 「Temporal API 요청 거부」"
 
   # 서버가 백로그를 1분마다 냄
   - name: bot-platform-temporal-queues

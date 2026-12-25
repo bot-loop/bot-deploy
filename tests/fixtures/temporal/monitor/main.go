@@ -29,7 +29,8 @@ import (
 func main() {
 	address := flag.String("address", "", "Temporal frontend 주소")
 	serverName := flag.String("server-name", "", "frontend 인증서의 이름")
-	tlsDir := flag.String("tls", "", "tls.crt, tls.key, ca.crt가 있는 폴더")
+	tlsDir := flag.String("tls", "", "워커의 tls.crt, tls.key, ca.crt가 있는 폴더")
+	starterTLS := flag.String("starter-tls", "", "워크플로를 시작하는 쪽의 인증서 폴더")
 	namespace := flag.String("namespace", "", "이미 있는 네임스페이스")
 	queue := flag.String("queue", "", "이 워커가 받을 큐")
 	load := flag.Bool("load", false, "이 큐에 워크플로를 계속 시작")
@@ -37,12 +38,12 @@ func main() {
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, *address, *serverName, *tlsDir, *namespace, *queue, *abandon, *load); err != nil {
+	if err := run(ctx, *address, *serverName, *tlsDir, *starterTLS, *namespace, *queue, *abandon, *load); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context, address, serverName, tlsDir, namespace, queue, abandon string, load bool) error {
+func run(ctx context.Context, address, serverName, tlsDir, starterTLS, namespace, queue, abandon string, load bool) error {
 	tlsConfig, err := loadTLS(tlsDir, serverName)
 	if err != nil {
 		return err
@@ -59,6 +60,18 @@ func run(ctx context.Context, address, serverName, tlsDir, namespace, queue, aba
 		return err
 	}
 	defer c.Close()
+	// 서버의 역할이 나뉘어 있어 시작은 다른 인증서로 함. SDK 지표는 워커의 것만 냄
+	starterConfig, err := loadTLS(starterTLS, serverName)
+	if err != nil {
+		return err
+	}
+	starter, err := client.DialContext(ctx, client.Options{
+		HostPort: address, Namespace: namespace, ConnectionOptions: client.ConnectionOptions{TLS: starterConfig},
+	})
+	if err != nil {
+		return err
+	}
+	defer starter.Close()
 
 	w := worker.New(c, queue, worker.Options{})
 	w.RegisterWorkflowWithOptions(flow, workflow.RegisterOptions{Name: "flow"})
@@ -70,7 +83,7 @@ func run(ctx context.Context, address, serverName, tlsDir, namespace, queue, aba
 
 	if abandon != "" {
 		for range 3 {
-			if _, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: abandon}, "flow", "ok"); err != nil {
+			if _, err := starter.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: abandon}, "flow", "ok"); err != nil {
 				return err
 			}
 		}
@@ -90,7 +103,7 @@ func run(ctx context.Context, address, serverName, tlsDir, namespace, queue, aba
 			startCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			options := client.StartWorkflowOptions{TaskQueue: queue, WorkflowExecutionTimeout: 10 * time.Second}
 			// 테스트가 DB를 멈추면 시작 요청이 실패함. 그 오류가 경보의 대상이라 계속 보냄
-			if _, err := c.ExecuteWorkflow(startCtx, options, "flow", kind); err != nil {
+			if _, err := starter.ExecuteWorkflow(startCtx, options, "flow", kind); err != nil {
 				log.Printf("시작 실패: %v", err)
 			}
 			cancel()

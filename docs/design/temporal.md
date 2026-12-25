@@ -10,9 +10,8 @@
 | 네임스페이스 | Job | Job | 일회성 서비스 `temporal-namespaces` |
 | `temporal-pg` | 3인스턴스, `max_connections` 300 | 1인스턴스, 300 | 1인스턴스, 100 |
 
-- 이미지는 `temporalio/server`와 `temporalio/admin-tools`. 시작할 때 스키마를 함께 만드는 개발용 `auto-setup` 이미지는 `templates/temporal/validate.yaml`이 렌더링에서 거부함
+- 서버 이미지는 공식 이미지에 [주체별 권한 검사](#권한)를 넣은 `ghcr.io/bot-loop/temporal-server`, 스키마와 CLI는 `temporalio/admin-tools`. 다른 서버 이미지는 `templates/temporal/validate.yaml`이 렌더링에서 거부함. 시작할 때 스키마를 함께 만드는 개발용 `auto-setup` 이미지도 어느 자리에서나 거부함
 - `numHistoryShards`는 512. 만든 뒤 바꿀 수 없어 `values.schema.json`이 다른 값을 거부함. 서버는 설정과 DB에 기록된 값이 다르면 DB의 값을 씀
-- 서버는 Authorizer 없이 뜸. #34가 끝나기 전에는 사내에 배포하지 않음
 
 ## 노드 하나를 비울 때
 
@@ -85,12 +84,12 @@ Temporal은 [연결 풀](postgres.md#연결-풀)을 거치지 않고 `temporal-p
 | 멤버십 | 6933, 6934, 6935, 6939 | `temporal-internode-tls` | `temporal-internode-tls` | internode 전용 CA |
 
 - 표의 포트는 모두 클라이언트 인증서를 요구함. 인증서가 없거나 다른 CA가 서명했으면 TLS 악수에서 끊음. 값 파일로 끄는 길은 `values.schema.json`이 막음
-- 전용 CA가 서명하는 인증서는 `temporal-internode-tls` 하나. 봇과 Web UI의 인증서로 history와 matching에 직접 접속하면 TLS 악수에서 끊김. 그 접속이 되면 frontend에서 하는 주체별 허용(#34)을 거치지 않음
+- 전용 CA가 서명하는 인증서는 `temporal-internode-tls` 하나. 봇과 Web UI의 인증서로 history와 matching에 직접 접속하면 TLS 악수에서 끊김. 그 접속이 되면 frontend에서 하는 [권한 검사](#권한)를 거치지 않음
   - 쿠버네티스는 차트가 만든 자체 서명 CA `temporal-internode-ca`(5년)와 같은 이름의 `Issuer`. `tls.clusterIssuer`를 쓰지 않음. Compose는 `certs.sh`가 만드는 `<디렉터리>/temporal-internode-ca.crt`와 `.key`. 사내 CA를 줘도 internode는 이 CA가 서명함
   - 어느 인증서가 전용 CA를 쓰는지는 `values.yaml`의 `tls.certificates.<이름>.ca`가 정하고, 스키마가 `temporal-internode-tls`에만 허용함
 - Temporal의 worker 서비스는 공통 CA가 서명한 `temporal-worker-tls`(CN `temporal-worker`)로 frontend에 접속함(`global.tls.systemWorker`). history가 frontend를 부를 때도 같은 인증서를 씀
   - frontend의 `clientCaFiles`에 internode CA를 더하는 안은 쓰지 않음. frontend가 믿는 CA가 둘이 되고, 서비스 사이의 인증서가 frontend에도 통함
-  - #34의 ClaimMapper는 CN `temporal-worker`에 시스템 권한을 줌
+  - CN `temporal-worker`는 역할 `system`([권한](#권한))
 - 멤버십 포트는 Temporal의 기본값이 평문. 동적 설정 `system.enableRingpopTLS`로 켬. 시작할 때만 읽고, 켠 파드와 끈 파드는 서로 접속하지 못함. 평문으로 이미 떠 있는 클러스터에 적용할 때는 서버를 모두 멈춘 뒤 띄워야 함
 - 쿠버네티스와 Compose가 같은 설정을 씀. 다른 것은 발급하는 쪽뿐
 
@@ -143,10 +142,130 @@ Temporal은 [연결 풀](postgres.md#연결-풀)을 거치지 않고 `temporal-p
 
 ### 남는 위험
 
-- 역할을 아직 나누지 않음. 공통 CA가 서명한 클라이언트 인증서면 frontend의 모든 API를 부를 수 있음. 주체별 허용은 #34
+- 공통 CA가 다른 곳에 같은 CN을 서명하면 그 주체의 권한을 얻음. 사내 CA를 쓸 때 [권한](#권한) 표의 CN은 이 플랫폼에만 발급하게 해야 함
 - internode 포트는 CA만 봄. `temporal-internode-tls`의 키나 전용 CA의 키를 읽은 쪽은 history와 matching에 직접 접속할 수 있음. CA 키는 쿠버네티스에서는 네임스페이스의 Secret `temporal-internode-ca`, Compose에서는 인증서 디렉터리의 `temporal-internode-ca.key`에 있음
 - cert-manager가 internode 전용 CA를 갱신한 뒤 180일 동안 서버를 한 번도 다시 띄우지 않으면 서비스 사이의 새 접속이 실패함. 만료 지표는 파일에서 다시 읽은 CA를 세므로 이 상태를 알리지 못함
 - Codec Server는 frontend에 접속하지 않아 인증서를 만들지 않음([bot-runtime의 구현](https://github.com/bot-loop/bot-runtime/blob/main/cmd/codec-server/main.go) 확인). 접속이 생기면 `tls.certificates`에 더함
+
+## 권한
+
+이슈 #34. frontend가 클라이언트 인증서의 CN으로 역할을 정하고, 아래 표에 없는 요청은 모두 거부함. 결정과 이유는 [계약](tasks/dp-tp-authz.md), 코드는 `temporal-server/authz`.
+
+- 표는 서버 이미지 안에 있음. 바꾸려면 코드, 이 절, 이미지를 한 PR에서 고침. 코드와 이 절이 다르면 `TestPolicyMatchesDocument`가 실패함
+- 권한 검사를 끄거나 다른 것으로 바꾸는 설정(`TEMPORAL_ALLOW_NO_AUTH`, `global.authorization`, `internal-frontend`, frontend의 클라이언트 인증 해제)이 있으면 서버가 시작하지 않음. 값 파일로 주면 렌더링에서 먼저 거부함
+- 재시작 없이 검사를 비껴가게 하는 동적 설정 네 개는 파일에 적어도 서버가 기본값을 씀([목록](tasks/dp-tp-authz.md#동적-설정))
+
+### 주체
+
+| CN | 역할 | 네임스페이스 | 쓰는 곳 |
+|---|---|---|---|
+| `bot-dispatcher` | `dispatcher` | `bot-runtime` | 디스패처. 실행 시작, 취소, 스케줄 |
+| `bot-worker` | `worker` | `bot-runtime` | 워커와 발행기. 작업 폴링과 응답 |
+| `temporal-web` | `operator` | 모두 | Web UI. 조회와 종료 |
+| `temporal-frontend` | `admin` | 모두 | admin-tools 파드, 네임스페이스 작업, 런북의 CLI |
+| `temporal-worker` | `system` | 모두 | 서버 자신의 시스템 워커 |
+
+- Codec Server는 frontend에 접속하지 않아 주체가 없음
+- 주체를 더하는 순서는 [계약](tasks/dp-tp-authz.md#주체를-더할-때). 서버를 먼저, 새 서비스를 나중에 배포함
+
+### 역할별 API
+
+앞에 서비스를 적지 않은 이름은 `temporal.api.workflowservice.v1.WorkflowService`의 메서드.
+
+#### 공통
+
+아는 주체 모두에게 허용
+
+- 상태와 버전: `/grpc.health.v1.Health/Check`, `GetSystemInfo`
+
+#### dispatcher
+
+- 실행: `StartWorkflowExecution`, `RequestCancelWorkflowExecution`, `ListWorkflowExecutions`, `GetWorkflowExecutionHistory`
+- 스케줄: `CreateSchedule`, `DescribeSchedule`, `UpdateSchedule`, `ListSchedules`, `DeleteSchedule`
+- 큐 `dispatcher`의 활동 워커: `DescribeNamespace`, `PollActivityTaskQueue`, `RecordActivityTaskHeartbeat`, `RespondActivityTaskCompleted`, `RespondActivityTaskFailed`, `RespondActivityTaskCanceled`, `RecordWorkerHeartbeat`, `ShutdownWorker`
+
+#### worker
+
+- 워크플로 작업: `PollWorkflowTaskQueue`, `RespondWorkflowTaskCompleted`, `RespondWorkflowTaskFailed`, `RespondQueryTaskCompleted`, `ResetStickyTaskQueue`, `GetWorkflowExecutionHistory`
+- 활동 작업: `PollActivityTaskQueue`, `RecordActivityTaskHeartbeat`, `RespondActivityTaskCompleted`, `RespondActivityTaskFailed`, `RespondActivityTaskCanceled`
+- 워커 상태: `DescribeNamespace`, `RecordWorkerHeartbeat`, `ShutdownWorker`
+- 없는 것: 시작, 종료, 취소, 신호, 조회 목록, 작업 토큰 없이 응답하는 `*ById`
+
+#### operator
+
+- 종료와 취소: `TerminateWorkflowExecution`, `RequestCancelWorkflowExecution`
+- 실행 조회: `DescribeWorkflowExecution`, `GetWorkflowExecutionHistory`, `GetWorkflowExecutionHistoryReverse`, `ListWorkflowExecutions`, `ListOpenWorkflowExecutions`, `ListClosedWorkflowExecutions`, `ListArchivedWorkflowExecutions`, `ScanWorkflowExecutions`, `CountWorkflowExecutions`, `QueryWorkflow`, `PollWorkflowExecutionUpdate`, `PollWorkflowExecutionTimeSkipping`
+- 활동과 Nexus 작업 조회: `CountActivityExecutions`, `DescribeActivityExecution`, `ListActivityExecutions`, `PollActivityExecution`, `CountNexusOperationExecutions`, `DescribeNexusOperationExecution`, `ListNexusOperationExecutions`, `PollNexusOperationExecution`
+- 스케줄과 일괄 작업 조회: `DescribeSchedule`, `ListSchedules`, `CountSchedules`, `ListScheduleMatchingTimes`, `DescribeBatchOperation`, `ListBatchOperations`
+- 큐와 워커 조회: `DescribeTaskQueue`, `ListTaskQueuePartitions`, `ListWorkers`, `CountWorkers`, `DescribeWorker`, `FetchWorkerConfig`, `GetWorkerBuildIdCompatibility`, `GetWorkerVersioningRules`, `GetWorkerTaskReachability`, `DescribeDeployment`, `ListDeployments`, `GetDeploymentReachability`, `GetCurrentDeployment`, `DescribeWorkerDeployment`, `DescribeWorkerDeploymentVersion`, `ListWorkerDeployments`
+- 클러스터 조회: `DescribeNamespace`, `ListNamespaces`, `GetClusterInfo`, `GetSearchAttributes`, `DescribeWorkflowRule`, `ListWorkflowRules`
+- OperatorService: `ListSearchAttributes`, `ListClusters`, `ListNexusEndpoints`, `GetNexusEndpoint`
+- 없는 것: 시작, 신호, 리셋, 삭제, 일괄 작업, 스케줄 변경. UI의 해당 버튼은 권한 오류를 냄
+
+#### admin
+
+`operator`의 전부와 아래
+
+- 네임스페이스: `RegisterNamespace`, `UpdateNamespace`
+- 실행 복구: `SignalWorkflowExecution`, `ResetWorkflowExecution`, `DeleteWorkflowExecution`, `StartBatchOperation`, `StopBatchOperation`, `PauseWorkflowExecution`, `UnpauseWorkflowExecution`, `UpdateWorkflowExecutionOptions`, `PauseActivity`, `UnpauseActivity`, `ResetActivity`, `UpdateActivityOptions`
+- 스케줄: `PatchSchedule`, `UpdateSchedule`, `DeleteSchedule`
+- 워커 배치 버전: `SetWorkerDeploymentCurrentVersion`, `SetWorkerDeploymentRampingVersion`, `DeleteWorkerDeployment`, `DeleteWorkerDeploymentVersion`
+- 큐: `UpdateTaskQueueConfig`
+- OperatorService: `DeleteNamespace`, `AddSearchAttributes`, `RemoveSearchAttributes`
+- 없는 것: AdminService 전부. `tdbg`가 필요해지면 그 메서드를 표에 더하는 PR을 만듦
+
+#### system
+
+frontend의 API 전부. 이 역할만 부를 수 있는 API의 이름은 `temporal-server/authz/testdata/system-only.txt`에 있음. 서버를 올려 새 API가 생기면 이 파일이나 위 목록에 넣기 전까지 `TestEveryAPIIsClassified`가 실패함
+
+### 종료를 일으키는 옵션
+
+종료 API가 없는 `dispatcher`와 `worker`는 다른 실행을 종료하는 옵션도 쓸 수 없음. 아래 값이 든 요청은 통째로 거부함.
+
+| 요청 | 거부하는 값 |
+|---|---|
+| 실행 시작 | `workflow_id_reuse_policy = TERMINATE_IF_RUNNING`, `workflow_id_conflict_policy = TERMINATE_EXISTING` |
+| 스케줄 생성과 변경 | `overlap_policy = TERMINATE_OTHER`, 시작할 실행의 `workflow_id_reuse_policy = TERMINATE_IF_RUNNING` |
+| 워크플로 작업 완료 | 자식 워크플로의 `workflow_id_reuse_policy = TERMINATE_IF_RUNNING` |
+
+- 워크플로 코드가 이 옵션을 쓰면 그 작업의 응답이 거부되고 부모 실행은 재시도를 되풀이함. 코드를 고쳐 배포해야 풀림
+- 부모가 끝날 때 자기 자식을 종료하는 `parent_close_policy`는 막지 않음
+
+### 서버 자신의 큐와 워크플로
+
+스케줄은 서버 자신의 워크플로 `temporal-sys-scheduler:<스케줄 ID>`가 `bot-runtime`의 큐 `temporal-sys-per-ns-tq`에서 돌림. 이 워크플로에 보내는 `patch`, `update` 신호는 스케줄 변경과 같아, 막지 않으면 종료 권한 없이 돌던 실행을 종료할 수 있음. `temporal-sys-`로 시작하는 이름을 아래처럼 거부함.
+
+| 보는 것 | 자리 | 거부하는 역할 | 이유 |
+|---|---|---|---|
+| 큐 이름. sticky 큐의 `normal_name`도 봄 | 폴링, 워커 종료와 하트비트, 실행 시작(완료 콜백 포함), 스케줄 생성과 변경, 워크플로 작업 완료의 활동·자식·이어하기 명령과 sticky 속성, 조회 작업의 토큰 | `system`이 아닌 모두 | `internal_task_queue` |
+| 대상 워크플로 ID | 실행 시작과 취소, 기록 조회, `ResetStickyTaskQueue`, 스케줄이 시작할 실행, 워크플로 작업 완료의 신호·취소·자식 시작 명령, 작업 토큰 | `dispatcher`, `worker` | `internal_workflow` |
+
+- 작업 토큰은 서명이 없어 부르는 쪽이 만들 수 있음. 안에 적힌 워크플로 ID를 봄
+- 기록 조회를 막는 이유는 시스템 워커의 sticky 큐 이름. 서버는 그 이름만 맞으면 `normal_name`이 달라도 스케줄의 작업을 줌
+- Nexus 엔드포인트 `__temporal_system`을 부르는 명령은 거부함. 서버가 대신 신호를 보내는 기능이고 대상이 직렬화된 입력 안에 있음. 서버의 기본 설정에서는 꺼져 있음
+- 요청이나 토큰을 읽지 못하면 `internal_workflow`로 거부함
+- 봇 워크플로 사이의 신호와 취소, 디스패처의 스케줄 API는 그대로 됨
+
+### 거부 기록
+
+- 부르는 쪽은 `PermissionDenied`와 `Request unauthorized.`만 받음. 스트림 요청은 서버 1.33.0이 코드를 바꾸지 않아 `Unknown`에 같은 문구. 이유는 서버에만 남음
+- 지표 `authz_denied_requests`: 라벨 `role`, `reason`. 이유는 `unknown_subject`, `unknown_api`, `api_not_allowed`, `namespace_not_allowed`, `terminate_policy`, `internal_task_queue`, `internal_workflow`
+- 로그: Warn `Temporal API 요청 거부`에 `subject`, `role`, `api`, `namespace`, `reason`. 요청 본문은 남기지 않음. 초당 10줄까지이고 넘친 거부도 지표에는 들어감
+- 경보 `TemporalRequestDenied`가 한 건이라도 울림. 볼 곳은 [절차](../runbooks/temporal/alerts.md#temporalrequestdenied)
+
+### 서버 이미지
+
+- 태그는 `<Temporal 버전>-<temporal-server/의 트리 해시 앞 12자>`. 브랜치에 push하면 `.github/workflows/temporal-server-image.yml`이 발행하고 실행 요약에 다이제스트를 남김. 다음 커밋에서 `versions.yaml`, `charts/bot-platform/values.yaml`, `compose/data.yaml`에 적음
+- 배포가 믿는 것은 다이제스트. `tests/temporal-authz.sh`가 이미지 안의 실행 파일을 소스에서 다시 빌드한 것과 비교함
+- 패키지를 공개로 바꾸기 전에는 `docker login ghcr.io`를 한 곳에서만 받을 수 있음. 사내 클러스터에는 그 뒤에 배포함
+
+### 권한의 남는 위험
+
+- `temporal-frontend` 인증서는 서버 인증서와 `admin` 주체를 겸함. frontend 파드의 키가 새면 `admin` 권한도 샘
+- `temporal-worker` 인증서는 `system` 권한. 서버 파드와 시험용 스택 밖에 두지 않음
+- 워커는 워크플로 명령으로 같은 네임스페이스의 다른 봇 실행에 취소와 신호를 보낼 수 있음. 스케줄 워크플로로 가는 신호는 [거부함](#서버-자신의-큐와-워크플로). 허용하면 스케줄이 돌리던 실행의 종료로 이어짐
+- 봇의 큐는 나누지 않음. 워커 인증서로 `bot-runtime`에 있는 봇의 큐를 모두 폴링하고, 다른 봇 실행의 작업 토큰을 만들어 응답할 수 있음
+- 시스템 워커의 sticky 큐는 이름이 `<호스트>:<UUID>`라 이름으로 가리지 못함. 그 이름을 아는 워커는 스케줄의 작업을 가져가 늦출 수 있음. 가져간 작업에 응답하는 것은 거부됨. 이름이 적힌 스케줄의 기록은 볼 수 없지만, `admin`이 만든 일괄 작업은 워크플로 ID가 `temporal-sys-`로 시작하지 않아 그 ID를 알면 기록에서 읽을 수 있음
 
 ## Web UI
 
@@ -157,7 +276,7 @@ Temporal은 [연결 풀](postgres.md#연결-풀)을 거치지 않고 `temporal-p
 - SSO를 붙이려면 필요한 것
   - UI에서 IdP로 나가는 경로. UI는 시작할 때 IdP의 설정을 읽지 못하면 종료하므로 경로보다 먼저 켤 수 없음(ui 2.61.0 소스 확인)
   - 사람이 쓰는 화면의 인바운드 경로. 지금 있는 것은 웹훅 전용([웹훅 인바운드](ingress.md))
-  - Authorizer(#34). UI 로그인만으로는 frontend에 바로 붙는 접속을 막지 못함
+  - 사람별 권한. 지금은 UI에 닿는 사람이 모두 `temporal-web`의 역할 `operator`를 씀([권한](#권한))
 
 ## 지표와 경보
 
@@ -172,6 +291,7 @@ Temporal은 [연결 풀](postgres.md#연결-풀)을 거치지 않고 `temporal-p
 | 큐 백로그 | 워커가 묻는데도 가장 오래된 작업이 5분을 넘긴 상태가 5분 | 티켓 | `TemporalTaskQueueBacklogOld` |
 | persistence 지연 | 저장소별 p99 100ms 초과 10분. [ADR-0005](../decisions/0005-temporal-자체-운영.md)의 문턱 | 티켓 | `TemporalPersistenceLatencyHigh` |
 | shard 잠금 대기 | 메모리 잠금이나 DB 쓰기 차례 대기의 p95 5ms 초과 15분. [shard 수를 고르는 기준](../measurements/temporal-shards.md)과 같음 | 티켓 | `TemporalShardWaitHigh` |
+| 권한 없는 요청 | 5분 안에 거부가 한 건이라도 있음 | 티켓 | `TemporalRequestDenied` |
 | 워크플로 실패율 | 큐별로 최근 1시간에 끝난 실행의 20%를 넘고 3건 이상 실패(시간 초과 포함) | 티켓 | `TemporalWorkflowFailuresHigh` |
 
 - ADR-0005에서 온 두 기준 말고는 시작값. 첫 달 운영 기록으로 고침

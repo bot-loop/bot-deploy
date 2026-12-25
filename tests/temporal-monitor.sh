@@ -236,7 +236,8 @@ client() {
   shift
   docker create --name "$name" --network "${project}_app" -v "$tmp/client:/client:ro" --entrypoint /client/monitor \
     "$(yq '.services.temporal-namespaces.image' compose/data.yaml)" \
-    -address bot-platform-temporal-frontend:7233 -server-name temporal-frontend -tls /client -namespace bot-runtime "$@" &&
+    -address bot-platform-temporal-frontend:7233 -server-name temporal-frontend -tls /client/bot-worker-tls \
+    -starter-tls /client/bot-dispatcher-tls -namespace bot-runtime "$@" &&
     docker network connect --alias temporal-sdk "${project}_temporal-metrics" "$name" && docker start "$name"
 }
 
@@ -246,8 +247,7 @@ starts() {
   CGO_ENABLED=0 GOOS=linux GOARCH=$(docker version -f '{{.Server.Arch}}') go build -trimpath -ldflags='-s -w' \
     -o "$tmp/client/monitor" ./tests/fixtures/temporal/monitor || return 1
   # secrets-owner가 소유자를 바꾸므로 클라이언트는 사본을 씀
-  cp "$tmp"/secrets/temporal-web-tls/{tls.crt,tls.key,ca.crt} "$tmp/client/" &&
-    chmod 755 "$tmp/client" "$tmp/client/monitor" && chmod 644 "$tmp"/client/{tls.crt,tls.key,ca.crt} || return 1
+  cp -R "$tmp"/secrets/{bot-worker-tls,bot-dispatcher-tls} "$tmp/client/" && chmod -R a+rX "$tmp/client" || return 1
   printf '%s\n' "BOT_SECRETS_DIR=$tmp/secrets" PG_INIT=allow >"$tmp/test.env"
   dc up -d --wait --wait-timeout 300 --quiet-pull --pull "${PULL:-missing}" temporal-ui prometheus >"$tmp/up" 2>&1 ||
     { cat "$tmp/up"; dc logs --tail 40 temporal temporal-schema temporal-namespaces prometheus; return 1; }
@@ -311,7 +311,7 @@ queue_without_worker_fires() {
 # 워커가 있는 큐와 떠 있는 서버에서는 울리지 않음
 healthy_parts_stay_quiet() {
   local name
-  for name in TemporalServiceMissing TemporalFrontendErrorsHigh TemporalActivityTasksNotPolled TemporalTaskQueueBacklogOld; do
+  for name in TemporalServiceMissing TemporalFrontendErrorsHigh TemporalRequestDenied TemporalActivityTasksNotPolled TemporalTaskQueueBacklogOld; do
     lacks "ALERTS{alertname=\"$name\",alertstate=\"firing\"}" || { query "ALERTS{alertname=\"$name\"}"; return 1; }
   done
   lacks 'ALERTS{alertname="TemporalWorkflowTasksNotPolled",alertstate="firing",bot_group!="domain-docs-team"}' ||

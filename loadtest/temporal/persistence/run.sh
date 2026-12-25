@@ -98,7 +98,8 @@ prepare() {
   compose/tls/certs.sh issue "$work/secrets" >/dev/null
   # secrets-owner가 소유자를 바꾸므로 부하 쪽은 사본을 씀
   mkdir "$work/client"
-  cp "$work"/secrets/temporal-web-tls/{tls.crt,tls.key,ca.crt} "$work/client/"
+  # 네임스페이스 등록, 시작, 폴링을 한 접속으로 함. 이 스택 안에서만 쓰는 시스템 권한
+  cp "$work"/secrets/temporal-worker-tls/{tls.crt,tls.key,ca.crt} "$work/client/"
   chmod 644 "$work"/client/*
 
   # 파일에 운영 DB의 경로가 있어도 따라가지 않게 자원 상한만 가져옴

@@ -67,7 +67,7 @@ docs/runbooks/compose-upgrade.sh temporal env/company.env env/company.private.en
 
 - 마이너를 건너뛰거나 내리는 변경, 서버와 스키마 도구의 버전이 다른 변경은 거부
 - 서버가 하나라 교체하는 동안 워크플로가 멈췄다가 이어짐. 이벤트는 inbox에 남음([ADR-0005](../decisions/0005-temporal-자체-운영.md))
-- 되돌리기는 `rollback temporal`. 서버만 한 마이너 전으로 돌리고 스키마는 새 버전으로 둠. Temporal은 이웃한 마이너 사이의 호환만 보장함([공식 절차](https://docs.temporal.io/self-hosted-guide/upgrade-server))
+- 되돌리기는 `rollback temporal`. 서버만 한 마이너 전으로 돌리고 스키마는 새 버전으로 둠. 전 이미지가 공식 `temporalio/server`면 [권한 검사](../design/temporal.md#권한)도 없어지므로 원인을 고칠 때까지만 둠. Temporal은 이웃한 마이너 사이의 호환만 보장함([공식 절차](https://docs.temporal.io/self-hosted-guide/upgrade-server))
 - `numHistoryShards`는 바꾸지 않음
 
 ## Postgres 마이너

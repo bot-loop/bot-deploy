@@ -116,7 +116,7 @@ render_target() {
 
 render_first_install() {
   render --set tags.data=false >"$tmp/first.yaml" || return 1
-  if images "$tmp/first.yaml" | grep -E 'temporalio|langfuse|opensearch|opentelemetry'; then
+  if images "$tmp/first.yaml" | grep -E 'temporalio|bot-loop/temporal-server|langfuse|opensearch|opentelemetry'; then
     echo "1단계에 데이터 구성요소가 들어 있음"
     return 1
   fi
@@ -143,8 +143,9 @@ versions_match_rendered_images() {
   local server postgres
   server=$(yq '.images[] | select(.name == "server") | .tag' versions.yaml)
   postgres=$(yq '.images[] | select(.name == "postgresql") | .tag' versions.yaml)
-  [ "$(yq '.platform.temporal' versions.yaml)" = "$server" ] ||
-    { echo "platform.temporal이 server 태그와 다름: $server"; return 1; }
+  # 뒤의 12자리는 temporal-server/의 트리 해시(docs/design/temporal.md 「서버 이미지」)
+  [[ $server =~ ^(.+)-[0-9a-f]{12}$ ]] && [ "$(yq '.platform.temporal' versions.yaml)" = "${BASH_REMATCH[1]}" ] ||
+    { echo "server 태그가 <platform.temporal>-<해시 12자>가 아님: $server"; return 1; }
   [ "$(yq '.platform.postgres' versions.yaml)" = "${postgres%%-*}" ] ||
     { echo "platform.postgres가 postgresql 태그와 다름: $postgres"; return 1; }
 }

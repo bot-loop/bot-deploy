@@ -1,4 +1,5 @@
 // flow는 tests/temporal.sh가 Temporal의 진행을 재는 워커 겸 클라이언트다.
+// 서버의 역할이 나뉘어 있어 워커와 시작하는 쪽이 다른 인증서로 접속한다.
 // 쉬지 않는 워크플로 넷과 1초마다 새로 시작하는 짧은 워크플로를 돌리고
 // 표준 출력에 <시각 ms> <흐름> start|ok|retry|fail <설명>을 한 줄씩 남긴다.
 // runs의 ok는 설명에 첫 시작 요청부터 완료까지 걸린 ms를 적는다.
@@ -38,7 +39,8 @@ const (
 func main() {
 	address := flag.String("address", "", "Temporal frontend 주소")
 	serverName := flag.String("server-name", "", "frontend 인증서의 이름")
-	tlsDir := flag.String("tls", "", "tls.crt, tls.key, ca.crt가 있는 폴더")
+	tlsDir := flag.String("tls", "", "워커의 tls.crt, tls.key, ca.crt가 있는 폴더")
+	starterTLS := flag.String("starter-tls", "", "워크플로를 시작하고 기다리는 쪽의 인증서 폴더")
 	namespace := flag.String("namespace", "", "이미 있는 네임스페이스")
 	length := flag.Duration("for", 0, "이 시간 뒤에 끝냄. 0이면 신호를 받을 때까지")
 	flag.Parse()
@@ -49,28 +51,25 @@ func main() {
 		ctx, cancel = context.WithTimeout(ctx, *length)
 		defer cancel()
 	}
-	if err := run(ctx, *address, *serverName, *tlsDir, *namespace); err != nil {
+	if err := run(ctx, *address, *serverName, *tlsDir, *starterTLS, *namespace); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, address, serverName, tlsDir, namespace string) error {
-	tlsConfig, err := loadTLS(tlsDir, serverName)
+func run(ctx context.Context, address, serverName, tlsDir, starterTLS, namespace string) error {
+	bot, err := dial(ctx, address, serverName, tlsDir, namespace)
 	if err != nil {
 		return err
 	}
-	c, err := client.DialContext(ctx, client.Options{
-		HostPort: address, Namespace: namespace, ConnectionOptions: client.ConnectionOptions{TLS: tlsConfig},
-		// SDK의 기본 로거는 표준 출력에 써서 기록과 섞임
-		Logger: log.NewStructuredLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))),
-	})
+	defer bot.Close()
+	starter, err := dial(ctx, address, serverName, starterTLS, namespace)
 	if err != nil {
 		return err
 	}
-	defer c.Close()
+	defer starter.Close()
 
-	w := worker.New(c, queue, worker.Options{})
+	w := worker.New(bot, queue, worker.Options{})
 	w.RegisterWorkflow(steady)
 	w.RegisterWorkflow(short)
 	w.RegisterActivityWithOptions(tick, activity.RegisterOptions{Name: "tick"})
@@ -81,7 +80,7 @@ func run(ctx context.Context, address, serverName, tlsDir, namespace string) err
 
 	for i := range steadyFlows {
 		id := fmt.Sprintf("steady-%d", i+1)
-		if _, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: queue}, steady, id); err != nil {
+		if _, err := starter.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: queue}, steady, id); err != nil {
 			return fmt.Errorf("%s 시작: %w", id, err)
 		}
 	}
@@ -101,7 +100,7 @@ func run(ctx context.Context, address, serverName, tlsDir, namespace string) err
 			defer cancel()
 			begin := time.Now()
 			record(runs, "start", "")
-			if err := startAndWait(runCtx, c, fmt.Sprintf("short-%d", begin.UnixNano())); err != nil {
+			if err := startAndWait(runCtx, starter, fmt.Sprintf("short-%d", begin.UnixNano())); err != nil {
 				record(runs, "fail", err.Error())
 				return
 			}
@@ -165,6 +164,18 @@ func tick(_ context.Context, flow string) error {
 
 func record(flow, result, detail string) {
 	fmt.Printf("%d %s %s %s\n", time.Now().UnixMilli(), flow, result, detail)
+}
+
+func dial(ctx context.Context, address, serverName, tlsDir, namespace string) (client.Client, error) {
+	tlsConfig, err := loadTLS(tlsDir, serverName)
+	if err != nil {
+		return nil, err
+	}
+	return client.DialContext(ctx, client.Options{
+		HostPort: address, Namespace: namespace, ConnectionOptions: client.ConnectionOptions{TLS: tlsConfig},
+		// SDK의 기본 로거는 표준 출력에 써서 기록과 섞임
+		Logger: log.NewStructuredLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))),
+	})
 }
 
 func loadTLS(dir, serverName string) (*tls.Config, error) {

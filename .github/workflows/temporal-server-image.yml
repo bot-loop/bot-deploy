@@ -1,0 +1,57 @@
+name: temporal-server-image
+
+# 병합 전에 다이제스트를 적을 수 있도록 브랜치에서 발행함. 포크 PR에서는 돌지 않음
+# 배포가 믿는 것은 태그가 아닌 고정한 다이제스트이고, 내용은 tests/temporal-authz.sh가 소스와 비교함
+on:
+  push:
+    paths: [temporal-server/**]
+
+permissions:
+  contents: read
+  packages: write
+
+# 같은 태그를 두 실행이 함께 만들지 않게 함
+concurrency:
+  group: temporal-server-image
+
+jobs:
+  publish:
+    if: github.repository == 'bot-loop/bot-deploy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 이미 발행한 태그인지 확인
+        id: tag
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's|^\tgo.temporal.io/server v||p' temporal-server/go.mod)
+          tree=$(git rev-parse HEAD:temporal-server)
+          image=ghcr.io/bot-loop/temporal-server:$version-${tree:0:12}
+          echo "image=$image" >>"$GITHUB_OUTPUT"
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}' 2>"$RUNNER_TEMP/inspect"); then
+            echo "이미 있음 \`$image@$digest\`" >>"$GITHUB_STEP_SUMMARY"
+          elif grep -qiE 'not found|manifest unknown|name unknown' "$RUNNER_TEMP/inspect"; then
+            echo publish=true >>"$GITHUB_OUTPUT"
+          else
+            cat "$RUNNER_TEMP/inspect" >&2
+            exit 1
+          fi
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.tag.outputs.publish
+        with:
+          go-version-file: temporal-server/go.mod
+          cache-dependency-path: temporal-server/go.sum
+      - name: 발행
+        if: steps.tag.outputs.publish
+        env:
+          IMAGE: ${{ steps.tag.outputs.image }}
+        run: |
+          temporal-server/build.sh out/temporal-server
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64 --provenance=false --push \
+            --metadata-file out/metadata.json -t "$IMAGE" -f temporal-server/Dockerfile out/temporal-server
+          digest=$(jq -r '.["containerimage.digest"]' out/metadata.json)
+          echo "\`${IMAGE}@${digest}\`" >>"$GITHUB_STEP_SUMMARY"
