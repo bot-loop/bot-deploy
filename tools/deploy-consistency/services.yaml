@@ -27,6 +27,10 @@ services:
       - Job/bot-platform-temporal-schema-*/manage-schema-default-store
       - Job/bot-platform-temporal-schema-*/manage-schema-visibility-store
     compose: [temporal-schema]
+  - name: temporal-namespaces
+    image: admin-tools
+    helm: [Job/bot-platform-temporal-namespace/create-namespace-*]
+    compose: [temporal-namespaces]
   - name: temporal-ui
     image: ui
     helm: [Deployment/bot-platform-temporal-web/temporal-web]
@@ -95,6 +99,7 @@ single:
   - {helm: Deployment/bot-platform-clickhouse-operator-controller-manager/manager, image: clickhouse-operator, why: 쿠버네티스 운영자}
   - {helm: Deployment/bot-platform-temporal-admintools/admin-tools, image: admin-tools, why: 사람이 들어가 쓰는 도구 파드}
   - {helm: Job/bot-platform-temporal-schema-*/done, image: admin-tools, why: 스키마 초기화 컨테이너 뒤에 끝나는 빈 컨테이너}
+  - {helm: Job/bot-platform-temporal-namespace/done, image: admin-tools, why: 네임스페이스 초기화 컨테이너 뒤에 끝나는 빈 컨테이너}
   - {helm: StatefulSet/opensearch-cluster-master/fsgroup-volume, image: busybox, why: 볼륨 소유자를 바꾸는 초기화 컨테이너}
   - {helm: StatefulSet/opensearch-cluster-master/configfile, image: opensearch, why: 설정 파일을 만드는 초기화 컨테이너}
   - {compose: pg-audit-index, image: opensearch, why: 보관 정책을 등록하는 일회성 컨테이너. 쿠버네티스는 초기화 컨테이너}

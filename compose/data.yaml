@@ -91,6 +91,41 @@ services:
       start_period: 60s
     deploy: {resources: {limits: {cpus: "${TEMPORAL_CPUS:?}", memory: "${TEMPORAL_MEMORY:?}", pids: 512}}}
 
+  # 봇이 붙기 전에 네임스페이스를 만듦. 이미 있으면 건드리지 않음. 목록은 values.yaml의 namespaces와 같음
+  temporal-namespaces:
+    <<: *common
+    image: docker.io/temporalio/admin-tools:1.33.0@sha256:6a92ffde3fd4d949204e3216b0c749bcc536b2902ec808ea665059762fcca27f
+    restart: "no"
+    environment:
+      TEMPORAL_ADDRESS: bot-platform-temporal-frontend:7233
+      TEMPORAL_TLS: "true"
+      TEMPORAL_TLS_SERVER_CA_CERT_PATH: /etc/temporal/tls/client/ca.crt
+      TEMPORAL_TLS_SERVER_NAME: temporal-frontend
+      TEMPORAL_TLS_CLIENT_CERT_PATH: /etc/temporal/tls/client/tls.crt
+      TEMPORAL_TLS_CLIENT_KEY_PATH: /etc/temporal/tls/client/tls.key
+    command:
+      - sh
+      - -euc
+      - |
+        for namespace in bot-runtime ontology; do
+          tries=30
+          until temporal operator namespace describe -n "$$namespace" ||
+            temporal operator namespace create -n "$$namespace" --retention 30d; do
+            tries=$$((tries - 1))
+            [ "$$tries" -gt 0 ]
+            sleep 2
+          done
+        done
+    secrets:
+      - {source: temporal-frontend-tls-crt, target: /etc/temporal/tls/client/tls.crt}
+      - {source: temporal-frontend-tls-key, target: /etc/temporal/tls/client/tls.key}
+      - {source: temporal-frontend-tls-ca, target: /etc/temporal/tls/client/ca.crt}
+    depends_on:
+      temporal: {condition: service_healthy}
+      secrets-owner: {condition: service_completed_successfully}
+    networks: [app]
+    deploy: {resources: {limits: {cpus: "0.5", memory: 256M, pids: 64}}}
+
   temporal-ui:
     <<: *common
     image: docker.io/temporalio/ui:2.61.0@sha256:182cf87609221e4629beb63e81642c04933b4527681f2ac0a669188e4cd2901a
@@ -107,6 +142,7 @@ services:
       - {source: temporal-web-tls-ca, target: /etc/temporal/tls/ca.crt}
     depends_on:
       temporal: {condition: service_healthy}
+      temporal-namespaces: {condition: service_completed_successfully}
       secrets-owner: {condition: service_completed_successfully}
     networks:
       app: {aliases: [bot-platform-temporal-web]}

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "temporal-namespaces 환경 변수",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "TEMPORAL_ADDRESS": {"type": "string", "pattern": "^[A-Za-z0-9.-]+:[0-9]+$"},
+    "TEMPORAL_TLS": {"type": "string", "enum": ["true"]},
+    "TEMPORAL_TLS_SERVER_CA_CERT_PATH": {"type": "string", "pattern": "^/"},
+    "TEMPORAL_TLS_SERVER_NAME": {"type": "string", "pattern": "^[A-Za-z0-9.-]+$"},
+    "TEMPORAL_TLS_CLIENT_CERT_PATH": {"type": "string", "pattern": "^/"},
+    "TEMPORAL_TLS_CLIENT_KEY_PATH": {"type": "string", "pattern": "^/"}
+  }
+}
