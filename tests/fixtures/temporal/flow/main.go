@@ -3,6 +3,7 @@
 // 쉬지 않는 워크플로 넷과 1초마다 새로 시작하는 짧은 워크플로를 돌리고
 // 표준 출력에 <시각 ms> <흐름> start|ok|retry|fail <설명>을 한 줄씩 남긴다.
 // runs의 ok는 설명에 첫 시작 요청부터 완료까지 걸린 ms를 적는다.
+// -across를 주면 신호 finish를 받을 때까지 도는 워크플로 across도 하나 시작한다. 업그레이드를 걸치는 실행을 보는 데 쓴다.
 package main
 
 import (
@@ -34,6 +35,8 @@ const (
 	steadyFlows = 4
 	// 짧은 워크플로의 흐름 이름
 	runs = "runs"
+	// 신호를 받아야 끝나는 워크플로의 ID이자 흐름 이름
+	acrossID = "across"
 )
 
 func main() {
@@ -43,6 +46,7 @@ func main() {
 	starterTLS := flag.String("starter-tls", "", "워크플로를 시작하고 기다리는 쪽의 인증서 폴더")
 	namespace := flag.String("namespace", "", "이미 있는 네임스페이스")
 	length := flag.Duration("for", 0, "이 시간 뒤에 끝냄. 0이면 신호를 받을 때까지")
+	withAcross := flag.Bool("across", false, "신호 finish를 받을 때까지 도는 워크플로를 하나 더 시작함")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -51,13 +55,13 @@ func main() {
 		ctx, cancel = context.WithTimeout(ctx, *length)
 		defer cancel()
 	}
-	if err := run(ctx, *address, *serverName, *tlsDir, *starterTLS, *namespace); err != nil {
+	if err := run(ctx, *address, *serverName, *tlsDir, *starterTLS, *namespace, *withAcross); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, address, serverName, tlsDir, starterTLS, namespace string) error {
+func run(ctx context.Context, address, serverName, tlsDir, starterTLS, namespace string, withAcross bool) error {
 	bot, err := dial(ctx, address, serverName, tlsDir, namespace)
 	if err != nil {
 		return err
@@ -72,6 +76,7 @@ func run(ctx context.Context, address, serverName, tlsDir, starterTLS, namespace
 	w := worker.New(bot, queue, worker.Options{})
 	w.RegisterWorkflow(steady)
 	w.RegisterWorkflow(short)
+	w.RegisterWorkflow(across)
 	w.RegisterActivityWithOptions(tick, activity.RegisterOptions{Name: "tick"})
 	if err := w.Start(); err != nil {
 		return err
@@ -82,6 +87,11 @@ func run(ctx context.Context, address, serverName, tlsDir, starterTLS, namespace
 		id := fmt.Sprintf("steady-%d", i+1)
 		if _, err := starter.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: queue}, steady, id); err != nil {
 			return fmt.Errorf("%s 시작: %w", id, err)
+		}
+	}
+	if withAcross {
+		if _, err := starter.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: acrossID, TaskQueue: queue}, across); err != nil {
+			return fmt.Errorf("%s 시작: %w", acrossID, err)
 		}
 	}
 	var started sync.WaitGroup
@@ -139,6 +149,20 @@ func steady(ctx workflow.Context, id string) error {
 		}
 	}
 	return workflow.NewContinueAsNewError(ctx, steady, id)
+}
+
+// across는 신호를 받을 때까지 1초마다 액티비티를 돌리고 돌린 횟수를 결과로 낸다.
+func across(ctx workflow.Context) (int, error) {
+	ctx = withTimeout(ctx)
+	finish := workflow.GetSignalChannel(ctx, "finish")
+	for n := 1; ; n++ {
+		if err := workflow.ExecuteActivity(ctx, "tick", acrossID).Get(ctx, nil); err != nil {
+			return n, err
+		}
+		if signaled, _ := finish.ReceiveWithTimeout(ctx, time.Second, nil); signaled {
+			return n, nil
+		}
+	}
 }
 
 func short(ctx workflow.Context) error {

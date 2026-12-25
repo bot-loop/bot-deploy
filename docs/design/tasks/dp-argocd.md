@@ -67,6 +67,7 @@ argocd app sync bot-platform
 3. `bot-platform-services`가 `main`을 읽어 맞춤
 
 - Postgres 이미지를 바꾸는 PR은 클러스터를 먼저 올린 뒤 병합함([업그레이드 런북](../../runbooks/postgres-upgrade.md#이미지를-바꾸는-순서)). 먼저 병합하면 `bot-platform-data`의 동기화가 정책에 막혀 실패함
+- Temporal 서버의 버전 PR도 스크립트로 먼저 올린 뒤 병합함([업그레이드 런북](../../runbooks/temporal-upgrade.md)). 먼저 병합하면 막는 정책이 없어 백업과 마이너 간격을 확인하지 않고 바뀜
 - 서비스를 처음 더하는 PR은 `dp-umbrella.md`의 「서비스 차트 추가」를 따름
 - 서비스 저장소 CI의 PR 생성은 아직 없음. 서비스 차트가 나온 뒤 서비스 저장소에서 만듦
 
@@ -122,6 +123,11 @@ argocd app wait bot-platform-operators --sync --health
 
 앞 단계가 실패하면 뒤 단계를 동기화하지 않고 「되돌림」을 따름.
 
+### Temporal 스키마 Job
+
+- 이름에 차트 버전과 리비전만 들어감. 차트 버전 그대로 이미지만 올리면 Job 수정이 `field is immutable`로 거부됨
+- `values.yaml`의 `temporal.schema.jobAnnotations`에 `argocd.argoproj.io/sync-options: Force=true,Replace=true`를 둬 이 Job만 지우고 다시 만듦.
+
 ## 되돌림
 
 `targetRevision`을 이전 커밋으로 바꾸고 상위 Application을 동기화. 세 Application이 모두 그 커밋을 읽음. 값 저장소는 `main` 그대로.
@@ -147,7 +153,6 @@ argocd app sync bot-platform
 - Argo CD 적용 전체. Application 스키마 검증, 여러 소스의 값 파일 읽기, wave 대기, 위 명령
 - 사내 Argo CD 버전. 여러 소스와 `helm.valuesObject`를 지원해야 함
 - 리소스 추적 방식이 label이면 차트의 `app.kubernetes.io/instance`를 덮음. 기본값인 annotation인지 확인
-- Temporal 스키마 Job은 이름에 차트 버전과 리비전만 들어감. 차트 버전 그대로 이미지만 올리면 Job 수정이 거부될 것으로 예상
 - Helm `pre-install` hook인 `bot-platform-s3-sftp-secret`은 동기화마다 새 값이 될 것으로 예상. 읽는 파드는 없음
 
 ## 출처
