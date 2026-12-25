@@ -90,7 +90,7 @@ services:
   # Postgres나 exporter를 기다리지 않음. 떠 있지 않은 것이 경보의 대상
   prometheus:
     <<: *common
-    labels: {bot-platform.config: "e4d707fa86d1"}
+    labels: {bot-platform.config: "c311201957aa"}
     image: docker.io/prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     user: "1001:1001"
     command:
@@ -99,6 +99,7 @@ services:
     configs:
       - {source: prometheus-config, target: /etc/prometheus/prometheus.yaml}
       - {source: postgres-alerts, target: /etc/prometheus/rules/postgres.yaml}
+      - {source: capacity-alerts, target: /etc/prometheus/rules/capacity.yaml}
     volumes: ["${PROMETHEUS_DATA:?}:/prometheus"]
     depends_on:
       monitor-owner: {condition: service_completed_successfully}
@@ -138,6 +139,8 @@ services:
 configs:
   postgres-alerts:
     file: ../alerts/postgres.yaml
+  capacity-alerts:
+    file: ../alerts/capacity.yaml
   alertmanager-config:
     file: ../alerts/alertmanager.yaml
   alertmanager-entrypoint:

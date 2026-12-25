@@ -253,8 +253,8 @@ docker compose exec -u postgres restore-check /opt/restore-check/restore-check r
 | 데이터센터 | 5분 / 4시간. [원격지 replica cluster](#원격지-replica-cluster)가 있어야 함. 사내 리허설 전 | 5분 / 복구 리허설 값 | 같음 |
 | 잘못된 쓰기 | 직전 시각 / 2시간 | 직전 시각 / 2시간 | 같음 |
 
-- RPO 5분의 근거: 아카이브 간격 60초 + 전송 시간이고, 아카이브 나이 5분에 호출 경보가 울린다. 원격지 회선이 WAL 생성량을 따라가야 한다. 3단계 추정 WAL은 하루 약 20GB(평균 초당 2Mbit)다
-- RTO 2시간의 근거: 330GB를 초당 200MB로 복구하면 약 28분이고 WAL 재생과 확인을 더한다(추정). 저장소가 초당 50MB면 복사만 약 1시간 50분이라 달성하지 못한다. 복구 속도를 리허설에서 잰다
+- RPO 5분의 근거: 아카이브 간격 60초 + 전송 시간이고, 아카이브 나이 5분에 호출 경보가 울린다. 원격지 회선이 WAL 생성량을 따라가야 한다. 3단계 추정 WAL은 하루 약 44GB(평균 초당 4Mbit)다
+- RTO 2시간의 근거: 1년 뒤 네 클러스터를 합친 647GB를 차례로 초당 200MB로 복구하면 약 54분이고 WAL 재생과 확인을 더한다(추정). 저장소가 초당 50MB면 복사만 약 3시간 40분이라 달성하지 못한다. 복구 속도를 리허설에서 잰다
 - B는 이 표의 A 열을 운영 팀과 합의한다
 
 ## 연결 풀
@@ -347,10 +347,10 @@ A는 CNPG `Pooler`(`charts/bot-platform/templates/pooler/`), B와 C는 같은 �
 | 지표 없음 | 위 규칙이 읽는 지표가 15분 동안 없음 | 티켓 | `PostgresMetricsMissing` |
 | 복구 리허설 | 실패 1회 / 연속 2회 | 티켓 / 호출 | `PostgresRestoreCheckFailed` / `PostgresRestoreCheckFailedRepeatedly` |
 | 복구 리허설이 돌지 않음 | 마지막 리허설이 8일 넘게 지남 | 티켓 | `PostgresRestoreCheckStale` |
-| 디스크 가득 참 예상 | 14일 추세로 30일 안 | 티켓 | #27 |
+| 디스크 가득 참 예상 | 14일 추세로 30일 안. 자료가 14일에 못 미치면 예측하지 않음 | 티켓 | `PostgresVolumeFullWithin30Days`([산정과 비교](../measurements/postgres-capacity.md#증가-추세-경보)) |
 
 - 임계값은 시작값이다. 첫 달 운영 기록으로 고친다
-- 규칙은 `alerts/postgres.yaml`, 테스트는 `alerts/tests/postgres_test.yaml`. 경보마다 울리는 경우와 울리지 않는 경우를 임계값의 양쪽에서 본다
+- 규칙은 `alerts/postgres.yaml`과 `alerts/capacity.yaml`(증가 추세), 테스트는 `alerts/tests/`. 경보마다 울리는 경우와 울리지 않는 경우를 임계값의 양쪽에서 본다
 - 차트는 자기 폴더 밖의 파일을 읽지 못해 `charts/bot-platform/alerts/`에 `alerts/`의 파일을 가리키는 심볼릭 링크를 둔다. Helm은 렌더링할 때 링크를 따라갔다고 INFO 줄을 남긴다
 
 ### 수집
@@ -447,8 +447,9 @@ Compose에서 다른 점
 
 ## 용량
 
-- 산정 가정과 월 증가량은 `docs/design/infra-sizing.md`에 있다
-- 3단계 인스턴스당 볼륨: `temporal-pg` 600GB, `ontology-pg` 400GB, `runtime-pg` 100GB, `langfuse-pg` 50GB. 2단계는 합쳐서 100GB로 시작한다
+- 규모별 부하 가정은 `docs/design/infra-sizing.md`, 표별 행 크기와 첫해 산정표는 [Postgres 첫해 용량](../measurements/postgres-capacity.md)에 있다
+- 볼륨은 산정값의 3배로 잡고 WAL 볼륨을 나눈다. `values-company.yaml`의 볼륨이 이보다 작으면 `go test ./tools/pg-capacity/...`가 실패한다
+- 3단계 인스턴스당 볼륨: `temporal-pg` 600GB, `ontology-pg` 1,200GB, `runtime-pg` 120GB, `langfuse-pg` 50GB. 2단계는 합쳐서 200GB로 시작한다
 - 복제 슬롯이 WAL을 무한히 붙잡지 않게 `max_slot_wal_keep_size`를 WAL 볼륨의 절반으로 둔다
 
 ## 사내 공용 PG 요구 조건

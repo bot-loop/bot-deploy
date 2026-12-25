@@ -1,0 +1,114 @@
+# promtool test rules alerts/tests/capacity_test.yaml
+# 표본은 규칙과 같은 4분 간격이라 하루가 360개. 사용량은 4분에 2.8MB(하루 1.008GB)씩 늚
+rule_files: [../capacity.yaml]
+evaluation_interval: 4m
+
+tests:
+  - name: "CNPG: 29.4일 뒤 가득 차는 데이터 볼륨은 울리고 30.5일 뒤인 WAL 볼륨은 울리지 않음"
+    interval: 4m
+    input_series:
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="ontology-pg-1"}', values: '1000000000+2800000x5100'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="ontology-pg-1"}', values: '43831200000-2800000x5100'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="ontology-pg-1-wal"}', values: '1000000000+2800000x5100'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="ontology-pg-1-wal"}', values: '44940000000-2800000x5100'}
+    promql_expr_test:
+      - expr: round(pg:volume:days_until_full, 0.1)
+        eval_time: 14d2h
+        exp_samples:
+          - {labels: '{cluster="ontology-pg",volume="ontology-pg-1"}', value: 29.4}
+          - {labels: '{cluster="ontology-pg",volume="ontology-pg-1-wal"}', value: 30.5}
+    alert_rule_test:
+      - eval_time: 14d2h
+        alertname: PostgresVolumeFullWithin30Days
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: ontology-pg, volume: ontology-pg-1}
+            exp_annotations: {summary: "ontology-pg: 볼륨 ontology-pg-1의 14일 추세가 이어지면 29일 뒤 가득 참"}
+
+  - name: "자료가 14일에 못 미치면 10일 뒤 가득 차는 추세여도 예측하지 않음"
+    interval: 4m
+    input_series:
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="runtime-pg-1"}', values: '1000000000+2800000x5100'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="runtime-pg-1"}', values: '24276000000-2800000x5100'}
+    promql_expr_test:
+      - {expr: 'pg:volume:days_until_full', eval_time: 1d, exp_samples: []}
+      - {expr: 'pg:volume:days_until_full', eval_time: 13d23h56m, exp_samples: []}
+      - expr: round(pg:volume:days_until_full, 0.1)
+        eval_time: 14d
+        exp_samples: [{labels: '{cluster="runtime-pg",volume="runtime-pg-1"}', value: 10.1}]
+    alert_rule_test:
+      - {eval_time: 13d23h56m, alertname: PostgresVolumeFullWithin30Days, exp_alerts: []}
+      - {eval_time: 14d56m, alertname: PostgresVolumeFullWithin30Days, exp_alerts: []}
+      - eval_time: 14d1h
+        alertname: PostgresVolumeFullWithin30Days
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg, volume: runtime-pg-1}
+            exp_annotations: {summary: "runtime-pg: 볼륨 runtime-pg-1의 14일 추세가 이어지면 10일 뒤 가득 참"}
+
+  - name: "14일 전 표본이 있어도 그 사이 이틀이 비면 예측하지 않음"
+    interval: 4m
+    input_series:
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="runtime-pg-1"}', values: '1000000000+2800000x2500 _x720 9000000000+2800000x1900'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="runtime-pg-1"}', values: '9000000000x2500 _x720 9000000000x1900'}
+    promql_expr_test:
+      - {expr: 'pg:volume:days_until_full', eval_time: 14d2h, exp_samples: []}
+    alert_rule_test:
+      - {eval_time: 14d2h, alertname: PostgresVolumeFullWithin30Days, exp_alerts: []}
+
+  - name: "14일 전 시각의 수집만 30분 끊겼으면 계속 울림"
+    interval: 4m
+    input_series:
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="runtime-pg-1"}', values: '1000000000+2800000x180 _x8 1526400000+2800000x5100'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="runtime-pg-1"}', values: '9072000000x5300'}
+    alert_rule_test:
+      # 12시간부터 12시간 30분까지 끊김. 14일 12시간 20분이면 14일 전은 끊긴 구간의 가운데
+      - eval_time: 14d12h20m
+        alertname: PostgresVolumeFullWithin30Days
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg, volume: runtime-pg-1}
+            exp_annotations: {summary: "runtime-pg: 볼륨 runtime-pg-1의 14일 추세가 이어지면 9일 뒤 가득 참"}
+
+  - name: "늘지 않거나 줄어드는 볼륨에는 예상일이 없음"
+    interval: 4m
+    input_series:
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="langfuse-pg-1"}', values: '9000000000x5100'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="langfuse-pg-1"}', values: '1000000000x5100'}
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="temporal-pg-1"}', values: '30000000000-2800000x5100'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="temporal-pg-1"}', values: '1000000000+2800000x5100'}
+    promql_expr_test:
+      - {expr: 'pg:volume:days_until_full', eval_time: 14d2h, exp_samples: []}
+    alert_rule_test:
+      - {eval_time: 14d2h, alertname: PostgresVolumeFullWithin30Days, exp_alerts: []}
+
+  - name: "볼륨을 늘리면 늘린 뒤의 여유로 바로 다시 계산함"
+    interval: 4m
+    input_series:
+      - {series: 'kubelet_volume_stats_used_bytes{persistentvolumeclaim="temporal-pg-1"}', values: '1000000000+2800000x5280'}
+      - {series: 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="temporal-pg-1"}', values: '20160000000x5100 100800000000x180'}
+    alert_rule_test:
+      - eval_time: 14d2h
+        alertname: PostgresVolumeFullWithin30Days
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: temporal-pg, volume: temporal-pg-1}
+            exp_annotations: {summary: "temporal-pg: 볼륨 temporal-pg-1의 14일 추세가 이어지면 20일 뒤 가득 참"}
+      - {eval_time: 14d5h, alertname: PostgresVolumeFullWithin30Days, exp_alerts: []}
+
+  # 여유는 root 몫을 뺀 node_filesystem_avail_bytes. free로 계산하면 40일이라 울리지 않음
+  - name: "Compose: 같은 규칙. 봇 플랫폼의 볼륨이 아닌 파일 시스템은 보지 않음"
+    interval: 4m
+    input_series:
+      - {series: 'node_filesystem_size_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '100000000000x5100'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '54516000000-2800000x5100'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/volumes/runtime-pg/data"}', values: '34356000000-2800000x5100'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/"}', values: '100000000000x5100'}
+      - {series: 'node_filesystem_free_bytes{mountpoint="/"}', values: '34356000000-2800000x5100'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/"}', values: '34356000000-2800000x5100'}
+    promql_expr_test:
+      - expr: round(pg:volume:days_until_full, 0.1)
+        eval_time: 14d2h
+        exp_samples: [{labels: '{cluster="runtime-pg",volume="data"}', value: 20}]
+    alert_rule_test:
+      - eval_time: 14d2h
+        alertname: PostgresVolumeFullWithin30Days
+        exp_alerts:
+          - exp_labels: {severity: ticket, cluster: runtime-pg, volume: data}
+            exp_annotations: {summary: "runtime-pg: 볼륨 data의 14일 추세가 이어지면 20일 뒤 가득 참"}
