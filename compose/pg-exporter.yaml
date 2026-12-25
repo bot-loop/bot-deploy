@@ -90,20 +90,23 @@ services:
   # Postgres나 exporter를 기다리지 않음. 떠 있지 않은 것이 경보의 대상
   prometheus:
     <<: *common
-    labels: {bot-platform.config: "c311201957aa"}
+    labels: {bot-platform.config: "d9e30fb70ca4"}
     image: docker.io/prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     user: "1001:1001"
     command:
       - --config.file=/etc/prometheus/prometheus.yaml
       - --storage.tsdb.path=/prometheus
+      # 조회 API에는 인증이 없고 temporal-metrics에는 워커가 붙음. 조회는 컨테이너 안에서만 함
+      - --web.listen-address=127.0.0.1:9090
     configs:
       - {source: prometheus-config, target: /etc/prometheus/prometheus.yaml}
       - {source: postgres-alerts, target: /etc/prometheus/rules/postgres.yaml}
       - {source: capacity-alerts, target: /etc/prometheus/rules/capacity.yaml}
+      - {source: temporal-alerts, target: /etc/prometheus/rules/temporal.yaml}
     volumes: ["${PROMETHEUS_DATA:?}:/prometheus"]
     depends_on:
       monitor-owner: {condition: service_completed_successfully}
-    networks: [monitor]
+    networks: [monitor, temporal-metrics]
     healthcheck:
       test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9090/-/ready"]
       interval: 10s
@@ -141,6 +144,8 @@ configs:
     file: ../alerts/postgres.yaml
   capacity-alerts:
     file: ../alerts/capacity.yaml
+  temporal-alerts:
+    file: ../alerts/temporal.yaml
   alertmanager-config:
     file: ../alerts/alertmanager.yaml
   alertmanager-entrypoint:

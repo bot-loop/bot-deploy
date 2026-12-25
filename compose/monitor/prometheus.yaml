@@ -17,3 +17,20 @@ scrape_configs:
     # 지표 파일에 적힌 cluster와 instance를 그대로 씀
     honor_labels: true
     static_configs: [{targets: ["node-exporter:9100"]}]
+  - job_name: temporal
+    static_configs: [{targets: ["bot-platform-temporal-frontend:9090"], labels: {instance: temporal}}]
+    metric_relabel_configs:
+      # 규칙이 읽는 지표만 남김. 서버 하나가 큐마다 수백 개씩 냄
+      - action: keep
+        source_labels: [__name__]
+        regex: "persistence_requests|persistence_latency_bucket|visibility_persistence_latency_bucket\
+          |service_requests|service_errors|lock_latency_bucket|semaphore_latency_bucket\
+          |approximate_backlog_count|approximate_backlog_age_seconds|poll_success|poll_timeouts\
+          |task_schedule_to_start_latency_bucket|workflow_success|workflow_failed|workflow_timeout"
+  # 워커의 SDK 지표. 워커가 temporal-metrics 네트워크에서 이 별칭을 씀(docs/design/temporal.md 「워커가 맞출 것」)
+  - job_name: temporal-sdk
+    dns_sd_configs: [{names: [temporal-sdk], type: A, port: 9090, refresh_interval: 30s}]
+    metric_relabel_configs:
+      - action: keep
+        source_labels: [__name__]
+        regex: "temporal_(activity|workflow_task)_schedule_to_start_latency_seconds_bucket|temporal_activity_execution_failed_total"

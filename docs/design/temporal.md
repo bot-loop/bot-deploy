@@ -85,8 +85,93 @@ Temporal은 [연결 풀](postgres.md#연결-풀)을 거치지 않고 `temporal-p
   - 사람이 쓰는 화면의 인바운드 경로. 지금 있는 것은 웹훅 전용([웹훅 인바운드](ingress.md))
   - Authorizer(#34). UI 로그인만으로는 frontend에 바로 붙는 접속을 막지 못함
 
+## 지표와 경보
+
+수집, 평가, 알림은 [Postgres와 같은 Prometheus와 Alertmanager](postgres.md#모니터링과-경보)를 씀. 이슈 #36.
+
+| 경보 | 조건 | 등급 | 규칙 |
+|---|---|---|---|
+| 서비스 지표 없음 | frontend, history, matching, worker 가운데 하나라도 5분 동안 지표를 내지 않음 | 호출 | `TemporalServiceMissing` |
+| frontend 오류율 | 5분 요청의 5%를 넘고 5건 이상인 상태가 5분 | 호출 | `TemporalFrontendErrorsHigh` |
+| 워크플로 작업을 받는 워커 없음 | 작업이 남은 큐에 5분 동안 묻는 워커가 없는 상태가 5분 | 호출 | `TemporalWorkflowTasksNotPolled` |
+| 활동 작업을 받는 워커 없음 | 같음. 긴 활동이 동시 실행 자리를 모두 채운 워커도 묻지 않아 등급을 낮춤 | 티켓 | `TemporalActivityTasksNotPolled` |
+| 큐 백로그 | 워커가 묻는데도 가장 오래된 작업이 5분을 넘긴 상태가 5분 | 티켓 | `TemporalTaskQueueBacklogOld` |
+| persistence 지연 | 저장소별 p99 100ms 초과 10분. [ADR-0005](../decisions/0005-temporal-자체-운영.md)의 문턱 | 티켓 | `TemporalPersistenceLatencyHigh` |
+| shard 잠금 대기 | 메모리 잠금이나 DB 쓰기 차례 대기의 p95 5ms 초과 15분. [shard 수를 고르는 기준](../measurements/temporal-shards.md)과 같음 | 티켓 | `TemporalShardWaitHigh` |
+| 워크플로 실패율 | 큐별로 최근 1시간에 끝난 실행의 20%를 넘고 3건 이상 실패(시간 초과 포함) | 티켓 | `TemporalWorkflowFailuresHigh` |
+
+- ADR-0005에서 온 두 기준 말고는 시작값. 첫 달 운영 기록으로 고침
+- 규칙은 `alerts/temporal.yaml`, 테스트는 `alerts/tests/temporal_test.yaml`. 경보마다 울리는 경우와 울리지 않는 경우를 봄
+- frontend 오류에는 서버 잘못만 들어감. 잘못된 요청, 권한 거부, 네임스페이스별 요청 상한은 빠짐(서버 1.33.0 소스 확인)
+- 실패율은 Prometheus의 `increase`로 세므로 워크플로 종류마다 첫 실패 한 건은 빠질 수 있음
+
+### 큐와 봇 그룹
+
+- 봇이 쓰는 큐의 이름이 곧 봇 그룹 이름: `core`, `agent`, `domain-<팀>`, `external-<봇>`([bot-runtime의 규칙](https://github.com/bot-loop/bot-runtime/blob/main/docs/design/tasks/rt-queues.md#이름-규칙)). 이 큐의 기록 규칙에는 라벨 `bot_group`이 붙고 경보 문구와 대시보드가 이 이름을 씀. `dispatcher`, `record`와 Temporal 내부 큐는 `taskqueue`만 있음
+- 서버는 기본 설정에서 라벨 값의 `-`를 `_`로 바꿈. `domain-docs-team`이 `domain_docs_team`이 되므로 `metrics.prometheus.sanitizeOptions`로 `-`를 그대로 두게 함. 값은 `values.yaml`과 `compose/data.yaml`이 같음
+- 서버는 5분 동안 쓰지 않은 큐를 메모리에서 내리고 백로그 지표를 0으로 냄(서버 1.33.0 소스와 실행으로 확인). 워커가 없는 큐는 작업이 남아 있어도 0이 되므로 기록 규칙 `temporal:task_queue:unpolled_backlog`가 마지막 값을 워커가 다시 물을 때까지 이어 감
+  - 내려간 파티션의 작업은 빠지므로 경보의 건수는 「이상」으로 읽음
+  - 남은 실행을 모두 취소하고 큐를 없앴으면 서버가 마지막으로 값을 낸 때부터 24시간 뒤에 풀림. 그 전에는 Alertmanager에서 silence를 둠
+  - 큐가 내려간 뒤 Prometheus가 3분 넘게 멈추면 이어 가던 값을 잃음. 다음 작업이 들어오면 다시 잡음
+- 워커는 자기가 처리한 워크플로의 활동을 자리가 있으면 큐를 거치지 않고 바로 실행함(SDK 기본값). 이 활동은 서버의 백로그와 스케줄 대기에 남지 않고 SDK 지표에만 남음
+- 워커 버전마다 따로 봄. 새 버전이 받고 있어도 이전 버전에 묶인 실행이 남으면 울림. 라벨 `worker_version`은 `<배포 이름>_<빌드 id>`
+- 새 버전을 띄우고 현재 버전으로 정하지 않으면 워커는 묻지만 작업을 받지 못함. 큐 백로그 경보로 드러남
+
+### 지표 수집
+
+| | 쿠버네티스 | Compose |
+|---|---|---|
+| 서버 | 라벨 `app.kubernetes.io/name: temporal`인 파드의 9090 | `temporal-metrics` 네트워크의 `bot-platform-temporal-frontend:9090` |
+| 워커의 SDK | 라벨 `bot-platform/metrics: temporal-sdk`인 파드의 9090 | 같은 네트워크에서 별칭 `temporal-sdk`를 쓰는 컨테이너의 9090 |
+
+- 규칙이 읽는 지표만 저장함. 서버 하나가 큐 몇 개로도 시계열 약 1만 9천 개를 내고 큐마다 늘어남. 새 지표를 규칙에 쓰면 두 수집 설정의 목록에도 더함. 빠지면 `tests/temporal-monitor.sh static`이 실패함
+- `temporal-metrics`를 `monitor`와 나눈 이유: 워커는 신뢰할 수 없는 입력을 읽는데 `monitor`에는 인증 없는 Alertmanager와 Postgres exporter가 있음. Prometheus는 두 네트워크에 모두 붙음
+- Prometheus의 조회 API는 인증이 없어 워커가 닿지 못하게 막음. 닿으면 Postgres 지표를 읽고 무거운 조회로 경보를 멈출 수 있음
+  - Compose는 `--web.listen-address=127.0.0.1:9090`으로 컨테이너 안에서 오는 접속만 받음
+  - 쿠버네티스는 NetworkPolicy가 Prometheus에서 워커로 가는 방향만 열고 Prometheus로 들어오는 접속은 모두 막음
+- 사람은 Prometheus 컨테이너 안에서 `promtool`로 조회함. 쿠버네티스에서 화면이 필요하면 `kubectl port-forward`를 씀
+
+  ```sh
+  docker compose --env-file env/company.env --env-file env/company.private.env -f compose/compose.yaml \
+    exec prometheus promtool query instant http://127.0.0.1:9090 'up{job="temporal"}'
+  kubectl -n bot-platform exec prometheus-0 -- promtool query instant http://127.0.0.1:9090 'up{job="temporal"}'
+  ```
+
+- 대기 데이터센터에는 Temporal이 없어 규칙과 수집 설정을 두지 않음. 서버 2대 구성의 대기 서버에서는 `temporal-pg`가 대기인 동안 지표 없음 경보를 내지 않음
+
+### 워커가 맞출 것
+
+bot-runtime의 워커는 아직 지표를 내지 않아 SDK 패널은 비어 있음. 서비스를 더하는 PR이 아래를 맞춤.
+
+1. `client.Options.MetricsHandler`에 `go.temporal.io/sdk/contrib/tally`의 핸들러를 넣고 `0.0.0.0:9090/metrics`에 냄
+2. 이름은 `NewPrometheusNamingScope`로 맞춤(`_total`, `_seconds`)
+3. SDK의 `PrometheusSanitizeOptions`에서 값에 `-`를 허용함. 그대로 쓰면 큐 이름이 서버 지표와 달라짐
+4. 쿠버네티스는 위 라벨과 `containerPort: 9090`, Compose는 `networks`에 `temporal-metrics: {aliases: [temporal-sdk]}`
+
+예시는 `tests/fixtures/temporal/monitor/main.go`의 `metricsHandler`. CI가 이 워커의 지표를 실제로 수집함.
+
+### 대시보드
+
+`dashboards/temporal/temporal.json`. 봇 그룹과 네임스페이스로 골라 백로그, 가장 오래 기다린 작업, 스케줄 대기, 활동 실패, 실패율을 봄. 이 저장소는 Grafana를 띄우지 않음. 쿠버네티스에서는 ConfigMap `bot-platform-temporal-dashboard`에 `grafana_dashboard: "1"` 라벨을 붙여 두고, 다른 곳에서는 파일을 Grafana에 가져옴.
+
+### 발화 기록
+
+`tests/temporal-monitor.sh live`가 PR마다 CI의 Compose에서 경보를 울림. 2026-12-25의 [실행](https://github.com/bot-loop/bot-deploy/actions/runs/51730398718)
+
+| 경보 | 한 일 | 결과 |
+|---|---|---|
+| `TemporalWorkflowTasksNotPolled` | 워커 없는 `domain-docs-team` 큐에 실행 3개를 둠 | 큐에 넣고 7분 안에 울림. 큐가 내려가 백로그가 1로 줄어도 유지. 워커를 붙이고 2분 뒤 풀림 |
+| `TemporalWorkflowFailuresHigh` | `core` 큐의 실행 셋 가운데 둘이 실패하거나 시간 초과 | 울림 |
+| `TemporalFrontendErrorsHigh` | `temporal-pg`를 멈춤 | 7분 20초 뒤 울림 |
+| `TemporalServiceMissing` | Temporal 서버를 멈춤 | 네 서비스 모두 5분 16초 안에 울림 |
+
+- 나머지 넷(`TemporalPersistenceLatencyHigh`, `TemporalShardWaitHigh`, `TemporalActivityTasksNotPolled`, `TemporalTaskQueueBacklogOld`)은 규칙 테스트에서만 울려 봄
+- 호출 등급 경보의 절차는 [런북](../runbooks/temporal/alerts.md)
+
 ## 확인하지 못한 것
 
 - 사내 클러스터의 노드 비우기와 노드 그룹 교체. 위 측정은 kind 한 대 안의 노드 넷
 - 실제 부하에서 연결 상한과 자원 요청이 맞는지
+- 봇 워커의 SDK 지표. 위 확인은 테스트용 워커로 함
+- 경보 임계값이 사내 부하에 맞는지, Grafana 화면
 - 사내 SSO 로그인
