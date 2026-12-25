@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 )
@@ -57,6 +59,8 @@ func run(ctx context.Context, address, serverName, tlsDir, namespace string) err
 	}
 	c, err := client.DialContext(ctx, client.Options{
 		HostPort: address, Namespace: namespace, ConnectionOptions: client.ConnectionOptions{TLS: tlsConfig},
+		// SDK의 기본 로거는 표준 출력에 써서 기록과 섞임
+		Logger: log.NewStructuredLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))),
 	})
 	if err != nil {
 		return err
