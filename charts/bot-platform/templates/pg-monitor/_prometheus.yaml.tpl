@@ -30,15 +30,39 @@ scrape_configs:
       - {action: keep, source_labels: [__meta_kubernetes_pod_container_port_number], regex: "8080"}
       - {source_labels: [__meta_kubernetes_pod_name], target_label: instance}
   {{- end }}
-  # Temporal 서버의 네 서비스. web과 admin-tools에는 9090이 없음
+  {{- if ne (toString .Values.workloads.enabled) "false" }}
+  # Temporal 서비스 넷. web과 작업 파드는 이 포트를 열지 않음
   - job_name: temporal
     kubernetes_sd_configs:
       - role: pod
         namespaces: {names: [{{ .Release.Namespace }}]}
-        selectors: [{role: pod, label: "app.kubernetes.io/name=temporal,app.kubernetes.io/instance={{ .Release.Name }}"}]
+        selectors: [{role: pod, label: app.kubernetes.io/name=temporal}]
     relabel_configs:
       - {action: keep, source_labels: [__meta_kubernetes_pod_container_port_number], regex: "9090"}
       - {source_labels: [__meta_kubernetes_pod_name], target_label: instance}
+    metric_relabel_configs:
+      # 규칙이 읽는 지표만 남김. 서버 하나가 큐마다 수백 개씩 냄
+      - action: keep
+        source_labels: [__name__]
+        regex: "persistence_requests|persistence_latency_bucket|visibility_persistence_latency_bucket\
+          |service_requests|service_errors|lock_latency_bucket|semaphore_latency_bucket\
+          |approximate_backlog_count|approximate_backlog_age_seconds|poll_success|poll_timeouts\
+          |task_schedule_to_start_latency_bucket|workflow_success|workflow_failed|workflow_timeout\
+          |certificates_expiring|certificates_expired"
+  # 워커의 SDK 지표. 워커 파드가 이 라벨을 붙이고 9090을 엶(docs/design/temporal.md 「워커가 맞출 것」)
+  - job_name: temporal-sdk
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: {names: [{{ .Release.Namespace }}]}
+        selectors: [{role: pod, label: bot-platform/metrics=temporal-sdk}]
+    relabel_configs:
+      - {action: keep, source_labels: [__meta_kubernetes_pod_container_port_number], regex: "9090"}
+      - {source_labels: [__meta_kubernetes_pod_name], target_label: instance}
+    metric_relabel_configs:
+      - action: keep
+        source_labels: [__name__]
+        regex: "temporal_(activity|workflow_task)_schedule_to_start_latency_seconds_bucket|temporal_activity_execution_failed_total"
+  {{- end }}
   # 인증서의 만료 시각. templates/tls/alerts.yaml의 규칙이 읽음
   - job_name: cert-manager
     static_configs: [{targets: ["cert-manager.cert-manager.svc:9402"]}]

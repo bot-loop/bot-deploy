@@ -388,6 +388,14 @@ temporal:
           client:
             rootCaFiles: [/etc/temporal/tls/worker/ca.crt]
             serverName: temporal-frontend
+      metrics:
+        prometheus:
+          # 큐와 네임스페이스 이름의 -를 그대로 냄. 기본값은 _로 바꿔 이름이 봇 그룹과 달라짐. 값에 허용하는 문자만 기본값과 다름
+          sanitizeOptions:
+            nameChars: {ranges: [{startRange: a, endRange: z}, {startRange: A, endRange: Z}, {startRange: "0", endRange: "9"}], safeChars: "_"}
+            keyChars: {ranges: [{startRange: a, endRange: z}, {startRange: A, endRange: Z}, {startRange: "0", endRange: "9"}], safeChars: "_"}
+            valueChars: {ranges: [{startRange: a, endRange: z}, {startRange: A, endRange: Z}, {startRange: "0", endRange: "9"}], safeChars: "_-"}
+            replacementChar: "_"
       # 이미 있는 네임스페이스는 건드리지 않음. compose/data.yaml의 temporal-namespaces와 같은 목록
       namespaces:
         create: true

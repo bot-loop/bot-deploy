@@ -23,8 +23,10 @@ x-internal: &internal
 networks:
   data: *internal
   app: *internal
-  # 지표 수집과 알림. 지표를 내는 temporal 말고 다른 서비스는 붙지 않음
+  # 지표 수집과 알림. 다른 서비스는 붙지 않음
   monitor: *internal
+  # Prometheus가 Temporal 서버와 워커의 지표를 읽는 길. monitor에 두면 워커가 Alertmanager와 Postgres exporter에 닿음
+  temporal-metrics: *internal
   edge: {}
   # backup-relay가 원격 백업 저장소로 나가는 길
   backup: {}

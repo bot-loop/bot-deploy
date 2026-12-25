@@ -308,11 +308,25 @@ def every_client_has_its_own_certificate():
                 check(got["commonName"] == host and got["dnsNames"][0] == host and got["usages"] == usages, f"{target} {name}: {got}")
 
 
+# 같은 이름의 수집 작업이 둘이면 Prometheus가 설정을 읽지 못함. 지표를 거르는 목록에서 빠지면 만료 경보가 울리지 않음
+def keeps_expiry_metrics(where, config):
+    names = [j["job_name"] for j in config["scrape_configs"]]
+    check(len(names) == len(set(names)), f"{where}: 이름이 겹치는 수집 작업 {names}")
+    job = next(j for j in config["scrape_configs"] if j["job_name"] == "temporal")
+    for rule in job.get("metric_relabel_configs", []):
+        check(rule["action"] == "keep" and rule["source_labels"] == ["__name__"], f"{where}: 모르는 규칙 {rule}")
+        for name in ("certificates_expiring", "certificates_expired"):
+            check(re.fullmatch(rule["regex"], name), f"{where}: 저장하지 않는 지표 {name}")
+
+
 def prometheus_reads_expiry():
+    with open("compose/monitor/prometheus.yaml", encoding="utf-8") as f:
+        keeps_expiry_metrics("compose", yaml_docs(f.read())[0])
     for target in HELM:
         docs = helm(target)
         config = yaml_docs(docs["ConfigMap", "prometheus"]["data"]["prometheus.yaml"])[0]
         check({"temporal", "cert-manager"} <= {j["job_name"] for j in config["scrape_configs"]}, f"{target}: 수집 대상 없음")
+        keeps_expiry_metrics(target, config)
         volumes = docs["StatefulSet", "prometheus"]["spec"]["template"]["spec"]["volumes"]
         sources = [s["configMap"]["name"] for v in volumes if v["name"] == "rules" for s in v["projected"]["sources"]]
         for name in ("bot-platform-tls-alerts", "bot-platform-temporal-tls-alerts"):

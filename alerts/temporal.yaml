@@ -1,0 +1,176 @@
+# Temporal 경보. Helm과 Compose의 Prometheus가 같은 파일을 읽음
+# 경보와 대시보드는 기록 규칙 temporal:*만 봄. 지표 이름과 임계값의 근거: docs/design/temporal.md 「지표와 경보」
+# 큐 라벨: taskqueue는 큐 이름, bot_group은 봇 그룹 이름(core, agent, domain-<팀>, external-<봇>). 봇이 쓰지 않는 큐에는 bot_group이 없음
+groups:
+  - name: bot-platform-temporal
+    rules:
+      # 지표가 통째로 사라져도 울리도록 있어야 할 서비스를 적어 둠. Compose는 한 프로세스가 넷을 모두 냄
+      - {record: "temporal:service:expected", expr: vector(1), labels: {service_name: frontend}}
+      - {record: "temporal:service:expected", expr: vector(1), labels: {service_name: history}}
+      - {record: "temporal:service:expected", expr: vector(1), labels: {service_name: matching}}
+      - {record: "temporal:service:expected", expr: vector(1), labels: {service_name: worker}}
+      # 네 서비스가 모두 내는 지표
+      - record: temporal:service:reporting
+        expr: count by (service_name) (count by (service_name, instance) (persistence_requests))
+
+      # service_errors에는 서버 잘못만 들어감. 잘못된 요청, 권한 없음, 네임스페이스별 요청 상한은 빠짐
+      - record: temporal:frontend:error_ratio
+        expr: |
+          (sum(rate(service_errors{service_name="frontend"}[5m])) or vector(0))
+          / sum(rate(service_requests{service_name="frontend"}[5m]))
+      - record: temporal:persistence:latency_p99_seconds
+        labels: {store: default}
+        expr: histogram_quantile(0.99, sum by (le) (rate(persistence_latency_bucket[5m])))
+      - record: temporal:persistence:latency_p99_seconds
+        labels: {store: visibility}
+        expr: histogram_quantile(0.99, sum by (le) (rate(visibility_persistence_latency_bucket[5m])))
+      # lock은 메모리 안의 shard 잠금, io는 같은 shard의 앞선 DB 쓰기를 기다린 시간
+      - record: temporal:shard:wait_p95_seconds
+        labels: {wait: lock}
+        expr: histogram_quantile(0.95, sum by (le) (rate(lock_latency_bucket{operation="ShardInfo"}[5m])))
+      - record: temporal:shard:wait_p95_seconds
+        labels: {wait: io}
+        expr: histogram_quantile(0.95, sum by (le) (rate(semaphore_latency_bucket{operation="ShardInfo"}[5m])))
+
+      # 서버를 다시 띄우는 동안은 울리지 않음. 서버 2대 구성의 대기 서버에는 Temporal이 없는 것이 정상
+      - alert: TemporalServiceMissing
+        expr: |
+          temporal:service:expected
+          unless on (service_name) temporal:service:reporting
+          unless on () pg:ops:wal_receiver_up{cluster="temporal-pg"}
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "Temporal {{ $labels.service_name }}: 지표가 5분 동안 없음. 서비스가 멈췄으면 봇 실행도 멈춘 상태"
+      # 요청이 적을 때 한두 건으로 울리지 않도록 건수도 봄
+      - alert: TemporalFrontendErrorsHigh
+        expr: |
+          temporal:frontend:error_ratio > 0.05
+          and sum(increase(service_errors{service_name="frontend"}[5m])) >= 5
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "Temporal frontend: 요청의 {{ $value | humanizePercentage }}가 서버 오류로 실패"
+      - alert: TemporalPersistenceLatencyHigh
+        expr: temporal:persistence:latency_p99_seconds > 0.1
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Temporal {{ $labels.store }} 저장소: DB 호출 지연 p99가 {{ $value | humanizeDuration }}. 기준은 100ms"
+      - alert: TemporalShardWaitHigh
+        expr: temporal:shard:wait_p95_seconds > 0.005
+        for: 15m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Temporal history shard: {{ if eq $labels.wait \"io\" }}DB 쓰기 차례{{ else }}잠금{{ end }} 대기 p95가 {{ $value | humanizeDuration }}. 기준은 5ms"
+
+  # 서버가 백로그를 1분마다 냄
+  - name: bot-platform-temporal-queues
+    interval: 1m
+    rules:
+      # 파티션이 다른 matching 파드로 옮겨 간 직후에는 두 파드가 함께 낼 수 있어 파티션마다 큰 값만 씀
+      # sticky 큐의 작업은 워커가 받지 않으면 몇 초 뒤 원래 큐로 돌아옴
+      - record: temporal:task_queue:backlog
+        expr: |
+          label_replace(
+            sum by (namespace, taskqueue, task_type, worker_version) (
+              max by (namespace, taskqueue, task_type, worker_version, partition, task_priority) (
+                approximate_backlog_count{partition!="__sticky__"})),
+            "bot_group", "$1", "taskqueue", "(core|agent|domain-.+|external-.+)")
+      - record: temporal:task_queue:backlog_age_seconds
+        expr: |
+          label_replace(
+            max by (namespace, taskqueue, task_type, worker_version) (
+              approximate_backlog_age_seconds{partition!="__sticky__"}),
+            "bot_group", "$1", "taskqueue", "(core|agent|domain-.+|external-.+)")
+
+      # 쉬는 워커도 1분마다 다시 물으므로 5분 동안 묻지 않았으면 받는 워커가 없거나 동시 실행 자리가 모두 찬 것
+      - record: temporal:task_queue:polled
+        expr: |
+          sum by (namespace, taskqueue, task_type, worker_version) (increase(poll_success[5m])) > 0
+          or sum by (namespace, taskqueue, task_type, worker_version) (increase(poll_timeouts[5m])) > 0
+      # 작업이 남은 채 워커가 묻지 않는 큐. 서버는 5분 동안 쓰지 않은 큐를 내리면서 백로그를 0으로 내므로 마지막 값을 이어 감
+      # - 이어 가는 구간(3분)은 polled의 구간보다 짧아야 함. 같으면 워커가 비우고 떠난 큐가 다시 잡힘
+      # - 24시간 동안 서버가 0보다 큰 값을 한 번도 내지 않으면 놓음. 실행을 모두 취소한 큐가 끝없이 울리지 않음
+      - record: temporal:task_queue:unpolled_backlog
+        expr: |
+          (max_over_time(temporal:task_queue:backlog[3m]) > 0 or last_over_time(temporal:task_queue:unpolled_backlog[3m]))
+          and max_over_time(temporal:task_queue:backlog[1d]) > 0
+          unless on (namespace, taskqueue, task_type, worker_version) temporal:task_queue:polled
+
+      # 작업이 큐에 들어간 때부터 워커가 받을 때까지. 서버가 재므로 SDK 지표를 내지 않는 워커도 보임
+      # 워크플로를 처리한 워커가 큐를 거치지 않고 바로 실행한 활동은 빠짐
+      - record: temporal:task_queue:schedule_to_start_p95_seconds
+        expr: |
+          label_replace(
+            histogram_quantile(0.95, sum by (le, namespace, taskqueue, task_type) (rate(task_schedule_to_start_latency_bucket[5m]))),
+            "bot_group", "$1", "taskqueue", "(core|agent|domain-.+|external-.+)")
+      - record: temporal:workflow:closed:increase1h
+        labels: {result: success}
+        expr: |
+          label_replace(sum by (namespace, taskqueue) (increase(workflow_success[1h])),
+            "bot_group", "$1", "taskqueue", "(core|agent|domain-.+|external-.+)")
+      - record: temporal:workflow:closed:increase1h
+        labels: {result: failed}
+        expr: |
+          label_replace(sum by (namespace, taskqueue) (increase(workflow_failed[1h])),
+            "bot_group", "$1", "taskqueue", "(core|agent|domain-.+|external-.+)")
+      - record: temporal:workflow:closed:increase1h
+        labels: {result: timeout}
+        expr: |
+          label_replace(sum by (namespace, taskqueue) (increase(workflow_timeout[1h])),
+            "bot_group", "$1", "taskqueue", "(core|agent|domain-.+|external-.+)")
+      - record: temporal:workflow:failures:increase1h
+        expr: sum by (namespace, taskqueue, bot_group) (temporal:workflow:closed:increase1h{result=~"failed|timeout"})
+      - record: temporal:workflow:failure_ratio
+        expr: temporal:workflow:failures:increase1h / (sum by (namespace, taskqueue, bot_group) (temporal:workflow:closed:increase1h) > 0)
+
+      # 워커의 SDK가 내는 지표. 워커가 지표를 열기 전에는 값이 없음
+      - record: temporal:sdk:schedule_to_start_p95_seconds
+        labels: {task_type: Activity}
+        expr: |
+          label_replace(label_replace(
+            histogram_quantile(0.95, sum by (le, namespace, task_queue) (rate(temporal_activity_schedule_to_start_latency_seconds_bucket[5m]))),
+            "taskqueue", "$1", "task_queue", "(.+)"), "bot_group", "$1", "task_queue", "(core|agent|domain-.+|external-.+)")
+      - record: temporal:sdk:schedule_to_start_p95_seconds
+        labels: {task_type: Workflow}
+        expr: |
+          label_replace(label_replace(
+            histogram_quantile(0.95, sum by (le, namespace, task_queue) (rate(temporal_workflow_task_schedule_to_start_latency_seconds_bucket[5m]))),
+            "taskqueue", "$1", "task_queue", "(.+)"), "bot_group", "$1", "task_queue", "(core|agent|domain-.+|external-.+)")
+      # 다시 시도한 것도 셈
+      - record: temporal:sdk:activity_failures:rate5m
+        expr: |
+          label_replace(label_replace(
+            sum by (namespace, task_queue, activity_type) (rate(temporal_activity_execution_failed_total[5m])),
+            "taskqueue", "$1", "task_queue", "(.+)"), "bot_group", "$1", "task_queue", "(core|agent|domain-.+|external-.+)")
+
+      # 새 실행과 진행 중인 실행이 모두 멈춤
+      - alert: TemporalWorkflowTasksNotPolled
+        expr: temporal:task_queue:unpolled_backlog{task_type="Workflow"}
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ with $labels.bot_group }}봇 그룹 {{ . }}{{ else }}큐 {{ $labels.taskqueue }}{{ end }}({{ $labels.namespace }}): 워크플로 작업을 받는 워커가 없음. 남은 작업 {{ $value | printf \"%.0f\" }}건 이상{{ if ne $labels.worker_version \"__unversioned__\" }}, 버전 {{ $labels.worker_version }}{{ end }}"
+      # 긴 활동이 자리를 모두 채운 워커도 묻지 않음
+      - alert: TemporalActivityTasksNotPolled
+        expr: temporal:task_queue:unpolled_backlog{task_type="Activity"}
+        for: 5m
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ with $labels.bot_group }}봇 그룹 {{ . }}{{ else }}큐 {{ $labels.taskqueue }}{{ end }}({{ $labels.namespace }}): 활동 작업을 받는 워커가 없거나 동시 실행 자리가 모두 참. 남은 작업 {{ $value | printf \"%.0f\" }}건 이상{{ if ne $labels.worker_version \"__unversioned__\" }}, 버전 {{ $labels.worker_version }}{{ end }}"
+      # 워커가 묻고 있는데도 밀림. 워커가 없는 큐는 위 두 경보가 맡음
+      - alert: TemporalTaskQueueBacklogOld
+        expr: |
+          temporal:task_queue:backlog_age_seconds > 300
+          unless on (namespace, taskqueue, task_type, worker_version) temporal:task_queue:unpolled_backlog
+        for: 5m
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ with $labels.bot_group }}봇 그룹 {{ . }}{{ else }}큐 {{ $labels.taskqueue }}{{ end }}({{ $labels.namespace }}): 가장 오래 기다린 {{ if eq $labels.task_type \"Workflow\" }}워크플로{{ else }}활동{{ end }} 작업이 {{ $value | humanizeDuration }}째 밀림"
+      - alert: TemporalWorkflowFailuresHigh
+        expr: temporal:workflow:failure_ratio > 0.2 and temporal:workflow:failures:increase1h >= 3
+        for: 5m
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ with $labels.bot_group }}봇 그룹 {{ . }}{{ else }}큐 {{ $labels.taskqueue }}{{ end }}({{ $labels.namespace }}): 최근 1시간에 끝난 워크플로의 {{ $value | humanizePercentage }}가 실패"

@@ -47,7 +47,7 @@ services:
   # Authorizer가 없는 서버 이미지. #34가 끝나기 전에는 사내에 배포하지 않음(ADR-0005)
   temporal:
     <<: *common
-    labels: {bot-platform.config: "7bfed9d765c4"}
+    labels: {bot-platform.config: "9ef131dbd901"}
     image: docker.io/temporalio/server:1.33.0@sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518
     environment:
       POD_IP: ""
@@ -86,8 +86,7 @@ services:
     networks:
       data: {}
       app: {aliases: [bot-platform-temporal-frontend]}
-      # Prometheus가 9090을 읽음
-      monitor: {}
+      temporal-metrics: {aliases: [bot-platform-temporal-frontend]}
     healthcheck:
       test: [CMD, nc, -z, 127.0.0.1, "7233"]
       interval: 10s
@@ -317,6 +316,12 @@ configs:
           prometheus:
             listenAddress: 0.0.0.0:9090
             timerType: histogram
+            # 큐와 네임스페이스 이름의 -를 그대로 냄. 기본값은 _로 바꿔 이름이 봇 그룹과 달라짐. 값에 허용하는 문자만 기본값과 다름
+            sanitizeOptions:
+              nameChars: {ranges: [{startRange: a, endRange: z}, {startRange: A, endRange: Z}, {startRange: "0", endRange: "9"}], safeChars: "_"}
+              keyChars: {ranges: [{startRange: a, endRange: z}, {startRange: A, endRange: Z}, {startRange: "0", endRange: "9"}], safeChars: "_"}
+              valueChars: {ranges: [{startRange: a, endRange: z}, {startRange: A, endRange: Z}, {startRange: "0", endRange: "9"}], safeChars: "_-"}
+              replacementChar: "_"
         tls:
             expirationChecks:
               checkInterval: 10m

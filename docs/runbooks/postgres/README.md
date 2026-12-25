@@ -18,6 +18,9 @@
 | `PostgresReplicaClusterStale` | [대기 데이터센터의 지연](../postgres-dr.md#postgresreplicaclusterstale) |
 | `PostgresReplicaClusterAgeMissing` | [대기 데이터센터의 지연을 못 잼](../postgres-dr.md#postgresreplicaclusteragemissing) |
 | `TemporalCertificateExpired` | [Temporal 인증서 만료](../temporal/certificate-expiry.md#temporalcertificateexpired) |
+| `TemporalServiceMissing` | [Temporal 서비스의 지표 없음](../temporal/alerts.md#temporalservicemissing) |
+| `TemporalFrontendErrorsHigh` | [Temporal frontend 오류](../temporal/alerts.md#temporalfrontenderrorshigh) |
+| `TemporalWorkflowTasksNotPolled` | [워커 없는 봇 그룹](../temporal/alerts.md#temporalworkflowtasksnotpolled) |
 
 ## 그 밖의 장애
 

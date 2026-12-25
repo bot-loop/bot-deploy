@@ -1,0 +1,301 @@
+# promtool test rules alerts/tests/temporal_test.yaml
+# 경보마다 울리는 경우와 울리지 않는 경우. 임계값과 지속 시간은 경계의 양쪽에서 봄
+rule_files: [../temporal.yaml]
+evaluation_interval: 1m
+
+tests:
+  # --- 서비스 지표 없음
+  - name: "matching의 파드가 모두 사라짐. 파드 하나가 남은 history는 울리지 않음"
+    interval: 1m
+    input_series:
+      - {series: 'persistence_requests{service_name="frontend",instance="frontend-1"}', values: '0+60x30'}
+      - {series: 'persistence_requests{service_name="history",instance="history-1"}', values: '0+60x4 stale'}
+      - {series: 'persistence_requests{service_name="history",instance="history-2"}', values: '0+60x30'}
+      - {series: 'persistence_requests{service_name="matching",instance="matching-1"}', values: '0+60x4 stale'}
+      - {series: 'persistence_requests{service_name="worker",instance="worker-1"}', values: '0+60x30'}
+    alert_rule_test:
+      - {eval_time: 9m, alertname: TemporalServiceMissing, exp_alerts: []}
+      - eval_time: 10m
+        alertname: TemporalServiceMissing
+        exp_alerts:
+          - exp_labels: {severity: page, service_name: matching}
+            exp_annotations: {summary: "Temporal matching: 지표가 5분 동안 없음. 서비스가 멈췄으면 봇 실행도 멈춘 상태"}
+  - name: "5분 안에 다시 뜬 서버"
+    interval: 1m
+    input_series:
+      - {series: 'persistence_requests{service_name="frontend",instance="temporal"}', values: '0+60x4 stale _x3 0+60x20'}
+      - {series: 'persistence_requests{service_name="history",instance="temporal"}', values: '0+60x4 stale _x3 0+60x20'}
+      - {series: 'persistence_requests{service_name="matching",instance="temporal"}', values: '0+60x4 stale _x3 0+60x20'}
+      - {series: 'persistence_requests{service_name="worker",instance="temporal"}', values: '0+60x4 stale _x3 0+60x20'}
+    alert_rule_test:
+      - {eval_time: 9m, alertname: TemporalServiceMissing, exp_alerts: []}
+      - {eval_time: 20m, alertname: TemporalServiceMissing, exp_alerts: []}
+  - name: "Temporal 지표가 하나도 없음"
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TemporalServiceMissing
+        exp_alerts:
+          - exp_labels: {severity: page, service_name: frontend}
+            exp_annotations: {summary: "Temporal frontend: 지표가 5분 동안 없음. 서비스가 멈췄으면 봇 실행도 멈춘 상태"}
+          - exp_labels: {severity: page, service_name: history}
+            exp_annotations: {summary: "Temporal history: 지표가 5분 동안 없음. 서비스가 멈췄으면 봇 실행도 멈춘 상태"}
+          - exp_labels: {severity: page, service_name: matching}
+            exp_annotations: {summary: "Temporal matching: 지표가 5분 동안 없음. 서비스가 멈췄으면 봇 실행도 멈춘 상태"}
+          - exp_labels: {severity: page, service_name: worker}
+            exp_annotations: {summary: "Temporal worker: 지표가 5분 동안 없음. 서비스가 멈췄으면 봇 실행도 멈춘 상태"}
+  - name: "서버 2대 구성의 대기 서버. WAL 수신이 끊겨도 Temporal이 없는 것은 정상"
+    interval: 1m
+    input_series:
+      - {series: 'pg:ops:wal_receiver_up{cluster="temporal-pg",instance="temporal-pg"}', values: '1x10 0x20'}
+    alert_rule_test:
+      - {eval_time: 5m, alertname: TemporalServiceMissing, exp_alerts: []}
+      - {eval_time: 20m, alertname: TemporalServiceMissing, exp_alerts: []}
+
+  # --- frontend 오류율
+  - name: "요청의 6%가 서버 오류"
+    interval: 1m
+    input_series:
+      - {series: 'service_requests{service_name="frontend",operation="StartWorkflowExecution",instance="frontend-1"}', values: '0+100x30'}
+      - {series: 'service_errors{service_name="frontend",operation="StartWorkflowExecution",instance="frontend-1"}', values: '0+6x30'}
+    alert_rule_test:
+      - {eval_time: 5m, alertname: TemporalFrontendErrorsHigh, exp_alerts: []}
+      - eval_time: 6m
+        alertname: TemporalFrontendErrorsHigh
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations: {summary: "Temporal frontend: 요청의 6%가 서버 오류로 실패"}
+  - name: "요청의 5%가 서버 오류. 다른 서비스의 오류는 세지 않음"
+    interval: 1m
+    input_series:
+      - {series: 'service_requests{service_name="frontend",operation="StartWorkflowExecution"}', values: '0+100x30'}
+      - {series: 'service_errors{service_name="frontend",operation="StartWorkflowExecution"}', values: '0+5x30'}
+      - {series: 'service_requests{service_name="history",operation="StartWorkflowExecution"}', values: '0+100x30'}
+      - {series: 'service_errors{service_name="history",operation="StartWorkflowExecution"}', values: '0+50x30'}
+    promql_expr_test:
+      - {expr: 'temporal:frontend:error_ratio', eval_time: 10m, exp_samples: [{labels: 'temporal:frontend:error_ratio', value: 0.049999999999999996}]}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: TemporalFrontendErrorsHigh, exp_alerts: []}
+  - name: "오류가 5분에 4건뿐이면 비율이 높아도 울리지 않음"
+    interval: 1m
+    input_series:
+      - {series: 'service_requests{service_name="frontend",operation="StartWorkflowExecution"}', values: '0+2x30'}
+      - {series: 'service_errors{service_name="frontend",operation="StartWorkflowExecution"}', values: '0+0.8x30'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: TemporalFrontendErrorsHigh, exp_alerts: []}
+  - name: "오류 지표가 아직 없으면 오류율은 0"
+    interval: 1m
+    input_series:
+      - {series: 'service_requests{service_name="frontend",operation="StartWorkflowExecution"}', values: '0+100x30'}
+    promql_expr_test:
+      - {expr: 'temporal:frontend:error_ratio', eval_time: 10m, exp_samples: [{labels: 'temporal:frontend:error_ratio', value: 0}]}
+
+  # --- persistence 지연
+  - name: "기록 저장소의 p99가 100ms를 넘음. visibility는 기준 안"
+    interval: 1m
+    input_series:
+      - {series: 'persistence_latency_bucket{service_name="history",operation="UpdateWorkflowExecution",le="0.1"}', values: '0+98x40'}
+      - {series: 'persistence_latency_bucket{service_name="history",operation="UpdateWorkflowExecution",le="0.2"}', values: '0+100x40'}
+      - {series: 'persistence_latency_bucket{service_name="history",operation="UpdateWorkflowExecution",le="+Inf"}', values: '0+100x40'}
+      - {series: 'visibility_persistence_latency_bucket{service_name="history",operation="RecordWorkflowExecutionClosed",le="0.1"}', values: '0+99x40'}
+      - {series: 'visibility_persistence_latency_bucket{service_name="history",operation="RecordWorkflowExecutionClosed",le="0.2"}', values: '0+100x40'}
+      - {series: 'visibility_persistence_latency_bucket{service_name="history",operation="RecordWorkflowExecutionClosed",le="+Inf"}', values: '0+100x40'}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: TemporalPersistenceLatencyHigh, exp_alerts: []}
+      - eval_time: 11m
+        alertname: TemporalPersistenceLatencyHigh
+        exp_alerts:
+          - exp_labels: {severity: ticket, store: default}
+            exp_annotations: {summary: "Temporal default 저장소: DB 호출 지연 p99가 150ms. 기준은 100ms"}
+
+  # --- shard 대기
+  - name: "DB 쓰기 차례 대기의 p95가 5ms를 넘음. 메모리 잠금은 기준 안이고 다른 잠금은 보지 않음"
+    interval: 1m
+    input_series:
+      - {series: 'semaphore_latency_bucket{operation="ShardInfo",le="0.005"}', values: '0+90x40'}
+      - {series: 'semaphore_latency_bucket{operation="ShardInfo",le="0.01"}', values: '0+100x40'}
+      - {series: 'semaphore_latency_bucket{operation="ShardInfo",le="+Inf"}', values: '0+100x40'}
+      - {series: 'lock_latency_bucket{operation="ShardInfo",le="0.005"}', values: '0+95x40'}
+      - {series: 'lock_latency_bucket{operation="ShardInfo",le="0.01"}', values: '0+100x40'}
+      - {series: 'lock_latency_bucket{operation="ShardInfo",le="+Inf"}', values: '0+100x40'}
+      - {series: 'lock_latency_bucket{operation="WorkflowContext",le="0.005"}', values: '0+0x40'}
+      - {series: 'lock_latency_bucket{operation="WorkflowContext",le="0.01"}', values: '0+1000x40'}
+      - {series: 'lock_latency_bucket{operation="WorkflowContext",le="+Inf"}', values: '0+1000x40'}
+    alert_rule_test:
+      - {eval_time: 15m, alertname: TemporalShardWaitHigh, exp_alerts: []}
+      - eval_time: 16m
+        alertname: TemporalShardWaitHigh
+        exp_alerts:
+          - exp_labels: {severity: ticket, wait: io}
+            exp_annotations: {summary: "Temporal history shard: DB 쓰기 차례 대기 p95가 7.5ms. 기준은 5ms"}
+  - name: "메모리 잠금 대기"
+    interval: 1m
+    input_series:
+      - {series: 'lock_latency_bucket{operation="ShardInfo",le="0.005"}', values: '0+90x40'}
+      - {series: 'lock_latency_bucket{operation="ShardInfo",le="0.01"}', values: '0+100x40'}
+      - {series: 'lock_latency_bucket{operation="ShardInfo",le="+Inf"}', values: '0+100x40'}
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: TemporalShardWaitHigh
+        exp_alerts:
+          - exp_labels: {severity: ticket, wait: lock}
+            exp_annotations: {summary: "Temporal history shard: 잠금 대기 p95가 7.5ms. 기준은 5ms"}
+
+  # --- 워커가 받지 않는 큐. 서버의 큐 내리기(5분)와 백로그 지표의 1분 간격을 흉내 냄
+  - name: "워커가 없는 봇 그룹. 서버가 큐를 내려 백로그가 0이 돼도 계속 울리고 워커가 붙으면 풀림"
+    interval: 1m
+    input_series:
+      - {series: 'approximate_backlog_count{namespace="bot-runtime",taskqueue="domain-docs-team",task_type="Workflow",worker_version="__unversioned__",partition="0",task_priority="3",instance="matching-1"}', values: '0 2x5 0x60'}
+      - {series: 'approximate_backlog_count{namespace="bot-runtime",taskqueue="domain-docs-team",task_type="Workflow",worker_version="__unversioned__",partition="1",task_priority="3",instance="matching-2"}', values: '0 1x5 0x60'}
+      - {series: 'poll_success{namespace="bot-runtime",taskqueue="domain-docs-team",task_type="Workflow",worker_version="__unversioned__",instance="matching-1"}', values: '_x40 0+3x25'}
+      - {series: 'poll_timeouts{namespace="bot-runtime",taskqueue="core",task_type="Workflow",worker_version="__unversioned__",instance="matching-1"}', values: '0+4x65'}
+      - {series: 'approximate_backlog_count{namespace="bot-runtime",taskqueue="core",task_type="Workflow",worker_version="__unversioned__",partition="0",task_priority="3",instance="matching-1"}', values: '0 2x64'}
+    alert_rule_test:
+      - {eval_time: 5m, alertname: TemporalWorkflowTasksNotPolled, exp_alerts: []}
+      - eval_time: 6m
+        alertname: TemporalWorkflowTasksNotPolled
+        exp_alerts:
+          - exp_labels: {severity: page, namespace: bot-runtime, taskqueue: domain-docs-team, bot_group: domain-docs-team, task_type: Workflow, worker_version: __unversioned__}
+            exp_annotations: {summary: "봇 그룹 domain-docs-team(bot-runtime): 워크플로 작업을 받는 워커가 없음. 남은 작업 3건 이상"}
+      - eval_time: 40m
+        alertname: TemporalWorkflowTasksNotPolled
+        exp_alerts:
+          - exp_labels: {severity: page, namespace: bot-runtime, taskqueue: domain-docs-team, bot_group: domain-docs-team, task_type: Workflow, worker_version: __unversioned__}
+            exp_annotations: {summary: "봇 그룹 domain-docs-team(bot-runtime): 워크플로 작업을 받는 워커가 없음. 남은 작업 3건 이상"}
+      - {eval_time: 45m, alertname: TemporalWorkflowTasksNotPolled, exp_alerts: []}
+      - {eval_time: 10m, alertname: TemporalActivityTasksNotPolled, exp_alerts: []}
+  - name: "작업을 모두 처리한 워커가 떠남. 마지막 백로그 지표가 1분 늦게 0이 돼도 울리지 않음"
+    interval: 1m
+    input_series:
+      - {series: 'approximate_backlog_count{namespace="bot-runtime",taskqueue="external-ui-qa",task_type="Workflow",worker_version="__unversioned__",partition="0",task_priority="3"}', values: '0 4x10 0x50'}
+      - {series: 'poll_success{namespace="bot-runtime",taskqueue="external-ui-qa",task_type="Workflow",worker_version="__unversioned__"}', values: '0+2x10 20x50'}
+    promql_expr_test:
+      - {expr: 'count_over_time(temporal:task_queue:unpolled_backlog[1h])', eval_time: 60m, exp_samples: []}
+    alert_rule_test:
+      - {eval_time: 30m, alertname: TemporalWorkflowTasksNotPolled, exp_alerts: []}
+      - {eval_time: 60m, alertname: TemporalWorkflowTasksNotPolled, exp_alerts: []}
+  - name: "워커가 멈춘 직후 들어온 작업. 서버가 큐를 내리기 전에 잡음"
+    interval: 1m
+    input_series:
+      - {series: 'approximate_backlog_count{namespace="bot-runtime",taskqueue="core",task_type="Workflow",worker_version="__unversioned__",partition="0",task_priority="3"}', values: '0x11 1x4 0x50'}
+      - {series: 'poll_success{namespace="bot-runtime",taskqueue="core",task_type="Workflow",worker_version="__unversioned__"}', values: '0+2x10 20x55'}
+    alert_rule_test:
+      - {eval_time: 18m, alertname: TemporalWorkflowTasksNotPolled, exp_alerts: []}
+      - eval_time: 30m
+        alertname: TemporalWorkflowTasksNotPolled
+        exp_alerts:
+          - exp_labels: {severity: page, namespace: bot-runtime, taskqueue: core, bot_group: core, task_type: Workflow, worker_version: __unversioned__}
+            exp_annotations: {summary: "봇 그룹 core(bot-runtime): 워크플로 작업을 받는 워커가 없음. 남은 작업 1건 이상"}
+  - name: "이전 버전의 워커를 먼저 멈춤. 새 버전의 워커는 같은 큐에서 돌고 있음"
+    interval: 1m
+    input_series:
+      - {series: 'approximate_backlog_count{namespace="bot-runtime",taskqueue="record",task_type="Workflow",worker_version="record_a1",partition="0",task_priority="3"}', values: '0 5x30'}
+      - {series: 'approximate_backlog_count{namespace="bot-runtime",taskqueue="record",task_type="Workflow",worker_version="record_b2",partition="0",task_priority="3"}', values: '0 5x30'}
+      - {series: 'poll_success{namespace="bot-runtime",taskqueue="record",task_type="Workflow",worker_version="record_a1"}', values: '9x30'}
+      - {series: 'poll_success{namespace="bot-runtime",taskqueue="record",task_type="Workflow",worker_version="record_b2"}', values: '0+9x30'}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TemporalWorkflowTasksNotPolled
+        exp_alerts:
+          - exp_labels: {severity: page, namespace: bot-runtime, taskqueue: record, task_type: Workflow, worker_version: record_a1}
+            exp_annotations: {summary: "큐 record(bot-runtime): 워크플로 작업을 받는 워커가 없음. 남은 작업 5건 이상, 버전 record_a1"}
+  - name: "24시간 동안 서버가 백로그를 내지 않으면 놓음"
+    interval: 1m
+    input_series:
+      - {series: 'approximate_backlog_count{namespace="bot-runtime",taskqueue="core",task_type="Workflow",worker_version="__unversioned__",partition="0",task_priority="3"}', values: '0 1x5 0x1600'}
+    alert_rule_test:
+      - eval_time: 23h
+        alertname: TemporalWorkflowTasksNotPolled
+        exp_alerts:
+          - exp_labels: {severity: page, namespace: bot-runtime, taskqueue: core, bot_group: core, task_type: Workflow, worker_version: __unversioned__}
+            exp_annotations: {summary: "봇 그룹 core(bot-runtime): 워크플로 작업을 받는 워커가 없음. 남은 작업 1건 이상"}
+      - {eval_time: 24h10m, alertname: TemporalWorkflowTasksNotPolled, exp_alerts: []}
+  - name: "샌드박스 호스트가 모두 멈춘 agent 큐. 워크플로는 공용 워커가 받고 있음"
+    interval: 1m
+    input_series:
+      - {series: 'approximate_backlog_count{namespace="bot-runtime",taskqueue="agent",task_type="Activity",worker_version="__unversioned__",partition="0",task_priority="3"}', values: '0 2x30'}
+      - {series: 'approximate_backlog_age_seconds{namespace="bot-runtime",taskqueue="agent",task_type="Activity",worker_version="__unversioned__",partition="0",task_priority="3"}', values: '0+60x30'}
+      - {series: 'approximate_backlog_count{namespace="bot-runtime",taskqueue="agent",task_type="Workflow",worker_version="__unversioned__",partition="0",task_priority="3"}', values: '0x30'}
+      - {series: 'poll_timeouts{namespace="bot-runtime",taskqueue="agent",task_type="Workflow",worker_version="__unversioned__"}', values: '0+4x30'}
+    alert_rule_test:
+      - {eval_time: 5m, alertname: TemporalActivityTasksNotPolled, exp_alerts: []}
+      - eval_time: 6m
+        alertname: TemporalActivityTasksNotPolled
+        exp_alerts:
+          - exp_labels: {severity: ticket, namespace: bot-runtime, taskqueue: agent, bot_group: agent, task_type: Activity, worker_version: __unversioned__}
+            exp_annotations: {summary: "봇 그룹 agent(bot-runtime): 활동 작업을 받는 워커가 없거나 동시 실행 자리가 모두 참. 남은 작업 2건 이상"}
+      - {eval_time: 20m, alertname: TemporalWorkflowTasksNotPolled, exp_alerts: []}
+      # 같은 큐로 두 번 알리지 않음
+      - {eval_time: 20m, alertname: TemporalTaskQueueBacklogOld, exp_alerts: []}
+
+  # --- 밀린 백로그
+  - name: "워커가 받고 있는데도 가장 오래된 작업이 5분을 넘김"
+    interval: 1m
+    input_series:
+      - {series: 'approximate_backlog_count{namespace="bot-runtime",taskqueue="domain-docs-team",task_type="Activity",worker_version="__unversioned__",partition="0",task_priority="3"}', values: '40x30'}
+      - {series: 'approximate_backlog_age_seconds{namespace="bot-runtime",taskqueue="domain-docs-team",task_type="Activity",worker_version="__unversioned__",partition="0",task_priority="3"}', values: '301x30'}
+      - {series: 'poll_success{namespace="bot-runtime",taskqueue="domain-docs-team",task_type="Activity",worker_version="__unversioned__"}', values: '0+5x30'}
+      - {series: 'approximate_backlog_age_seconds{namespace="bot-runtime",taskqueue="core",task_type="Activity",worker_version="__unversioned__",partition="0",task_priority="3"}', values: '300x30'}
+      - {series: 'approximate_backlog_age_seconds{namespace="bot-runtime",taskqueue="core",task_type="Workflow",worker_version="__unversioned__",partition="__sticky__",task_priority="3"}', values: '900x30'}
+    alert_rule_test:
+      - {eval_time: 5m, alertname: TemporalTaskQueueBacklogOld, exp_alerts: []}
+      - eval_time: 6m
+        alertname: TemporalTaskQueueBacklogOld
+        exp_alerts:
+          - exp_labels: {severity: ticket, namespace: bot-runtime, taskqueue: domain-docs-team, bot_group: domain-docs-team, task_type: Activity, worker_version: __unversioned__}
+            exp_annotations: {summary: "봇 그룹 domain-docs-team(bot-runtime): 가장 오래 기다린 활동 작업이 5m 1s째 밀림"}
+      - {eval_time: 15m, alertname: TemporalActivityTasksNotPolled, exp_alerts: []}
+  - name: "파티션이 matching 파드 사이를 옮겨 두 파드가 같은 백로그를 냄. 한 번만 셈"
+    interval: 1m
+    input_series:
+      - {series: 'approximate_backlog_count{namespace="bot-runtime",taskqueue="core",task_type="Activity",worker_version="__unversioned__",partition="0",task_priority="3",instance="matching-1"}', values: '7x5'}
+      - {series: 'approximate_backlog_count{namespace="bot-runtime",taskqueue="core",task_type="Activity",worker_version="__unversioned__",partition="0",task_priority="3",instance="matching-2"}', values: '7x5'}
+      - {series: 'approximate_backlog_count{namespace="bot-runtime",taskqueue="core",task_type="Activity",worker_version="__unversioned__",partition="1",task_priority="3",instance="matching-2"}', values: '2x5'}
+      - {series: 'approximate_backlog_count{namespace="bot-runtime",taskqueue="core",task_type="Activity",worker_version="__unversioned__",partition="__sticky__",task_priority="3",instance="matching-2"}', values: '5x5'}
+    promql_expr_test:
+      - expr: temporal:task_queue:backlog
+        eval_time: 3m
+        exp_samples: [{labels: 'temporal:task_queue:backlog{namespace="bot-runtime",taskqueue="core",bot_group="core",task_type="Activity",worker_version="__unversioned__"}', value: 9}]
+
+  # --- 워크플로 실패율
+  - name: "core는 넷 가운데 하나가 실패나 시간 초과. domain-docs-team은 20%"
+    interval: 1m
+    input_series:
+      - {series: 'workflow_success{namespace="bot-runtime",taskqueue="core",workflowType="bot"}', values: '0+3x90'}
+      - {series: 'workflow_failed{namespace="bot-runtime",taskqueue="core",workflowType="bot"}', values: '0+0.5x90'}
+      - {series: 'workflow_timeout{namespace="bot-runtime",taskqueue="core",workflowType="bot"}', values: '0+0.5x90'}
+      - {series: 'workflow_success{namespace="bot-runtime",taskqueue="domain-docs-team",workflowType="bot"}', values: '0+4x90'}
+      - {series: 'workflow_failed{namespace="bot-runtime",taskqueue="domain-docs-team",workflowType="bot"}', values: '0+1x90'}
+    alert_rule_test:
+      - {eval_time: 7m, alertname: TemporalWorkflowFailuresHigh, exp_alerts: []}
+      - eval_time: 8m
+        alertname: TemporalWorkflowFailuresHigh
+        exp_alerts:
+          - exp_labels: {severity: ticket, namespace: bot-runtime, taskqueue: core, bot_group: core}
+            exp_annotations: {summary: "봇 그룹 core(bot-runtime): 최근 1시간에 끝난 워크플로의 25%가 실패"}
+
+  - name: "두 건 모두 실패해도 건수가 적으면 울리지 않음"
+    interval: 1m
+    input_series:
+      - {series: 'workflow_failed{namespace="bot-runtime",taskqueue="agent",workflowType="bot"}', values: '0x9 2x60'}
+    promql_expr_test:
+      - {expr: 'temporal:workflow:failure_ratio', eval_time: 40m, exp_samples: [{labels: 'temporal:workflow:failure_ratio{namespace="bot-runtime",taskqueue="agent",bot_group="agent"}', value: 1}]}
+    alert_rule_test:
+      - {eval_time: 40m, alertname: TemporalWorkflowFailuresHigh, exp_alerts: []}
+
+  # --- 워커의 SDK 지표
+  - name: "SDK 지표의 큐 이름을 봇 그룹으로 옮김"
+    interval: 1m
+    input_series:
+      - {series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{namespace="bot-runtime",task_queue="external-ui-qa",activity_type="run",le="1"}', values: '0+0x20'}
+      - {series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{namespace="bot-runtime",task_queue="external-ui-qa",activity_type="run",le="2"}', values: '0+10x20'}
+      - {series: 'temporal_activity_schedule_to_start_latency_seconds_bucket{namespace="bot-runtime",task_queue="external-ui-qa",activity_type="run",le="+Inf"}', values: '0+10x20'}
+      - {series: 'temporal_activity_execution_failed_total{namespace="bot-runtime",task_queue="dispatcher",activity_type="sync"}', values: '0+6x20'}
+    promql_expr_test:
+      - expr: temporal:sdk:schedule_to_start_p95_seconds
+        eval_time: 10m
+        exp_samples: [{labels: 'temporal:sdk:schedule_to_start_p95_seconds{namespace="bot-runtime",task_queue="external-ui-qa",taskqueue="external-ui-qa",bot_group="external-ui-qa",task_type="Activity"}', value: 1.95}]
+      - expr: temporal:sdk:activity_failures:rate5m
+        eval_time: 10m
+        exp_samples: [{labels: 'temporal:sdk:activity_failures:rate5m{namespace="bot-runtime",task_queue="dispatcher",taskqueue="dispatcher",activity_type="sync"}', value: 0.1}]

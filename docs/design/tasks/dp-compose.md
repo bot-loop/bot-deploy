@@ -73,8 +73,10 @@ x-internal: &internal
 networks:
   data: *internal
   app: *internal
-  # 지표 수집과 알림. 지표를 내는 temporal 말고 다른 서비스는 붙지 않음
+  # 지표 수집과 알림. 다른 서비스는 붙지 않음
   monitor: *internal
+  # Prometheus가 Temporal 서버와 워커의 지표를 읽는 길. monitor에 두면 워커가 Alertmanager와 Postgres exporter에 닿음
+  temporal-metrics: *internal
   edge: {}
   # backup-relay가 원격 백업 저장소로 나가는 길
   backup: {}
@@ -93,7 +95,8 @@ networks:
 |---|---|---|
 | `data` | 없음(`internal`) | Postgres 넷, `pgbouncer`, `temporal`, `temporal-schema`, ClickHouse, Keeper, Valkey, SeaweedFS |
 | `app` | 없음(`internal`) | `pgbouncer`, `temporal`, `temporal-ui`, `opensearch`, `pg-audit`, `otel-collector`, Langfuse, 봇 서비스, `proxy` |
-| `monitor` | 없음(`internal`) | `*-pg-exporter`, `node-exporter`, `temporal`, `prometheus`, `alertmanager` |
+| `monitor` | 없음(`internal`) | `*-pg-exporter`, `node-exporter`, `prometheus`, `alertmanager` |
+| `temporal-metrics` | 없음(`internal`) | `prometheus`, `temporal`, SDK 지표를 내는 워커(별칭 `temporal-sdk`)([지표 수집](../temporal.md#지표-수집)) |
 | `edge` | 있음 | `proxy`만 |
 | `backup` | 있음 | `backup-relay`만. 원격 백업 저장소로 나가는 길 |
 | `replication` | 있음 | `postgres-peer`만. 서버 2대 구성(`compose/postgres/pair.yaml`)에만 있음 |
