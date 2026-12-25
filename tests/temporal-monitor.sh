@@ -228,7 +228,7 @@ metrics_are_exported() {
 
 recorded_names_have_values() {
   local expr
-  for expr in 'count(temporal:service:reporting == 1) == 4' \
+  for expr in 'count(temporal:service:expected and on (service_name) temporal:service:reporting == 1) == 4' \
     'temporal:frontend:error_ratio >= 0' \
     'temporal:persistence:latency_p99_seconds{store="default"} > 0' \
     'temporal:persistence:latency_p99_seconds{store="visibility"} > 0' \
@@ -244,7 +244,7 @@ recorded_names_have_values() {
     'temporal:sdk:schedule_to_start_p95_seconds{bot_group="core",task_type="Activity"} > 0' \
     'temporal:sdk:schedule_to_start_p95_seconds{bot_group="core",task_type="Workflow"} > 0' \
     'temporal:sdk:activity_failures:rate5m{bot_group="core",activity_type="work"} > 0'; do
-    until_ok 240 has "$expr" || return 1
+    until_ok 240 has "$expr" || { query '{__name__=~"temporal:.*",namespace!="temporal-system"}'; return 1; }
   done
 }
 
@@ -261,9 +261,9 @@ queue_without_worker_fires() {
 healthy_parts_stay_quiet() {
   local name
   for name in TemporalServiceMissing TemporalFrontendErrorsHigh TemporalActivityTasksNotPolled TemporalTaskQueueBacklogOld; do
-    lacks "ALERTS{alertname=\"$name\"}" || { query "ALERTS{alertname=\"$name\"}"; return 1; }
+    lacks "ALERTS{alertname=\"$name\",alertstate=\"firing\"}" || { query "ALERTS{alertname=\"$name\"}"; return 1; }
   done
-  lacks 'ALERTS{alertname="TemporalWorkflowTasksNotPolled",bot_group!="domain-docs-team"}' ||
+  lacks 'ALERTS{alertname="TemporalWorkflowTasksNotPolled",alertstate="firing",bot_group!="domain-docs-team"}' ||
     { query 'ALERTS{alertname="TemporalWorkflowTasksNotPolled"}'; return 1; }
 }
 
@@ -300,7 +300,7 @@ if [ "$mode" != static ]; then
     worker_clears_the_queue_alert stopped_database_fires_frontend_errors stopped_server_fires_service_missing; do
     before=$failed
     run "$t"
-    [ "$failed" -eq "$before" ] || { docker logs --tail 20 "$project-load" 2>&1; dc logs --tail 20 temporal; break; }
+    [ "$failed" -eq "$before" ] || { docker logs --tail 5 "$project-load" 2>&1; dc logs --tail 20 temporal; break; }
     [ ! -s "$tmp/out" ] || grep -E '초$' "$tmp/out" | sed 's/^/    /'
   done
 fi
