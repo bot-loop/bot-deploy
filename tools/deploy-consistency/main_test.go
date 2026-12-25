@@ -354,7 +354,7 @@ func TestRepoRejectsOneSidedChange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			for _, dir := range []string{chartDir, "alerts", "compose", "env", schemaDir, "tests/fixtures"} {
+			for _, dir := range []string{chartDir, "alerts", "compose", "dashboards", "env", schemaDir, "tests/fixtures"} {
 				if err := os.CopyFS(filepath.Join(root, dir), os.DirFS(filepath.Join(repoRoot, dir))); err != nil {
 					t.Fatal(err)
 				}
