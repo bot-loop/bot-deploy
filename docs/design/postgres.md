@@ -491,9 +491,9 @@ Compose에서 다른 점
 | [데이터센터 전환](../runbooks/postgres-dr.md) | A. C는 따로 |
 | [인증서 만료](../runbooks/postgres/certificate-expiry.md) | A, C. B는 [우리 쪽 확인](../runbooks/postgres/shared-pg.md)만 |
 | [Postgres와 CNPG 업그레이드](../runbooks/postgres-upgrade.md) | A |
-| [CNPG 운영자 장애](../runbooks/postgres/operator-down.md) |
+| [CNPG 운영자 장애](../runbooks/postgres/operator-down.md) | A |
 | [복구 리허설 실패](../runbooks/postgres/restore-check-failed.md) | A, C |
-| [리허설 일정과 기록](../runbooks/postgres/rehearsals.md) | A, B, C | A |
+| [리허설 일정과 기록](../runbooks/postgres/rehearsals.md) | A, B, C |
 | [운영 팀 연락과 우리 쪽 확인](../runbooks/postgres/shared-pg.md) | B |
 
 ## 출처
