@@ -390,7 +390,7 @@ compose_certificates_change_without_restart() {
     done
     chmod -R a+rX /to' || return 1
   frontend=$(serial <"$tmp/client/temporal-frontend-tls/tls.crt") && internode=$(serial <"$tmp/client/temporal-internode-tls/tls.crt") || return 1
-  [ "$frontend" != "$old_frontend" ] && [ "$internode" != "$old_internode" ] || { echo "새로 발급되지 않음"; return 1; }
+  if [ "$frontend" = "$old_frontend" ] || [ "$internode" = "$old_internode" ]; then echo "새로 발급되지 않음"; return 1; fi
   wait_until 60 "새 인증서" compose_serves "$frontend" "$internode" || return 1
   wait_until 60 "교체 뒤의 진행" flows_ok_after "$(last_ms)" 20 && measure "Compose 교체" "$start" "$(last_ms)" || return 1
   [ "$(docker inspect -f '{{.Id}} {{.State.StartedAt}} {{.RestartCount}}' "$(dc ps -q temporal)")" = "$before" ] ||
