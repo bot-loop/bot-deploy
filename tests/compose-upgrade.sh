@@ -149,7 +149,7 @@ setup() {
   yq -i '.include = ["postgres.yaml", "data.yaml", "services.yaml", "migrate.yaml"]' "$site/compose/compose.yaml" &&
     yq -i '.services |= pick(["pgbackrest-files", "backup-relay", "runtime-pg", "runtime-pg-roles", "runtime-pg-backup",
       "temporal-pg", "temporal-pg-backup"])' "$site/compose/postgres.yaml" &&
-    yq -i '.services |= pick(["temporal-schema", "temporal", "temporal-namespaces"])' "$site/compose/data.yaml" &&
+    yq -i '.services |= pick(["temporal-schema", "temporal", "temporal-namespaces", "temporal-ui"])' "$site/compose/data.yaml" &&
     yq -i '.services |= with_entries(select(.key == ("runtime-pg", "runtime-pg-backup", "postgres-peer")))' "$site/compose/postgres/pair.yaml" || return 1
   build_images "$work/build" "$tag" && derive "test.invalid/example:$tag-v2b" "test.invalid/example:$tag-v2" 'LABEL rebuilt=yes' &&
     derive "test.invalid/example:$tag-broken" "test.invalid/example:$tag-v2" 'COPY insert.sql /insert.sql' || return 1
