@@ -112,7 +112,7 @@ Temporal은 [연결 풀](postgres.md#연결-풀)을 거치지 않고 `temporal-p
 | `TemporalCertificateMetricsMissing` | 만료 지표 없음, 15분 | 티켓 | 둘 다 |
 | `CertificateExpiresWithin14Days` | cert-manager가 아는 모든 인증서, 1시간 | 티켓 | 쿠버네티스 |
 
-- 앞의 셋은 서버의 지표 `certificates_expiring`, `certificates_expired`를 봄. 발급은 됐는데 서버가 읽지 못한 경우도 걸림. 규칙은 `alerts/temporal-tls.yaml`
+- 앞의 셋은 서버의 지표 `certificates_expiring`, `certificates_expired`를 봄. 발급은 됐는데 서버가 읽지 못한 경우도 걸림. 규칙은 `alerts/temporal-tls.yaml`, 받은 뒤의 절차는 [런북](../runbooks/temporal/certificate-expiry.md)
 - 클라이언트 인증서는 서버의 지표에 없음. 쿠버네티스는 네 번째 규칙이 봄. Compose는 `certs.sh issue`가 서버 인증서와 함께 발급하므로 그 실행이 멈추면 앞의 셋이 울림
 - cert-manager는 네임스페이스 `cert-manager`에 같은 이름으로 설치한 것을 읽음(`charts/cert-manager-values.yaml`)
 
