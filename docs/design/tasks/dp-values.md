@@ -93,7 +93,7 @@ helm template bot-platform charts/bot-platform -n bot-platform \
 | `postgres.pooler.resources.requests` | 250m, 256Mi | 20m, 64Mi | PgBouncer의 자원 요청. 상한은 공통 값 |
 | `postgres.pooler.image`, `postgres.pooler.serverConnections` | 공통 값. 오버레이에 두지 않음 | 공통 값 | 이미지, 풀마다 서버 연결 상한 |
 | `tls.clusterIssuer` | `tls-cluster-issuer.invalid` | `local-ca` | `Certificate`의 발급자 |
-| `tls.certificates.<이름>` | 공통 값. 오버레이에 두지 않음 | 공통 값 | `Certificate`와 Secret 이름, SAN(`dnsNames`), 용도(`usages`). `compose/tls/certs.sh`도 읽음([TLS 인증서](../tls.md)) |
+| `tls.certificates.<이름>` | 공통 값. 오버레이에 두지 않음 | 공통 값 | `Certificate`와 Secret 이름, SAN(`dnsNames`), 용도(`usages`), 전용 CA(`ca`). `compose/tls/certs.sh`도 읽음([TLS 인증서](../tls.md)) |
 | `ingress.className` | `ingress-class.invalid` | `none` | `Ingress`의 컨트롤러([웹훅 인바운드](../ingress.md)) |
 | `ingress.hosts.webhook` | `webhook-host.invalid` | `webhook.localhost` | `Ingress`, 인증서, 프록시의 도메인 |
 | `ingress.image`, `ingress.allow.github` | 공통 값. 오버레이에 두지 않음 | 공통 값 | 웹훅 프록시의 이미지, GitHub 발신 대역 |
@@ -191,8 +191,8 @@ temporal:
       enableHostVerification: true
 ```
 
-- 세 Secret의 키는 `tls.crt`, `tls.key`, `ca.crt`이고 #9가 같은 CA로 발급. 인증서가 생기기 전에는 Temporal 파드가 볼륨을 기다리며 시작하지 않음
-- `temporal-internode-tls`와 `temporal-frontend-tls`는 서버와 클라이언트 용도를 모두 가져야 함. 서버 내부 구성요소는 internode 인증서로, admin-tools는 frontend 인증서로 frontend에 접속함
+- 세 Secret의 키는 `tls.crt`, `tls.key`, `ca.crt`. `temporal-internode-tls`는 전용 CA가, 나머지는 `tls.clusterIssuer`가 발급([mTLS](../temporal.md#mtls)). 인증서가 생기기 전에는 Temporal 파드가 볼륨을 기다리며 시작하지 않음
+- `temporal-internode-tls`와 `temporal-frontend-tls`는 서버와 클라이언트 용도를 모두 가져야 함. 서버의 시스템 워크플로는 `temporal-worker-tls`로, admin-tools는 frontend 인증서로 frontend에 접속함
 - `serverName`은 각 인증서의 SAN에 들어가야 함
 
 ### `values.schema.json`
@@ -214,12 +214,12 @@ temporal:
 - 경로별 규칙
   - `postgres.backup.endpointURL`, `oidc.issuerURL`: `url`. `postgres.backup.retentionPolicy`: `^[1-9][0-9]*d$`
   - `egress.proxyURL`: `^(http://[A-Za-z0-9.-]+:[0-9]+)?$`. `egress.noProxy`와 `egress.allow.<구성요소>`: `egressHost`(소문자 호스트 이름)의 배열
-  - `tls.certificates`: 인증서가 하나 이상. 항목마다 `dnsNames`(`name`의 배열)와 `usages`(`server auth`, `client auth`)가 비어 있지 않아야 하고 다른 키는 거부
+  - `tls.certificates`: 인증서가 하나 이상. 항목마다 `dnsNames`(`name`의 배열)와 `usages`(`server auth`, `client auth`)가 비어 있지 않아야 하고 다른 키는 거부. `temporal-internode-tls`는 필수이고 `ca`가 `const: temporal-internode-ca`. 다른 인증서의 `ca`는 거부
   - `ingress.trustedProxies`, `ingress.allow.*`: `cidrs`. 하나 이상의 `<주소>/<1 이상의 길이>`나 `<이름>.invalid`. 전체를 여는 `/0`은 거부
   - `tls`, `ingress`, `oidc.groups`의 나머지와 `postgres.storageClass`, `postgres.backup.bucket`, `postgres.backup.volumeSnapshotClass`: `name`
   - `postgres.backup.endpointCIDRs`: `cidrs`나 빈 배열. `postgres.backup.endpointCASecret`: 문자열. `postgres.backup.snapshotsToKeep`: 1 이상의 정수. `postgres.backup.sidecarResources`: `pgResources`
-  - `temporal.server.tls.{internode,frontend}`: `enabled`와 `requireClientAuth`가 `const: true`, `secretName`과 `serverName` 필수. `temporal.web.tls`: `enabled`와 `enableHostVerification`이 `const: true`, 나머지는 같음
-  - `temporal.server.config.tls`: `refreshInterval`과 `expirationChecks`만 받고 둘 다 필수. 하위 차트가 `temporal.server.tls`로 만든 설정 위에 이 값을 덮어쓰므로 다른 키를 받으면 `requireClientAuth: false`가 위 `const`를 거치지 않음. 간격은 1초~59분, `warningWindow`는 `const: 336h`([인증서 교체](../temporal.md#인증서-교체))
+  - `temporal.server.tls.{internode,frontend}`: `enabled`와 `requireClientAuth`가 `const: true`, `secretName`과 `serverName` 필수. internode의 `secretName`은 `const: temporal-internode-tls`. `temporal.web.tls`: `enabled`와 `enableHostVerification`이 `const: true`, 나머지는 같음
+  - `temporal.server.config.tls`: `refreshInterval`, `expirationChecks`, `systemWorker`만 받고 모두 필수. `systemWorker`는 `const`. 하위 차트가 `temporal.server.tls`로 만든 설정 위에 이 값을 덮어쓰므로 다른 키를 받으면 `requireClientAuth: false`가 위 `const`를 거치지 않음. 간격은 1초~59분, `warningWindow`는 `const: 336h`([인증서 교체](../temporal.md#인증서-교체))
   - `temporal.server.dynamicConfig`: `system.enableRingpopTLS`가 `const: [{value: true}]`
   - `emptyPlaintext`를 쓰는 `langfuse` 아래 19곳: `langfuse.salt.value`, `langfuse.encryptionKey.value`, `langfuse.nextauth.secret.value`, `langfuse.licenseKey.value`, `langfuse.smtp.connectionUrl`, `postgresql.auth.password`, `postgresql.directUrl`, `postgresql.shadowDatabaseUrl`, `redis.auth.password`, `clickhouse.auth.password`, `s3.auth.rootPassword`, `s3.accessKeyId.value`, `s3.secretAccessKey.value`, `s3Upload`를 쓰는 `s3.eventUpload`·`s3.mediaUpload`·`s3.batchExport`의 `accessKeyId.value`와 `secretAccessKey.value`
 

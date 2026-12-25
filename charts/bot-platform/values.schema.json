@@ -772,7 +772,8 @@
                   "type": "object",
                   "required": [
                     "refreshInterval",
-                    "expirationChecks"
+                    "expirationChecks",
+                    "systemWorker"
                   ],
                   "additionalProperties": false,
                   "properties": {
@@ -794,6 +795,18 @@
                         "checkInterval": {
                           "type": "string",
                           "pattern": "^([1-9]|[1-5][0-9])[sm]$"
+                        }
+                      }
+                    },
+                    "systemWorker": {
+                      "const": {
+                        "certFile": "/etc/temporal/tls/worker/tls.crt",
+                        "keyFile": "/etc/temporal/tls/worker/tls.key",
+                        "client": {
+                          "rootCaFiles": [
+                            "/etc/temporal/tls/worker/ca.crt"
+                          ],
+                          "serverName": "temporal-frontend"
                         }
                       }
                     }
@@ -897,7 +910,7 @@
                       "const": true
                     },
                     "secretName": {
-                      "$ref": "#/definitions/name"
+                      "const": "temporal-internode-tls"
                     },
                     "serverName": {
                       "$ref": "#/definitions/name"
@@ -1542,28 +1555,40 @@
           "type": "object",
           "minProperties": 1,
           "additionalProperties": {
-            "type": "object",
-            "required": [
-              "dnsNames",
-              "usages"
-            ],
-            "additionalProperties": false,
-            "properties": {
-              "dnsNames": {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                  "$ref": "#/definitions/name"
-                }
-              },
-              "usages": {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                  "enum": [
-                    "server auth",
-                    "client auth"
-                  ]
+            "$ref": "#/definitions/certificate"
+          },
+          "required": [
+            "temporal-internode-tls"
+          ],
+          "properties": {
+            "temporal-internode-tls": {
+              "type": "object",
+              "required": [
+                "dnsNames",
+                "usages",
+                "ca"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "dnsNames": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "$ref": "#/definitions/name"
+                  }
+                },
+                "usages": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "enum": [
+                      "server auth",
+                      "client auth"
+                    ]
+                  }
+                },
+                "ca": {
+                  "const": "temporal-internode-ca"
                 }
               }
             }
@@ -2107,6 +2132,33 @@
       "properties": {
         "podDisruptionBudget": {
           "$ref": "#/definitions/temporalPdb"
+        }
+      }
+    },
+    "certificate": {
+      "type": "object",
+      "required": [
+        "dnsNames",
+        "usages"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "dnsNames": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/name"
+          }
+        },
+        "usages": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "server auth",
+              "client auth"
+            ]
+          }
         }
       }
     }

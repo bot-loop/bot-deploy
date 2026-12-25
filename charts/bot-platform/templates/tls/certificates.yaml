@@ -32,7 +32,12 @@ spec:
     {{- end }}
   issuerRef:
     group: cert-manager.io
+    {{- if $cert.ca }}
+    kind: Issuer
+    name: {{ $cert.ca }}
+    {{- else }}
     kind: ClusterIssuer
     name: {{ $.Values.tls.clusterIssuer }}
+    {{- end }}
 {{- end }}
 {{- end }}

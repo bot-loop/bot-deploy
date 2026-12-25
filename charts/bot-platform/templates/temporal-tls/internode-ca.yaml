@@ -1,0 +1,42 @@
+# Temporal 서비스 사이 포트의 전용 CA. 플랫폼 CA와 나눠야 봇의 인증서로 history와 matching에 접속하지 못함(docs/design/temporal.md 「mTLS」)
+# 이 CA로 서명하는 것은 values.yaml에서 ca를 적은 temporal-internode-tls뿐
+{{- if .Values.tags.operators }}
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: temporal-internode-selfsigned
+  namespace: {{ .Release.Namespace }}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: temporal-internode-ca
+  namespace: {{ .Release.Namespace }}
+spec:
+  secretName: temporal-internode-ca
+  isCA: true
+  commonName: temporal-internode-ca
+  duration: 43800h
+  # 서버가 접속하는 쪽으로 쓰는 CA는 시작할 때만 읽음. 새 CA가 나온 뒤 180일 안에 서버를 다시 띄우면 됨
+  renewBefore: 4320h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    # 키가 같아야 옛 CA를 읽어 둔 서버도 새 CA로 발급한 인증서를 검증함
+    rotationPolicy: Never
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: temporal-internode-selfsigned
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: temporal-internode-ca
+  namespace: {{ .Release.Namespace }}
+spec:
+  ca:
+    secretName: temporal-internode-ca
+{{- end }}

@@ -34,6 +34,8 @@ ns=bot-platform
 node_image=kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 # 교체하는 동안 한 흐름이 쉬어도 되는 시간. 파드를 다시 띄우지 않으므로 노드 비우기의 60초보다 짧게 잡음
 gap_limit_ms=10000
+# 공통 CA가 서명한 클라이언트 인증서 전부. frontend에는 들어가고 서비스 사이 포트에서는 거부당해야 함
+clients=(bot-worker-tls bot-dispatcher-tls temporal-web-tls temporal-worker-tls temporal-frontend-tls)
 # 맥의 컨테이너 VM은 임시 폴더를 공유하지 않을 수 있어 저장소 안에 둠
 mkdir -p out
 tmp=$(mktemp -d "$PWD/out/temporal-mtls.XXXXXX")
@@ -65,28 +67,46 @@ build_flow() {
 # --- 접속. s_client를 부르는 컨테이너는 대상마다 다름
 
 # handshake <주소> <서버 이름> [<인증서 폴더>]: 서버를 실제 CA로 검증하고 받은 인증서를 냄. 폴더가 없으면 인증서 없이 접속
+# 서버의 CA는 부르는 쪽이 정한 frontend_ca, internode_ca
 # 서버가 먼저 보내는 HTTP/2 프레임의 널 바이트는 뺌
 # TLS 1.3은 서버가 악수가 끝난 뒤에 거부를 알려 s_client가 0으로 끝나므로 1.2로 접속함
 handshake() {
-  local with=()
+  local with=() ca=$frontend_ca
+  [ "$2" != temporal-internode ] || ca=$internode_ca
   [ $# -lt 3 ] || with=(-cert "$3/tls.crt" -key "$3/tls.key")
   s_client openssl s_client -connect "$1" -servername "$2" -verify_hostname "$2" -verify_return_error \
-    -CAfile "$server_ca" -alpn h2 -tls1_2 ${with[@]+"${with[@]}"} 2>&1 | tr -d '\0'
+    -CAfile "$ca" -alpn h2 -tls1_2 ${with[@]+"${with[@]}"} 2>&1 | tr -d '\0'
 }
 serial() { openssl x509 -noout -serial; }
 served_serial() { handshake "$@" >"$tmp/handshake" && serial <"$tmp/handshake"; }
 
-# refuses_strangers <주소> <서버 이름> <맞는 인증서> <다른 CA의 인증서>
+# refuses_strangers <주소> <서버 이름> <맞는 인증서> <거부할 인증서>...
 # 맞는 인증서는 받아들이므로 거부가 접속 실패 때문이 아님
 refuses_strangers() {
-  local out
+  local out address=$1 server=$2 stranger
   out=$(handshake "$1" "$2" "$3") || { echo "$1: 맞는 인증서를 거부함"; tail -n 20 <<<"$out"; return 1; }
   if out=$(handshake "$1" "$2"); then echo "$1: 인증서 없는 접속을 받아들임"; return 1; fi
   grep -qE 'alert (bad certificate|certificate required|handshake failure)' <<<"$out" ||
     { echo "$1: 다른 이유로 실패"; tail -n 20 <<<"$out"; return 1; }
-  if out=$(handshake "$1" "$2" "$4"); then echo "$1: 다른 CA의 인증서를 받아들임"; return 1; fi
-  grep -qE 'alert (unknown ca|bad certificate)' <<<"$out" ||
-    { echo "$1: 다른 이유로 실패"; tail -n 20 <<<"$out"; return 1; }
+  shift 3
+  for stranger; do
+    if out=$(handshake "$address" "$server" "$stranger"); then echo "$address: $stranger 인증서를 받아들임"; return 1; fi
+    grep -qE 'alert (unknown ca|bad certificate)' <<<"$out" ||
+      { echo "$address: $stranger 다른 이유로 실패"; tail -n 20 <<<"$out"; return 1; }
+  done
+}
+# accepts_clients <주소>: 공통 CA의 클라이언트 인증서는 모두 frontend에 들어감
+accepts_clients() {
+  local name out
+  for name in "${clients[@]}"; do
+    out=$(handshake "$1" temporal-frontend "$client_dir/$name") || { echo "$1: $name 인증서를 거부함"; tail -n 20 <<<"$out"; return 1; }
+  done
+}
+# 네임스페이스 삭제는 Temporal의 worker 서비스가 frontend에 접속해 돌리는 시스템 워크플로. cli는 부르는 쪽이 정함
+system_workflow_runs() {
+  local name=system-check-$RANDOM
+  wait_until 60 "$name 생성" cli operator namespace create -n "$name" --retention 1d &&
+    wait_until 60 "$name 삭제" cli operator namespace delete -n "$name" --yes
 }
 
 # --- 흐름의 기록. 형식은 tests/fixtures/temporal/flow/main.go. 부르는 쪽이 fetch_flow를 정함
@@ -144,7 +164,8 @@ COMPOSE = {
     "company": ["--env-file", "env/company.env", "--env-file", "tests/fixtures/compose/company-site.env"],
     "local": ["--env-file", "env/local.env"],
 }
-CLIENTS = {"temporal-web-tls": "temporal-web", "bot-dispatcher-tls": "bot-dispatcher", "bot-worker-tls": "bot-worker"}
+CLIENTS = {"temporal-web-tls": "temporal-web", "temporal-worker-tls": "temporal-worker",
+           "bot-dispatcher-tls": "bot-dispatcher", "bot-worker-tls": "bot-worker"}
 SERVERS = {"temporal-internode-tls": "temporal-internode", "temporal-frontend-tls": "temporal-frontend"}
 
 
@@ -215,6 +236,29 @@ def both_sides_verify_certificates():
                 "client": {"serverName": f"temporal-{name}", "rootCaFiles": [f"{folder}/ca.crt"]},
             }
             check(tls[name] == want, f"{where} {name}: {tls[name]}")
+        folder = "/etc/temporal/tls/worker"
+        want = {"certFile": f"{folder}/tls.crt", "keyFile": f"{folder}/tls.key",
+                "client": {"serverName": "temporal-frontend", "rootCaFiles": [f"{folder}/ca.crt"]}}
+        check(tls["systemWorker"] == want, f"{where} systemWorker: {tls['systemWorker']}")
+
+
+# 공통 CA로 서명하면 봇의 인증서로 history와 matching에 접속할 수 있음
+def internode_has_its_own_ca():
+    ca, leaf = "temporal-internode-ca", "temporal-internode-tls"
+    for target in HELM:
+        docs = helm(target)
+        signed = {n for (kind, n), d in docs.items() if kind == "Certificate" and d["spec"]["issuerRef"]["name"] == ca}
+        check(signed == {leaf}, f"{target}: {ca}가 서명하는 인증서 {signed}")
+        check(docs["Certificate", leaf]["spec"]["issuerRef"]["kind"] == "Issuer", f"{target}: 발급자 종류")
+        check(docs["Issuer", ca]["spec"] == {"ca": {"secretName": ca}}, f"{target}: {docs['Issuer', ca]['spec']}")
+        root = docs["Certificate", ca]["spec"]
+        check(root["isCA"] and root["secretName"] == ca and root["privateKey"]["rotationPolicy"] == "Never", f"{target}: {root}")
+        check(docs["Issuer", root["issuerRef"]["name"]]["spec"] == {"selfSigned": {}}, f"{target}: 상위 발급자")
+    certs = "tls.certificates"
+    rejects(f"{certs}.{leaf}", "--set", f"{certs}.{leaf}.ca=null")
+    rejects(f"{certs}.{leaf}.ca", "--set", f"{certs}.{leaf}.ca=other-ca")
+    rejects(f"{certs}.bot-worker-tls", "--set", f"{certs}.bot-worker-tls.ca={ca}")
+    rejects("temporal.server.tls.internode.secretName", "--set", "temporal.server.tls.internode.secretName=temporal-frontend-tls")
 
 
 # 멤버십 포트만 따로 켜야 하고 기본값은 평문
@@ -241,7 +285,7 @@ def changed_files_are_read_again():
         for service in ("frontend", "history", "matching", "worker"):
             pod = helm(target)["Deployment", f"bot-platform-temporal-{service}"]["spec"]["template"]["spec"]
             secrets = {v["name"]: v["secret"] for v in pod["volumes"] if "secret" in v}
-            for name in ("internode", "frontend"):
+            for name in ("internode", "frontend", "worker"):
                 mounts = [m for c in pod["containers"] for m in c["volumeMounts"] if m["mountPath"] == f"/etc/temporal/tls/{name}"]
                 check(len(mounts) == 1 and "subPath" not in mounts[0] and
                       secrets[mounts[0]["name"]] == {"secretName": f"temporal-{name}-tls"}, f"{target} {service} {name}: {mounts}")
@@ -249,7 +293,7 @@ def changed_files_are_read_again():
     for value in ("0", "0s", "60m", "1h"):
         rejects(f"{path}.refreshInterval", "--set-string", f"{path}.refreshInterval={value}")
         rejects(f"{path}.expirationChecks.checkInterval", "--set-string", f"{path}.expirationChecks.checkInterval={value}")
-    for key in ("refreshInterval", "expirationChecks"):
+    for key in ("refreshInterval", "expirationChecks", "systemWorker"):
         rejects(f"{path}.{key}", "--set", f"{path}.{key}=null")
     rejects(f"{path}.expirationChecks.warningWindow", "--set-string", f"{path}.expirationChecks.warningWindow=24h")
 
@@ -287,7 +331,7 @@ def prometheus_reads_expiry():
 
 
 TESTS = [
-    both_sides_verify_certificates, membership_uses_tls, changed_files_are_read_again,
+    both_sides_verify_certificates, internode_has_its_own_ca, membership_uses_tls, changed_files_are_read_again,
     every_client_has_its_own_certificate, prometheus_reads_expiry,
 ]
 failed = 0
@@ -322,7 +366,7 @@ compose_s_client() {
 # publish <비밀값 폴더> <폴더>: 클라이언트 컨테이너는 다른 사용자로 돌아 사본을 읽음
 publish() {
   local name
-  for name in temporal-internode-tls temporal-frontend-tls bot-worker-tls; do
+  for name in temporal-internode-tls "${clients[@]}"; do
     mkdir -p "$2/$name" && cp "$1/$name"/{tls.crt,tls.key,ca.crt} "$2/$name/" || return 1
   done
   chmod -R a+rX "$2"
@@ -343,16 +387,25 @@ compose_starts() {
 compose_refuses_strangers() {
   local port
   for port in 7233 7243; do
-    refuses_strangers "temporal:$port" temporal-frontend /client/bot-worker-tls /client/other/bot-worker-tls || return 1
+    refuses_strangers "temporal:$port" temporal-frontend /client/bot-worker-tls /client/other/bot-worker-tls \
+      /client/temporal-internode-tls && accepts_clients "temporal:$port" || return 1
   done
   for port in 7234 7235 6933 6934 6935 6939; do
-    refuses_strangers "temporal:$port" temporal-internode /client/temporal-internode-tls /client/other/temporal-internode-tls || return 1
+    refuses_strangers "temporal:$port" temporal-internode /client/temporal-internode-tls /client/other/temporal-internode-tls \
+      "${clients[@]/#//client/}" || return 1
   done
 }
+compose_cli() {
+  docker run --rm --network "${project}_app" -v "$tmp/client:/client:ro" --entrypoint temporal "$(image admin-tools)" "$@" \
+    --address bot-platform-temporal-frontend:7233 --tls-server-name temporal-frontend --tls-ca-path /client/bot-worker-tls/ca.crt \
+    --tls-cert-path /client/bot-worker-tls/tls.crt --tls-key-path /client/bot-worker-tls/tls.key
+}
+compose_system_workflow_runs() { system_workflow_runs; }
+compose_system_workflow_runs_after_rotation() { system_workflow_runs; }
 compose_query() { dc exec -T prometheus promtool query instant http://127.0.0.1:9090 "$1" 2>&1; }
 compose_has() { [ -n "$(compose_query "$1")" ]; }
 compose_expiring_certificates_are_counted() {
-  wait_until 90 "13일 남은 인증서 둘" compose_has 'max by (instance) (certificates_expiring{instance="temporal"}) == 2' ||
+  wait_until 90 "13일 남은 인증서 셋" compose_has 'max by (instance) (certificates_expiring{instance="temporal"}) == 3' ||
     { compose_query 'certificates_expiring'; compose_query up; return 1; }
   compose_has 'ALERTS{alertname="TemporalCertificateExpiresWithin14Days",alertstate="pending"}' ||
     wait_until 60 "경보 대기" compose_has 'ALERTS{alertname="TemporalCertificateExpiresWithin14Days",alertstate="pending"}'
@@ -385,10 +438,10 @@ compose_certificates_change_without_restart() {
   issue_again >"$tmp/issued" || { cat "$tmp/issued"; return 1; }
   # 새 클라이언트 인증서도 받아들이는지 함께 봄
   docker run --rm --network none --user 0:0 -v "$tmp/secrets:/from:ro" -v "$tmp/client:/to" "$(image busybox)" sh -euc '
-    for name in temporal-internode-tls temporal-frontend-tls bot-worker-tls; do
+    for name; do
       cp "/from/$name/tls.crt" "/from/$name/tls.key" "/from/$name/ca.crt" "/to/$name/"
     done
-    chmod -R a+rX /to' || return 1
+    chmod -R a+rX /to' sh temporal-internode-tls "${clients[@]}" || return 1
   frontend=$(serial <"$tmp/client/temporal-frontend-tls/tls.crt") && internode=$(serial <"$tmp/client/temporal-internode-tls/tls.crt") || return 1
   if [ "$frontend" = "$old_frontend" ] || [ "$internode" = "$old_internode" ]; then echo "새로 발급되지 않음"; return 1; fi
   wait_until 60 "새 인증서" compose_serves "$frontend" "$internode" || return 1
@@ -414,9 +467,11 @@ compose_tests() {
   # refuses_strangers와 measure가 부르는 이름
   s_client() { compose_s_client "$@"; }
   fetch_flow() { compose_fetch_flow; }
-  server_ca=/client/temporal-frontend-tls/ca.crt
-  scenario compose_starts compose_refuses_strangers compose_expiring_certificates_are_counted compose_flows_start \
-    compose_certificates_change_without_restart compose_expiry_count_clears compose_mismatched_files_are_not_loaded \
+  cli() { compose_cli "$@"; }
+  client_dir=/client
+  frontend_ca=/client/temporal-frontend-tls/ca.crt internode_ca=/client/temporal-internode-tls/ca.crt
+  scenario compose_starts compose_refuses_strangers compose_system_workflow_runs compose_expiring_certificates_are_counted \
+    compose_flows_start compose_certificates_change_without_restart compose_system_workflow_runs_after_rotation compose_expiry_count_clears compose_mismatched_files_are_not_loaded \
     compose_every_run_finished || { echo "--- 진단"; dc ps -a; dc logs --tail 30 temporal; }
   docker rm -f "$project-flow" >/dev/null 2>&1
   dc down -v -t 1 --remove-orphans >/dev/null 2>&1
@@ -425,7 +480,7 @@ compose_tests() {
 
 # --- kind
 
-server_certificates=(temporal-internode-tls temporal-frontend-tls)
+server_certificates=(temporal-internode-tls temporal-frontend-tls temporal-worker-tls)
 services=(frontend history matching worker)
 kind_s_client() { k exec client -c openssl -- "$@" </dev/null; }
 kind_cli() { k exec client -c temporal -- temporal "$@"; }
@@ -495,7 +550,7 @@ YAML
 # 두 컨테이너가 같은 Secret을 붙여 kubelet이 갱신한 파일을 봄
 start_client() {
   local name mounts='' volumes=''
-  for name in temporal-internode-tls bot-worker-tls other-ca-tls; do
+  for name in temporal-internode-tls "${clients[@]}" other-ca-tls; do
     mounts="$mounts{name: $name, mountPath: /tls/$name},"
     volumes="$volumes{name: $name, secret: {secretName: $name}},"
   done
@@ -540,8 +595,8 @@ kind_starts() {
   helm template bot-platform "$chart" -n "$ns" -f values-company.yaml -f tests/fixtures/values/company-site.yaml \
     --set tls.clusterIssuer=local-ca,temporal.server.config.tls.refreshInterval=3s \
     --set temporal.server.config.tls.expirationChecks.checkInterval=3s "${small[@]}" >"$tmp/company.yaml" || return 1
-  yq 'select(.kind == "Certificate" and .spec.issuerRef.kind == "ClusterIssuer" and
-    (.metadata.name | test("^(temporal|bot)-.*-tls$")))' "$tmp/company.yaml" >"$tmp/pki.yaml"
+  yq 'select((.kind == "Certificate" and .spec.issuerRef.kind == "ClusterIssuer" and (.metadata.name | test("^(temporal|bot)-.*-tls$"))) or
+    ((.kind == "Certificate" or .kind == "Issuer") and (.metadata.name | test("^temporal-internode-"))))' "$tmp/company.yaml" >"$tmp/pki.yaml"
   yq 'select(.kind == "NetworkPolicy")' "$tmp/company.yaml" >"$tmp/policies.yaml"
   yq 'select(.metadata.labels."app.kubernetes.io/name" == "temporal" and .metadata.labels."app.kubernetes.io/component" != "web")' \
     "$tmp/company.yaml" >"$tmp/temporal.yaml"
@@ -562,16 +617,20 @@ pods_of() {
     -o jsonpath='{range .items[*]}{.status.podIP}{"\n"}{end}'
 }
 kind_refuses_strangers() {
-  local ip
+  local ip target port
   ip=$(pods_of frontend | head -n 1)
-  refuses_strangers "$ip:7233" temporal-frontend /tls/bot-worker-tls /tls/other-ca-tls &&
-    refuses_strangers "$ip:6933" temporal-internode /tls/temporal-internode-tls /tls/other-ca-tls || return 1
-  ip=$(pods_of history | head -n 1)
-  refuses_strangers "$ip:7234" temporal-internode /tls/temporal-internode-tls /tls/other-ca-tls &&
-    refuses_strangers "$ip:6934" temporal-internode /tls/temporal-internode-tls /tls/other-ca-tls || return 1
-  ip=$(pods_of matching | head -n 1)
-  refuses_strangers "$ip:7235" temporal-internode /tls/temporal-internode-tls /tls/other-ca-tls
+  for port in 7233 7243; do
+    refuses_strangers "$ip:$port" temporal-frontend /tls/bot-worker-tls /tls/other-ca-tls /tls/temporal-internode-tls &&
+      accepts_clients "$ip:$port" || return 1
+  done
+  for target in frontend:6933 history:7234 history:6934 matching:7235 matching:6935 worker:6939; do
+    ip=$(pods_of "${target%:*}" | head -n 1)
+    refuses_strangers "$ip:${target#*:}" temporal-internode /tls/temporal-internode-tls /tls/other-ca-tls "${clients[@]/#//tls/}" ||
+      { echo "$target"; return 1; }
+  done
 }
+kind_system_workflow_runs() { system_workflow_runs; }
+kind_system_workflow_runs_after_rotation() { system_workflow_runs; }
 kind_query() { k exec prometheus-0 -c prometheus -- promtool query instant http://127.0.0.1:9090 "$1" 2>&1; }
 kind_has() { [ -n "$(kind_query "$1")" ]; }
 # 차트의 NetworkPolicy와 권한 아래에서 두 지표를 모음
@@ -636,11 +695,12 @@ rotate() {
   diff <(echo "$before") <(server_pods) || { echo "서버 파드가 다시 시작됨"; return 1; }
 }
 kind_first_rotation_keeps_workflows() { rotate "kind 첫 교체"; }
-kind_second_rotation_keeps_workflows() { rotate "kind 두 번째 교체"; }
-# 새 파드는 새 인증서로 멤버십에 들어오고 남은 파드와 새로 접속함
+# 서비스 사이 포트의 CA도 새로 발급함. 남은 서버는 옛 CA를 읽어 둔 채로 새 CA가 서명한 인증서를 검증함
+kind_second_rotation_keeps_workflows() { renew temporal-internode-ca && rotate "kind 두 번째 교체"; }
+# 새 파드는 새 인증서로 멤버십에 들어오고 남은 파드와 새로 접속함. worker는 새 인증서로 frontend에 접속함
 kind_new_pods_join_after_rotation() {
   local service pod
-  for service in history matching; do
+  for service in history matching worker; do
     pod=$(k get pods -l "app.kubernetes.io/name=temporal,app.kubernetes.io/component=$service" -o jsonpath='{.items[0].metadata.name}')
     k delete pod "$pod" >/dev/null && k rollout status "deployment/bot-platform-temporal-$service" --timeout=180s || return 1
   done
@@ -661,9 +721,12 @@ diagnose() {
 kind_tests() {
   s_client() { kind_s_client "$@"; }
   fetch_flow() { kind_fetch_flow; }
-  server_ca=/tls/bot-worker-tls/ca.crt
-  scenario kind_starts kind_refuses_strangers kind_prometheus_reads_expiry kind_flows_start kind_first_rotation_keeps_workflows \
-    kind_second_rotation_keeps_workflows kind_new_pods_join_after_rotation kind_every_run_finished || diagnose
+  cli() { kind_cli "$@"; }
+  client_dir=/tls
+  frontend_ca=/tls/bot-worker-tls/ca.crt internode_ca=/tls/temporal-internode-tls/ca.crt
+  scenario kind_starts kind_refuses_strangers kind_system_workflow_runs kind_prometheus_reads_expiry kind_flows_start kind_first_rotation_keeps_workflows \
+    kind_second_rotation_keeps_workflows kind_new_pods_join_after_rotation \
+    kind_system_workflow_runs_after_rotation kind_every_run_finished || diagnose
 }
 
 if [ "$mode" = all ] || [ "$mode" = render ]; then

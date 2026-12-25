@@ -78,13 +78,19 @@ Temporal은 [연결 풀](postgres.md#연결-풀)을 거치지 않고 `temporal-p
 
 이슈 #33. 인증서의 이름과 발급은 [TLS 인증서](tls.md).
 
-| 구간 | 포트 | 서버가 내는 인증서 | 접속하는 쪽이 내는 인증서 |
-|---|---|---|---|
-| 클라이언트 → frontend | 7233, 7243 | `temporal-frontend-tls` | `bot-dispatcher-tls`, `bot-worker-tls`, `temporal-web-tls`. admin-tools와 네임스페이스 작업은 `temporal-frontend-tls`, Temporal의 worker 서비스는 `temporal-internode-tls` |
-| 서비스 사이의 gRPC | 7234, 7235 | `temporal-internode-tls` | `temporal-internode-tls` |
-| 멤버십 | 6933, 6934, 6935, 6939 | `temporal-internode-tls` | `temporal-internode-tls` |
+| 구간 | 포트 | 서버가 내는 인증서 | 접속하는 쪽이 내는 인증서 | 두 인증서의 CA |
+|---|---|---|---|---|
+| 클라이언트 → frontend | 7233, 7243 | `temporal-frontend-tls` | `bot-dispatcher-tls`, `bot-worker-tls`, `temporal-web-tls`. admin-tools와 네임스페이스 작업은 `temporal-frontend-tls`, Temporal의 worker 서비스는 `temporal-worker-tls` | 공통 CA |
+| 서비스 사이의 gRPC | 7234, 7235 | `temporal-internode-tls` | `temporal-internode-tls` | internode 전용 CA |
+| 멤버십 | 6933, 6934, 6935, 6939 | `temporal-internode-tls` | `temporal-internode-tls` | internode 전용 CA |
 
 - 표의 포트는 모두 클라이언트 인증서를 요구함. 인증서가 없거나 다른 CA가 서명했으면 TLS 악수에서 끊음. 값 파일로 끄는 길은 `values.schema.json`이 막음
+- 전용 CA가 서명하는 인증서는 `temporal-internode-tls` 하나. 봇과 Web UI의 인증서로 history와 matching에 직접 접속하면 TLS 악수에서 끊김. 그 접속이 되면 frontend에서 하는 주체별 허용(#34)을 거치지 않음
+  - 쿠버네티스는 차트가 만든 자체 서명 CA `temporal-internode-ca`(5년)와 같은 이름의 `Issuer`. `tls.clusterIssuer`를 쓰지 않음. Compose는 `certs.sh`가 만드는 `<디렉터리>/temporal-internode-ca.crt`와 `.key`. 사내 CA를 줘도 internode는 이 CA가 서명함
+  - 어느 인증서가 전용 CA를 쓰는지는 `values.yaml`의 `tls.certificates.<이름>.ca`가 정하고, 스키마가 `temporal-internode-tls`에만 허용함
+- Temporal의 worker 서비스는 공통 CA가 서명한 `temporal-worker-tls`(CN `temporal-worker`)로 frontend에 접속함(`global.tls.systemWorker`). history가 frontend를 부를 때도 같은 인증서를 씀
+  - frontend의 `clientCaFiles`에 internode CA를 더하는 안은 쓰지 않음. frontend가 믿는 CA가 둘이 되고, 서비스 사이의 인증서가 frontend에도 통함
+  - #34의 ClaimMapper는 CN `temporal-worker`에 시스템 권한을 줌
 - 멤버십 포트는 Temporal의 기본값이 평문. 동적 설정 `system.enableRingpopTLS`로 켬. 시작할 때만 읽고, 켠 파드와 끈 파드는 서로 접속하지 못함. 평문으로 이미 떠 있는 클러스터에 적용할 때는 서버를 모두 멈춘 뒤 띄워야 함
 - 쿠버네티스와 Compose가 같은 설정을 씀. 다른 것은 발급하는 쪽뿐
 
@@ -101,7 +107,12 @@ Temporal은 [연결 풀](postgres.md#연결-풀)을 거치지 않고 `temporal-p
 - `refreshInterval`이 없으면 서버는 시작할 때 읽은 인증서를 만료될 때까지 씀. 스키마가 빈 값과 `0`을 거부함
 - Web UI는 접속할 때마다 인증서 파일을 확인함(ui 2.61.0 소스 확인)
 - 디스패처와 워커는 접속할 때마다 파일을 읽어야 함. Go의 `tls.Config`에 `Certificates` 대신 `GetClientCertificate`를 씀. 시작할 때 한 번만 읽으면 맺은 접속은 이어지지만 만료 뒤의 재접속이 실패함
-- CA가 바뀔 때는 재시작이 필요함. 서버가 접속하는 쪽으로 쓰는 CA 목록은 시작할 때만 읽음(server 1.33.0 소스 확인). 옛 CA와 새 CA를 함께 믿는 기간을 두는 구성은 없어 그동안 접속이 끊김
+- 서버가 접속하는 쪽으로 쓰는 CA 목록은 시작할 때만 읽음(server 1.33.0 소스 확인). 키가 다른 CA로 바꾸면 재시작이 필요하고, 옛 CA와 새 CA를 함께 믿는 기간을 두는 구성은 없어 그동안 접속이 끊김
+
+| CA | 쿠버네티스 | Compose |
+|---|---|---|
+| 공통 | 발급자가 정함 | 새 CA와 키를 주고 `certs.sh issue`. internode 인증서는 그대로 |
+| internode 전용 | cert-manager가 만료 180일 전에 같은 키로 갱신. 옛 CA를 읽어 둔 서버도 새 CA가 서명한 인증서를 검증하므로 접속이 이어짐. 180일 안에 서버를 한 번 다시 띄움 | 만료(5년) 전에 `temporal-internode-ca.crt`와 `.key`를 지우고 `certs.sh issue`, `temporal` 재시작 |
 
 ### 만료 경보
 
@@ -110,9 +121,9 @@ Temporal은 [연결 풀](postgres.md#연결-풀)을 거치지 않고 `temporal-p
 | `TemporalCertificateExpiresWithin14Days` | 서버가 읽어 둔 인증서나 CA의 만료까지 14일 미만, 1시간 | 티켓 | 둘 다 |
 | `TemporalCertificateExpired` | 만료된 것이 있음, 1분 | 호출 | 둘 다 |
 | `TemporalCertificateMetricsMissing` | 만료 지표 없음, 15분 | 티켓 | 둘 다 |
-| `CertificateExpiresWithin14Days` | cert-manager가 아는 모든 인증서, 1시간 | 티켓 | 쿠버네티스 |
+| `CertificateExpiresWithin14Days` | cert-manager가 아는 모든 인증서와 internode 전용 CA, 1시간 | 티켓 | 쿠버네티스 |
 
-- 앞의 셋은 서버의 지표 `certificates_expiring`, `certificates_expired`를 봄. 발급은 됐는데 서버가 읽지 못한 경우도 걸림. 규칙은 `alerts/temporal-tls.yaml`, 받은 뒤의 절차는 [런북](../runbooks/temporal/certificate-expiry.md)
+- 앞의 셋은 서버의 지표 `certificates_expiring`, `certificates_expired`를 봄. 서버는 internode, frontend, worker 인증서와 두 CA를 셈. 발급은 됐는데 서버가 읽지 못한 경우도 걸림. 규칙은 `alerts/temporal-tls.yaml`, 받은 뒤의 절차는 [런북](../runbooks/temporal/certificate-expiry.md)
 - 클라이언트 인증서는 서버의 지표에 없음. 쿠버네티스는 네 번째 규칙이 봄. Compose는 `certs.sh issue`가 서버 인증서와 함께 발급하므로 그 실행이 멈추면 앞의 셋이 울림
 - cert-manager는 네임스페이스 `cert-manager`에 같은 이름으로 설치한 것을 읽음(`charts/cert-manager-values.yaml`)
 
@@ -132,8 +143,9 @@ Temporal은 [연결 풀](postgres.md#연결-풀)을 거치지 않고 `temporal-p
 
 ### 남는 위험
 
-- 역할을 아직 나누지 않음. 같은 CA가 서명한 클라이언트 인증서면 frontend의 모든 API를 부를 수 있음. 주체별 허용은 #34
-- internode 포트도 CA만 봄. 봇의 인증서로도 TLS 악수는 통과함. 쿠버네티스는 NetworkPolicy가 Temporal 파드 밖의 접속을 막고, Compose는 `app`과 `monitor` 네트워크의 컨테이너가 닿을 수 있음
+- 역할을 아직 나누지 않음. 공통 CA가 서명한 클라이언트 인증서면 frontend의 모든 API를 부를 수 있음. 주체별 허용은 #34
+- internode 포트는 CA만 봄. `temporal-internode-tls`의 키나 전용 CA의 키를 읽은 쪽은 history와 matching에 직접 접속할 수 있음. CA 키는 쿠버네티스에서는 네임스페이스의 Secret `temporal-internode-ca`, Compose에서는 인증서 디렉터리의 `temporal-internode-ca.key`에 있음
+- cert-manager가 internode 전용 CA를 갱신한 뒤 180일 동안 서버를 한 번도 다시 띄우지 않으면 서비스 사이의 새 접속이 실패함. 만료 지표는 파일에서 다시 읽은 CA를 세므로 이 상태를 알리지 못함
 - Codec Server는 frontend에 접속하지 않아 인증서를 만들지 않음([bot-runtime의 구현](https://github.com/bot-loop/bot-runtime/blob/main/cmd/codec-server/main.go) 확인). 접속이 생기면 `tls.certificates`에 더함
 
 ## Web UI

@@ -414,7 +414,7 @@ services:
 | 서비스 | 핵심 설정 |
 |---|---|
 | `temporal` | `environment`: `SERVICES`와 `TEMPORAL_SERVICES`는 `history,matching,frontend,worker`, `TEMPORAL_SERVER_CONFIG_FILE_PATH`는 `/etc/temporal/config/config_template.yaml`, `POD_IP`와 두 `*_STORE_PASSWORD`는 빈 값. 시작 명령이 세 값을 채우고 `/etc/temporal/entrypoint.sh`를 `exec`. `POD_IP`는 `hostname -i`의 첫 주소 |
-| `temporal`의 secrets | 인증서 6개를 `target`의 절대 경로로 `/etc/temporal/tls/{internode,frontend}/{tls.crt,tls.key,ca.crt}`에 붙임 |
+| `temporal`의 secrets | 인증서 파일 9개를 `target`의 절대 경로로 `/etc/temporal/tls/{internode,frontend,worker}/{tls.crt,tls.key,ca.crt}`에 붙임 |
 | `temporal`의 configs | `temporal-config`(위 설정 파일), `temporal-dynamic-config`(`/etc/temporal/dynamic_config/dynamic_config.yaml`, 내용은 `system.enableRingpopTLS`. [mTLS](../temporal.md#mtls)) |
 | `temporal`의 depends_on | `temporal-pg` 헬스, `temporal-schema` 완료 |
 | `temporal-namespaces` | 일회성. `temporal` 헬스를 기다린 뒤 없는 네임스페이스만 만듦([네임스페이스](../temporal.md#네임스페이스)) |

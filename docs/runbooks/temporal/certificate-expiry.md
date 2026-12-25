@@ -12,8 +12,8 @@
 ### 1. 발급과 다시 읽기 가운데 멈춘 쪽
 
 ```sh
-k get certificate temporal-internode-tls temporal-frontend-tls -o wide
-k get certificate temporal-internode-tls temporal-frontend-tls -o jsonpath='{range .items[*]}{.metadata.name} {.status.notAfter}{"\n"}{end}'
+k get certificate temporal-internode-tls temporal-frontend-tls temporal-worker-tls temporal-internode-ca -o wide
+k get certificate temporal-internode-tls temporal-frontend-tls temporal-worker-tls temporal-internode-ca -o jsonpath='{range .items[*]}{.metadata.name} {.status.notAfter}{"\n"}{end}'
 k logs -l app.kubernetes.io/name=temporal --prefix --tail=200 | grep 'TLS certificates\|failed to load certificates'
 ```
 
@@ -30,7 +30,10 @@ k logs -l app.kubernetes.io/name=temporal --prefix --tail=200 | grep 'TLS certif
 ```sh
 renew temporal-internode-tls
 renew temporal-frontend-tls
+renew temporal-worker-tls
 ```
+
+- `temporal-internode-ca`가 만료됐으면 `renew temporal-internode-ca`를 먼저 하고 `renew temporal-internode-tls`, 이어서 3
 
 - 파드의 파일이 바뀌는 데 1분 남짓, 서버가 다시 읽는 데 최대 5분. 그 안에 풀리면 끝
 
@@ -65,4 +68,5 @@ dc exec prometheus promtool query instant http://127.0.0.1:9090 'max(certificate
 ```
 
 - 서버가 5분 안에 새 인증서를 읽음. 다시 띄우지 않아도 됨. CA가 바뀌었으면 `dc restart temporal temporal-ui`
+- `issue`는 CA를 새로 만들지 않음. 서비스 사이 포트의 CA가 만료됐으면 `temporal-internode-ca.crt`와 `temporal-internode-ca.key`를 지우고 `issue`, `dc restart temporal`
 - 경보가 난 까닭은 날마다 도는 `issue`가 멈춘 것. cron이나 systemd 타이머를 고침

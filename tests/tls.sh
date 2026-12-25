@@ -41,12 +41,12 @@ fail() {
   return 1
 }
 
-# render <환경> : Certificate와 경보 ConfigMap만 $tmp/<환경>.yaml에 씀
+# render <환경> : Certificate, internode 전용 CA, 경보 ConfigMap만 $tmp/<환경>.yaml에 씀
 render() {
   local args=("${local_env[@]}")
   [ "$1" = local ] || args=("${company[@]}")
   helm template bot-platform "$chart" -n "$ns" "${args[@]}" \
-    -s templates/tls/certificates.yaml -s templates/tls/alerts.yaml >"$tmp/$1.yaml"
+    -s templates/tls/certificates.yaml -s templates/temporal-tls/internode-ca.yaml -s templates/tls/alerts.yaml >"$tmp/$1.yaml"
 }
 
 # cert <환경> <이름> <yq 식>
@@ -54,8 +54,9 @@ cert() {
   n=$2 yq -N "select(.kind == \"Certificate\" and .metadata.name == strenv(n)) | $3" "$tmp/$1.yaml"
 }
 
+# CA의 인증서는 뺌
 cert_names() {
-  yq -N 'select(.kind == "Certificate") | .metadata.name' "$tmp/$1.yaml"
+  yq -N 'select(.kind == "Certificate" and .spec.isCA != true) | .metadata.name' "$tmp/$1.yaml"
 }
 
 has_san() {
@@ -64,7 +65,7 @@ has_san() {
 
 renders_same_certificates() {
   render company && render local || return 1
-  [ "$(cert_names local | wc -l)" -eq 10 ] || fail "인증서가 10개가 아님: $(cert_names local)" || return 1
+  [ "$(cert_names local | wc -l)" -eq 11 ] || fail "인증서가 11개가 아님: $(cert_names local)" || return 1
   diff <(yq -N 'select(.kind == "Certificate") | del(.spec.issuerRef.name)' "$tmp/company.yaml") \
     <(yq -N 'select(.kind == "Certificate") | del(.spec.issuerRef.name)' "$tmp/local.yaml")
 }
@@ -74,9 +75,11 @@ issuer_follows_values() {
   for env in company local; do
     want=$(yq '.tls.clusterIssuer' values-local.yaml)
     [ "$env" = local ] || want=$(yq '.tls.clusterIssuer' tests/fixtures/values/company-site.yaml)
-    got=$(yq -N 'select(.kind == "Certificate") | .spec.issuerRef.kind + "/" + .spec.issuerRef.name' \
+    got=$(yq -N 'select(.kind == "Certificate" and (.metadata.name | test("^temporal-internode-") | not)) | .spec.issuerRef.kind + "/" + .spec.issuerRef.name' \
       "$tmp/$env.yaml" | sort -u)
     [ "$got" = "ClusterIssuer/$want" ] || fail "$env 발급자: $got" || return 1
+    got=$(cert "$env" temporal-internode-tls '.spec.issuerRef.kind + "/" + .spec.issuerRef.name')
+    [ "$got" = Issuer/temporal-internode-ca ] || fail "$env internode 발급자: $got" || return 1
   done
 }
 
@@ -170,7 +173,7 @@ compose_issue_replaces_only_failing() {
   cp -R "$tmp/compose" "$tmp/reissue"
   rm "$tmp/reissue/temporal-web-tls/tls.key"
   "$certs" issue "$tmp/reissue" >"$tmp/issued" || return 1
-  if [ "$(grep -c '^유지 ' "$tmp/issued")" -ne 9 ] || ! grep -qx '발급 temporal-web-tls' "$tmp/issued"; then
+  if [ "$(grep -c '^유지 ' "$tmp/issued")" -ne 10 ] || ! grep -qx '발급 temporal-web-tls' "$tmp/issued"; then
     cat "$tmp/issued"
     return 1
   fi
@@ -194,6 +197,33 @@ compose_uses_given_ca() {
     "$certs" check "$tmp/given" &&
     openssl verify -CAfile "$tmp/company-ca.crt" "$tmp/given/temporal-web-tls/tls.crt" || return 1
   [ ! -e "$tmp/given/ca.key" ] || fail "받은 CA인데 CA 키를 새로 만듦"
+}
+
+# signed_by <CA 인증서> <인증서 폴더>
+signed_by() { openssl verify -CAfile "$1" "$2/tls.crt" >/dev/null 2>&1; }
+
+# 사내 CA를 줘도 internode는 전용 CA가 서명하고, 공통 CA만 바꾸면 internode 인증서는 그대로
+compose_internode_has_its_own_ca() {
+  local dir=$tmp/internode name=temporal-internode-tls other
+  "$certs" issue "$dir" >/dev/null && cp -R "$dir/$name" "$tmp/internode-before" &&
+    "$certs" issue "$dir" "$tmp/company-ca.crt" "$tmp/company-ca.key" >"$tmp/issued" || return 1
+  if ! grep -qx "유지 $name" "$tmp/issued" || [ "$(grep -c '^발급 ' "$tmp/issued")" -ne 10 ]; then
+    cat "$tmp/issued"
+    return 1
+  fi
+  diff -r "$tmp/internode-before" "$dir/$name" && signed_by "$dir/temporal-internode-ca.crt" "$dir/$name" || return 1
+  if signed_by "$dir/ca.crt" "$dir/$name"; then fail "공통 CA가 internode 인증서를 검증함" || return 1; fi
+  for other in $(cert_names local); do
+    [ "$other" != "$name" ] || continue
+    if signed_by "$dir/temporal-internode-ca.crt" "$dir/$other"; then fail "internode CA가 $other를 검증함" || return 1; fi
+  done
+  # 공통 CA로 되돌린 인증서는 검사가 거부하고, 전용 CA를 지우고 발급하면 새 CA로 바뀜
+  cp -R "$dir" "$tmp/internode-shared" && cp "$dir/bot-worker-tls/"* "$tmp/internode-shared/$name/" &&
+    check_rejects "$tmp/internode-shared" "$name: ca.crt가 현재 CA와 다름" || return 1
+  rm "$dir"/temporal-internode-ca.* && "$certs" issue "$dir" "$tmp/company-ca.crt" "$tmp/company-ca.key" >"$tmp/issued" || return 1
+  if [ "$(grep '^발급 ' "$tmp/issued")" != "발급 $name" ]; then cat "$tmp/issued"; return 1; fi
+  "$certs" check "$dir" || return 1
+  if cmp -s "$tmp/internode-before/ca.crt" "$dir/$name/ca.crt"; then fail "전용 CA가 그대로임"; fi
 }
 
 # issue_fails_and_keeps <발급 스크립트> <디렉터리> <메시지> <CA 인자>...: 발급이 실패하고 폴더 안 파일이 그대로인지
@@ -362,19 +392,23 @@ secret() {
 
 # issues <환경> <CA 인증서를 가진 Secret>
 issues() {
-  local env=$1 name dir
-  yq 'select(.kind == "Certificate")' "$tmp/$env.yaml" >"$tmp/$env-certificates.yaml"
+  local env=$1 name dir ca
+  yq 'select(.kind == "Certificate" or .kind == "Issuer")' "$tmp/$env.yaml" >"$tmp/$env-certificates.yaml"
   apply -n "$ns" -f "$tmp/$env-certificates.yaml" &&
     kubectl -n "$ns" wait --for=condition=Ready certificate --all --timeout=180s || return 1
   diff <(cert_names local | sort) \
-    <(kubectl -n "$ns" get certificate -o name | sed 's|.*/||' | sort) || return 1
+    <(kubectl -n "$ns" get certificate -o name | sed 's|.*/||' | grep -vx temporal-internode-ca | sort) || return 1
   kubectl -n cert-manager get secret "$2" -o 'jsonpath={.data.tls\.crt}' |
     openssl base64 -d -A >"$tmp/$env-ca.crt"
+  kubectl -n "$ns" get secret temporal-internode-ca -o 'jsonpath={.data.tls\.crt}' |
+    openssl base64 -d -A >"$tmp/$env-internode-ca.crt"
   for name in $(cert_names "$env"); do
     dir=$tmp/$env-secrets/$name
     secret "$name" "$dir" || return 1
-    cmp "$dir/ca.crt" "$tmp/$env-ca.crt" || fail "$name ca.crt가 발급자 CA와 다름" || return 1
-    openssl verify -CAfile "$tmp/$env-ca.crt" "$dir/tls.crt" >/dev/null || return 1
+    ca=$tmp/$env-ca.crt
+    [ "$name" != temporal-internode-tls ] || ca=$tmp/$env-internode-ca.crt
+    cmp "$dir/ca.crt" "$ca" || fail "$name ca.crt가 발급자 CA와 다름" || return 1
+    openssl verify -CAfile "$ca" "$dir/tls.crt" >/dev/null || return 1
     diff <(cert "$env" "$name" '.spec.dnsNames[]' | sort) \
       <(openssl x509 -in "$dir/tls.crt" -noout -ext subjectAltName |
         grep -o 'DNS:[^, ]*' | cut -d: -f2 | sort) || return 1
@@ -445,7 +479,7 @@ for t in renders_same_certificates issuer_follows_values lifetime_is_90_days_and
   certificates_match_consumers schema_rejects_bad_certificate compose_names_and_sans_match_chart \
   compose_keys_are_private compose_check_rejects_san_mismatch compose_check_rejects_expiring_and_expired \
   compose_check_rejects_broken_files compose_issue_replaces_only_failing compose_failed_issue_keeps_files \
-  compose_uses_given_ca compose_failed_ca_change_keeps_files compose_unreadable_certificate_list_fails; do
+  compose_uses_given_ca compose_internode_has_its_own_ca compose_failed_ca_change_keeps_files compose_unreadable_certificate_list_fails; do
   run "$t" "$t"
 done
 run tls_connection_compose tls_connection "$tmp/compose/runtime-pg-server-tls" runtime-pg-rw

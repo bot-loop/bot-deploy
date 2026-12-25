@@ -203,14 +203,21 @@ tls:
   clusterIssuer: local-ca
   # 인증서 이름은 Secret 이름과 같음. dnsNames마다 <이름>.<네임스페이스>[.svc[.cluster.local]]을 더함
   certificates:
+    # ca를 적은 인증서만 clusterIssuer 대신 전용 CA가 서명함(templates/temporal-tls/internode-ca.yaml).
+    # 봇과 Web UI의 인증서로 Temporal의 서비스 사이 포트에 접속하지 못하게 함
     temporal-internode-tls:
       dnsNames: [temporal-internode]
       usages: [server auth, client auth]
+      ca: temporal-internode-ca
     temporal-frontend-tls:
       dnsNames: [temporal-frontend]
       usages: [server auth, client auth]
     temporal-web-tls:
       dnsNames: [temporal-web]
+      usages: [client auth]
+    # Temporal 서버의 시스템 워크플로가 frontend에 낼 인증서
+    temporal-worker-tls:
+      dnsNames: [temporal-worker]
       usages: [client auth]
     # bot-runtime의 디스패처와 워커가 frontend에 낼 인증서
     bot-dispatcher-tls:
@@ -374,6 +381,13 @@ temporal:
       tls:
         refreshInterval: 5m
         expirationChecks: {warningWindow: 336h, checkInterval: 10m}
+        # 서버가 frontend에 접속할 때 쓰는 인증서. 없으면 internode 인증서를 내고 frontend가 거부함
+        systemWorker:
+          certFile: /etc/temporal/tls/worker/tls.crt
+          keyFile: /etc/temporal/tls/worker/tls.key
+          client:
+            rootCaFiles: [/etc/temporal/tls/worker/ca.crt]
+            serverName: temporal-frontend
       # 이미 있는 네임스페이스는 건드리지 않음. compose/data.yaml의 temporal-namespaces와 같은 목록
       namespaces:
         create: true
@@ -437,9 +451,15 @@ temporal:
         secret:
           secretName: temporal-pg-server-tls
           items: [{key: ca.crt, path: ca.crt}]
+      - name: worker-tls
+        secret:
+          secretName: temporal-worker-tls
     additionalVolumeMounts:
       - name: postgres-ca
         mountPath: /etc/temporal/tls/postgres
+        readOnly: true
+      - name: worker-tls
+        mountPath: /etc/temporal/tls/worker
         readOnly: true
   admintools:
     image:

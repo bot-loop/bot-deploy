@@ -189,7 +189,7 @@ Temporal의 접속 거부와 인증서 교체도 같은 도구로 확인한다.
 ```sh
 tests/temporal-mtls.sh           # 아래 셋 전부
 tests/temporal-mtls.sh render    # 인증서 검증, 다시 읽는 간격, 만료 경보를 Helm과 Compose에서 대조
-tests/temporal-mtls.sh compose   # 인증서 없는 접속과 다른 CA 거부, certs.sh로 교체하는 동안의 공백 측정
+tests/temporal-mtls.sh compose   # 인증서 없는 접속과 다른 CA 거부, 봇 인증서의 서비스 사이 포트 접속 거부, certs.sh로 교체하는 동안의 공백 측정
 tests/temporal-mtls.sh kind      # 서버 파드 12개에서 cert-manager로 두 번 교체하는 동안의 공백 측정
 ```
 
