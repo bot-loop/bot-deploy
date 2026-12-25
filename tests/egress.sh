@@ -136,7 +136,7 @@ pods = [{**(d["spec"]["template"]["metadata"].get("labels") or {}), "batch.kuber
         for d in docs if d["kind"] in ("Deployment", "StatefulSet", "DaemonSet", "Job")]
 pods += [d["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"] for d in docs if d["kind"] == "CronJob"]
 # 운영자나 뒤의 서비스 차트가 만드는 파드
-later = ("cnpg.io/cluster", "cnpg.io/poolerName", "clickhouse.com/role", "bot-platform/egress")
+later = ("cnpg.io/cluster", "cnpg.io/poolerName", "clickhouse.com/role", "bot-platform/egress", "bot-platform/metrics")
 # 마이그레이션 Job은 서비스를 더해야 렌더링됨. 라벨은 tests/migrate.sh가 대조
 later_policies = ("allow-migrate",)
 private = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]

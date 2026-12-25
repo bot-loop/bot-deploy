@@ -1,0 +1,22 @@
+{{- /* 결정과 이유: docs/design/temporal.md 「지표와 경보」. 규칙은 Compose와 같은 파일. Temporal이 없는 대기 데이터센터에는 두지 않음 */ -}}
+{{- if and .Values.tags.data (ne (toString .Values.workloads.enabled) "false") }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bot-platform-temporal-alerts
+  namespace: {{ .Release.Namespace }}
+data:
+  temporal.yaml: |
+    {{- .Files.Get "alerts/temporal.yaml" | required "alerts/temporal.yaml이 없음" | nindent 4 }}
+---
+# 라벨은 Grafana 차트의 사이드카가 찾는 기본값
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bot-platform-temporal-dashboard
+  namespace: {{ .Release.Namespace }}
+  labels: {grafana_dashboard: "1"}
+data:
+  temporal.json: |
+    {{- .Files.Get "dashboards/temporal.json" | required "dashboards/temporal/temporal.json이 없음" | nindent 4 }}
+{{- end }}
