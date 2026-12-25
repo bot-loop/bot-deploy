@@ -85,7 +85,7 @@ dc ps temporal-pg   # C
 ### 2. 어떤 요청이 실패하는지
 
 ```sh
-query='topk(5, sum by (operation, error_type) (rate(service_errors{service_name="frontend"}[5m])))'
+query='topk(5, sum by (operation) (rate(service_errors{service_name="frontend"}[5m])))'
 k exec prometheus-0 -- promtool query instant http://127.0.0.1:9090 "$query"   # A
 k logs -l app.kubernetes.io/name=temporal,app.kubernetes.io/component=frontend --prefix --tail=200 | grep '"level":"error"' | tail -n 5 | cut -c1-400
 ```
