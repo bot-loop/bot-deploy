@@ -104,6 +104,8 @@ func flow(ctx workflow.Context, kind string) error {
 	}
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
 		StartToCloseTimeout: 5 * time.Second, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 1},
+		// 기본값은 같은 워커가 큐를 거치지 않고 바로 실행해 서버의 스케줄 대기 지표에 남지 않음
+		DisableEagerExecution: true,
 	})
 	return workflow.ExecuteActivity(ctx, "work", kind).Get(ctx, nil)
 }
