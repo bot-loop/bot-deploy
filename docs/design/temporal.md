@@ -143,6 +143,20 @@ bot-runtime의 워커는 아직 지표를 내지 않아 SDK 패널은 비어 있
 
 `dashboards/temporal/temporal.json`. 봇 그룹과 네임스페이스로 골라 백로그, 가장 오래 기다린 작업, 스케줄 대기, 활동 실패, 실패율을 봄. 이 저장소는 Grafana를 띄우지 않음. 쿠버네티스에서는 ConfigMap `bot-platform-temporal-dashboard`에 `grafana_dashboard: "1"` 라벨을 붙여 두고, 다른 곳에서는 파일을 Grafana에 가져옴.
 
+### 발화 기록
+
+`tests/temporal-monitor.sh live`가 PR마다 CI의 Compose에서 경보를 울림. 2026-12-25의 [실행](https://github.com/bot-loop/bot-deploy/actions/runs/51730398718)
+
+| 경보 | 한 일 | 결과 |
+|---|---|---|
+| `TemporalWorkflowTasksNotPolled` | 워커 없는 `domain-docs-team` 큐에 실행 3개를 둠 | 큐에 넣고 7분 안에 울림. 큐가 내려가 백로그가 1로 줄어도 유지. 워커를 붙이고 2분 뒤 풀림 |
+| `TemporalWorkflowFailuresHigh` | `core` 큐의 실행 셋 가운데 둘이 실패하거나 시간 초과 | 울림 |
+| `TemporalFrontendErrorsHigh` | `temporal-pg`를 멈춤 | 7분 20초 뒤 울림 |
+| `TemporalServiceMissing` | Temporal 서버를 멈춤 | 네 서비스 모두 5분 16초 안에 울림 |
+
+- 나머지 넷(`TemporalPersistenceLatencyHigh`, `TemporalShardWaitHigh`, `TemporalActivityTasksNotPolled`, `TemporalTaskQueueBacklogOld`)은 규칙 테스트에서만 울려 봄
+- 호출 등급 경보의 절차는 [런북](../runbooks/temporal/alerts.md)
+
 ## 확인하지 못한 것
 
 - 사내 클러스터의 노드 비우기와 노드 그룹 교체. 위 측정은 kind 한 대 안의 노드 넷
