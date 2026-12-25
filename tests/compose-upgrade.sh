@@ -427,6 +427,8 @@ single_postgres_minor_upgrade() {
 deploy_after_upgrade_keeps_containers() {
   local before service services='runtime-pg runtime-pg-backup temporal-pg temporal-pg-backup temporal example'
   upgrade c postgres temporal && is 17.12 "$(pg c temporal-pg "$pg_version" temporal)" && until_ok 60 workflow_runs || return 1
+  # 앞에서 되돌린 서비스는 저장소의 이미지도 되돌림. 그대로 두면 배포가 새 이미지를 다시 올림
+  use_example v2
   before=$(for service in $services; do identity c "$service"; done)
   COMPOSE_PROJECT_NAME=$id-c "$site/compose/deploy.sh" "$site/env/local.env" "$work/common.env" "$work/c.env" || return 1
   is "$before" "$(for service in $services; do identity c "$service"; done)"
@@ -546,6 +548,16 @@ primary_follows_with_short_outage() {
     until_ok 30 pg_is b runtime-pg 'SELECT count(*) FROM acked' "$(pg a runtime-pg 'SELECT count(*) FROM acked')"
 }
 
+# 실패했을 때 정상이 아닌 컨테이너의 상태와 로그
+show_containers() {
+  local container
+  docker ps -a --filter "name=$id" --format '{{.Names}} {{.Image}} {{.Status}}'
+  for container in $(docker ps -aq --filter "name=$id" --filter health=unhealthy --filter health=starting; docker ps -aq --filter "name=$id" --filter status=restarting); do
+    docker inspect -f '--- {{.Name}} {{if .State.Health}}{{range .State.Health.Log}}{{.ExitCode}} {{.Output}}{{end}}{{end}}' "$container"
+    docker logs --tail 20 "$container" 2>&1
+  done
+}
+
 ran=0
 start_time=$SECONDS
 for t in setup usage_errors_stop single_server_starts config_change_is_refused service_waits_for_backup service_is_upgraded_alone \
@@ -564,6 +576,7 @@ for t in setup usage_errors_stop single_server_starts config_change_is_refused s
   else
     echo "FAIL $t"
     sed 's/^/    /' "$work/result"
+    show_containers | sed 's/^/    /'
     exit 1
   fi
 done
