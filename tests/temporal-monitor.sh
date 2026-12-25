@@ -155,6 +155,40 @@ compose_metrics_network_is_separate() {
   [ "$members" = "prometheus temporal" ] || { echo "temporal-metrics에 붙은 서비스: $members"; return 1; }
 }
 
+# 조회 API에는 인증이 없음. 컨테이너 안에서 오는 접속만 받음
+compose_prometheus_listens_on_loopback() {
+  local listen
+  listen=$(docker compose --env-file env/local.env -f compose/compose.yaml config --format json |
+    yq -p=json '.services.prometheus.command[] | select(test("web.listen-address"))' | xargs)
+  [ "$listen" = --web.listen-address=127.0.0.1:9090 ] || { echo "Prometheus가 받는 주소: ${listen:-기본값 0.0.0.0:9090}"; return 1; }
+}
+
+# Prometheus 파드를 고르는 정책이 모두 ingress를 비워 둠. 하나라도 열면 그 접속이 허용됨
+network_policies_close_prometheus() {
+  render || return 1
+  yq ea -o=json '[select(.kind == "NetworkPolicy" or (.kind == "StatefulSet" and .metadata.name == "prometheus"))]' \
+    "$tmp/helm.yaml" >"$tmp/prometheus-policies.json" &&
+    PYTHONUTF8=1 python3 - "$tmp/prometheus-policies.json" <<'PY'
+import json
+import sys
+
+docs = json.load(open(sys.argv[1], encoding="utf-8"))
+pods = [d["spec"]["template"]["metadata"]["labels"] for d in docs if d["kind"] == "StatefulSet"]
+if len(pods) != 1:
+    sys.exit(f"Prometheus StatefulSet {len(pods)}개")
+# matchExpressions는 풀지 않고 고르는 것으로 봄
+policies = [d for d in docs if d["kind"] == "NetworkPolicy"
+            and (d["spec"]["podSelector"].get("matchLabels") or {}).items() <= pods[0].items()]
+closing = [p["metadata"]["name"] for p in policies if "Ingress" in p["spec"].get("policyTypes", [])]
+opened = [f'{p["metadata"]["name"]}: {json.dumps(p["spec"]["ingress"])}' for p in policies if p["spec"].get("ingress")]
+if not closing:
+    sys.exit("Prometheus로 들어오는 접속을 막는 정책 없음")
+if opened:
+    sys.exit("Prometheus로 들어오는 접속을 여는 정책:\n" + "\n".join(opened))
+print("막는 정책:", ", ".join(closing))
+PY
+}
+
 # 대기 데이터센터에는 Temporal이 없으므로 규칙과 수집 설정도 없음
 standby_has_no_temporal_rules() {
   cat >"$tmp/standby.yaml" <<'YAML'
@@ -248,6 +282,19 @@ recorded_names_have_values() {
   done
 }
 
+# 워커는 지표를 내주기만 하고 Prometheus의 조회 API에는 닿지 못함
+worker_cannot_query_prometheus() {
+  local out
+  # 같은 네트워크의 서버에는 닿아야 아래 거부가 네트워크 문제와 구분됨
+  docker exec "$project-load" wget -T 5 -q -O /dev/null http://bot-platform-temporal-frontend:9090/metrics || return 1
+  if out=$(docker exec "$project-load" wget -T 5 -O - http://prometheus:9090/api/v1/query?query=up 2>&1); then
+    echo "워커가 조회 API에 닿음: $out"
+    return 1
+  fi
+  [[ $out == *"onnection refused"* ]] || { echo "접속 거부가 아닌 실패: $out"; return 1; }
+  until_ok 60 has 'up{job="temporal-sdk"} == 1'
+}
+
 # 서버가 큐를 내려 백로그가 줄어든 뒤에도 울림
 queue_without_worker_fires() {
   local since=$SECONDS
@@ -292,12 +339,13 @@ stopped_server_fires_service_missing() {
 if [ "$mode" != live ]; then
   run rules_pass_their_tests every_alert_has_both_cases helm_reads_the_same_files scrapes_keep_what_rules_read \
     queue_names_keep_hyphens network_policies_open_the_metrics_port compose_metrics_network_is_separate \
+    compose_prometheus_listens_on_loopback network_policies_close_prometheus \
     standby_has_no_temporal_rules dashboard_reads_recorded_names
 fi
 if [ "$mode" != static ]; then
   # 앞 단계의 상태를 뒤 단계가 씀
-  for t in starts metrics_are_exported recorded_names_have_values queue_without_worker_fires healthy_parts_stay_quiet \
-    worker_clears_the_queue_alert stopped_database_fires_frontend_errors stopped_server_fires_service_missing; do
+  for t in starts metrics_are_exported worker_cannot_query_prometheus recorded_names_have_values queue_without_worker_fires \
+    healthy_parts_stay_quiet worker_clears_the_queue_alert stopped_database_fires_frontend_errors stopped_server_fires_service_missing; do
     before=$failed
     run "$t"
     [ "$failed" -eq "$before" ] || { docker logs --tail 5 "$project-load" 2>&1; dc logs --tail 20 temporal; break; }

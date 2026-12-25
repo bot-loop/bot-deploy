@@ -96,6 +96,8 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yaml
       - --storage.tsdb.path=/prometheus
+      # 조회 API에는 인증이 없고 temporal-metrics에는 워커가 붙음. 조회는 컨테이너 안에서만 함
+      - --web.listen-address=127.0.0.1:9090
     configs:
       - {source: prometheus-config, target: /etc/prometheus/prometheus.yaml}
       - {source: postgres-alerts, target: /etc/prometheus/rules/postgres.yaml}

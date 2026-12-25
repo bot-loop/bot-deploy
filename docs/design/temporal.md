@@ -125,7 +125,18 @@ Temporal은 [연결 풀](postgres.md#연결-풀)을 거치지 않고 `temporal-p
 | 워커의 SDK | 라벨 `bot-platform/metrics: temporal-sdk`인 파드의 9090 | 같은 네트워크에서 별칭 `temporal-sdk`를 쓰는 컨테이너의 9090 |
 
 - 규칙이 읽는 지표만 저장함. 서버 하나가 큐 몇 개로도 시계열 약 1만 9천 개를 내고 큐마다 늘어남. 새 지표를 규칙에 쓰면 두 수집 설정의 목록에도 더함. 빠지면 `tests/temporal-monitor.sh static`이 실패함
-- `temporal-metrics`를 `monitor`와 나눈 이유: 워커는 신뢰할 수 없는 입력을 읽는데 `monitor`에는 인증 없는 Alertmanager와 Postgres exporter가 있음. 나눠도 워커가 Prometheus의 조회 API에는 닿음. 쿠버네티스는 NetworkPolicy가 Prometheus에서 워커로 가는 방향만 엶
+- `temporal-metrics`를 `monitor`와 나눈 이유: 워커는 신뢰할 수 없는 입력을 읽는데 `monitor`에는 인증 없는 Alertmanager와 Postgres exporter가 있음. Prometheus는 두 네트워크에 모두 붙음
+- Prometheus의 조회 API는 인증이 없어 워커가 닿지 못하게 막음. 닿으면 Postgres 지표를 읽고 무거운 조회로 경보를 멈출 수 있음
+  - Compose는 `--web.listen-address=127.0.0.1:9090`으로 컨테이너 안에서 오는 접속만 받음
+  - 쿠버네티스는 NetworkPolicy가 Prometheus에서 워커로 가는 방향만 열고 Prometheus로 들어오는 접속은 모두 막음
+- 사람은 Prometheus 컨테이너 안에서 `promtool`로 조회함. 쿠버네티스에서 화면이 필요하면 `kubectl port-forward`를 씀
+
+  ```sh
+  docker compose --env-file env/company.env --env-file env/company.private.env -f compose/compose.yaml \
+    exec prometheus promtool query instant http://127.0.0.1:9090 'up{job="temporal"}'
+  kubectl -n bot-platform exec prometheus-0 -- promtool query instant http://127.0.0.1:9090 'up{job="temporal"}'
+  ```
+
 - 대기 데이터센터에는 Temporal이 없어 규칙과 수집 설정을 두지 않음. 서버 2대 구성의 대기 서버에서는 `temporal-pg`가 대기인 동안 지표 없음 경보를 내지 않음
 
 ### 워커가 맞출 것
