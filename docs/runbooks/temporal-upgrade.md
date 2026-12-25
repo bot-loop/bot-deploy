@@ -109,7 +109,7 @@ tctl workflow list -n bot-runtime --query 'ExecutionStatus = "Running"' --limit 
 1. 버전이 올린 버전과 같음
 2. 올리기 전에 돌던 실행 하나를 골라 이어서 진행하거나 끝나는지 봄
 3. 30분 동안 [Temporal 경보](../design/temporal.md#지표와-경보)가 울리지 않음. 새 API를 권한 표에 넣지 않았으면 `TemporalRequestDenied`가 울림
-4. PR을 병합하고 동기화를 되돌림. 이미지가 이미 같아 서버 파드는 다시 뜨지 않음. 차트의 스키마 Job은 새 이미지로 한 번 더 돌고 바꿀 것 없이 끝남
+4. PR을 병합하고 동기화를 되돌림. 이미지가 이미 같아 서버 파드는 다시 뜨지 않음. 차트의 스키마 Job은 새 이미지로 한 번 더 돌고 바꿀 것 없이 끝남([이유](../design/tasks/dp-argocd.md#temporal-스키마-job))
 
    ```sh
    argocd app sync bot-platform-data && argocd app wait bot-platform-data --sync --health
@@ -136,13 +136,6 @@ docs/runbooks/temporal-upgrade.sh rollback
 - 서버와 따로 나옴([릴리스](https://github.com/temporalio/ui/releases)). 서버를 올리고 확인이 끝난 뒤 다른 PR로 올림
 - 상태가 없어 보통의 PR 병합으로 충분함
 
-## 스키마 Job과 Argo CD
-
-차트의 스키마 Job은 이름에 차트 버전만 들어가고 이미지가 없음. 쿠버네티스는 있는 Job의 파드 템플릿을 고치지 못해, 이미지가 바뀐 매니페스트를 그대로 적용하면 `field is immutable`로 실패함. `values.yaml`의 `temporal.schema.jobAnnotations`가 Argo CD에 이 Job만 지우고 다시 만들게 함(`Force=true,Replace=true`).
-
-- 도구는 이미 적용한 버전을 건너뛰므로 다시 돌아도 바뀌는 것이 없음
-- `helm upgrade`는 이름에 리비전이 들어가 해당 없음
-
 ## 리허설 기록
 
 `tests/temporal-upgrade.sh`가 PR마다 이 문서의 명령을 돌림. kind 노드 4개, 서버는 사내 레플리카 수(서비스마다 3개)와 mTLS, `temporal-pg`는 1인스턴스. 쉬지 않는 워크플로 다섯과 1초마다 새로 시작하는 워크플로를 돌리는 채로 올림.
@@ -164,4 +157,3 @@ docs/runbooks/temporal-upgrade.sh rollback
 - 업그레이드 순서, 스키마 호환, 서비스 순서: https://docs.temporal.io/self-hosted-guide/upgrade-server
 - 지원하는 마이너: https://docs.temporal.io/temporal-service/temporal-server#versions-and-support
 - 체크리스트: https://docs.temporal.io/self-hosted-guide/production-checklist
-- Argo CD의 `Force`, `Replace`: https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/

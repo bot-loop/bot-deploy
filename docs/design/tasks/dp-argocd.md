@@ -125,8 +125,20 @@ argocd app wait bot-platform-operators --sync --health
 
 ### Temporal 스키마 Job
 
-- 이름에 차트 버전과 리비전만 들어감. 차트 버전 그대로 이미지만 올리면 Job 수정이 `field is immutable`로 거부됨
-- `values.yaml`의 `temporal.schema.jobAnnotations`에 `argocd.argoproj.io/sync-options: Force=true,Replace=true`를 둬 이 Job만 지우고 다시 만듦.
+- 이름에 차트 버전과 리비전만 들어가고 Argo CD에서는 리비전이 늘 1. 차트 버전 그대로 이미지만 바꾸면 같은 이름의 Job을 고쳐야 하는데 쿠버네티스가 `field is immutable`로 거부함
+- `values.yaml`의 `temporal.schema.jobAnnotations`로 Argo CD의 `Sync` hook으로 둠. 동기화할 때마다 앞 Job을 지우고(`BeforeHookCreation`) 다시 만듦. 스키마 도구는 이미 적용한 버전을 건너뛰어 다시 돌아도 바뀌는 것이 없음
+- Job이 끝나야 동기화가 끝남. 실패하면 `backoffLimit`(100)까지 다시 시도하는 동안 `waiting for completion of hook`으로 남음
+
+2026-12-26에 개인 맥의 kind에서 Argo CD v3.6.7로 확인. 위 Application과 같은 `automated`, `ServerSideApply=true`에 Job 하나와 ConfigMap 하나를 둔 시험용 저장소.
+
+| Job의 표시 | 이미지만 바꾼 커밋의 결과 |
+|---|---|
+| 없음 | 비교가 `Failed to compare desired state to live state`로 실패. 동기화가 시작되지 않아 같은 Application의 다른 변경도 적용되지 않음 |
+| `sync-options: Force=true,Replace=true` | 같음. 비교가 먼저 실패해 옵션이 쓰이지 않음 |
+| 위에 `compare-options: ServerSideDiff=false`를 더함 | 같음 |
+| `hook: Sync`, `BeforeHookCreation` | 새 이미지의 Job이 끝나고 `Synced`. 같은 곳의 Helm `post-upgrade` hook도 `PostSync`로 돎 |
+
+- 표시가 없던 Job이 남아 있으면 hook으로 바꾸는 첫 동기화는 그 Job을 지우기만 하고 새로 만들지 않음. 이 표시가 없는 버전을 Argo CD로 배포한 적이 있으면 `kubectl -n bot-platform delete job -l app.kubernetes.io/name=temporal,app.kubernetes.io/component=database`를 먼저 실행
 
 ## 되돌림
 

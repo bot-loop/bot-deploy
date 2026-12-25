@@ -61,14 +61,15 @@ static_rehearsal_starts_one_minor_before() {
   [ "$new" = "$(yq .platform.temporal versions.yaml)" ] && [[ $new == "$major.$((minor + 1))."* ]] ||
     { echo "tests/compose-upgrade.sh의 server_first $old 는 $new 의 바로 앞 마이너가 아님"; return 1; }
 }
-# 이 표시가 없으면 이미지가 바뀐 스키마 Job을 Argo CD가 고치려다 실패함
-static_schema_job_is_replaced_by_argocd() {
+# 이 표시가 없으면 이미지가 바뀐 스키마 Job 때문에 Argo CD의 동기화가 멈춤(docs/design/tasks/dp-argocd.md)
+static_schema_job_is_recreated_by_argocd() {
   local values got
   for values in "-f values-local.yaml" "-f values-company.yaml -f tests/fixtures/values/company-site.yaml"; do
     # shellcheck disable=SC2086 # 인자마다 나눔
     got=$(helm template bot-platform "$chart" -n "$ns" $values 2>/dev/null |
-      yq 'select(.kind == "Job" and .metadata.name == "bot-platform-temporal-schema-*") | .metadata.annotations."argocd.argoproj.io/sync-options"')
-    [ "$got" = Force=true,Replace=true ] || { echo "$values: 스키마 Job의 sync-options: $got"; return 1; }
+      yq 'select(.kind == "Job" and .metadata.name == "bot-platform-temporal-schema-*") | .metadata.annotations |
+        ."argocd.argoproj.io/hook" + " " + ."argocd.argoproj.io/hook-delete-policy"')
+    [ "$got" = "Sync BeforeHookCreation" ] || { echo "$values: 스키마 Job의 hook: $got"; return 1; }
   done
 }
 
@@ -112,9 +113,9 @@ schema_versions() { pg_admin 'SELECT curr_version FROM schema_version' temporal 
 tctl() { k exec deployment/bot-platform-temporal-admintools -- temporal "$@"; }
 now_ms() { docker exec "${kind_name}-control-plane" date +%s%3N; }
 
-# server_pods: 서버, admin-tools, web의 파드와 이미지. Job의 파드와 끝나는 중인 옛 파드는 뺌
+# server_pods: Deployment의 파드와 이미지. 끝나는 중인 옛 파드는 뺌
 server_pods() {
-  k get pods -l 'app.kubernetes.io/name=temporal,app.kubernetes.io/component!=database' -o json |
+  k get pods -l 'app.kubernetes.io/name=temporal,app.kubernetes.io/component in (frontend,history,matching,worker,admintools,web)' -o json |
     yq -p=json -oy '.items[] | select(.metadata.deletionTimestamp == null) | .metadata.uid + " " + .spec.containers[0].image' | sort
 }
 # snapshot: 파드와 이미지, 스키마 버전, Job. 거부한 명령의 앞뒤가 같아야 함
@@ -343,16 +344,16 @@ kind_next_failure_keeps_this_version() {
 }
 # 버전 PR을 병합한 뒤의 동기화. 파드는 그대로이고, 이미지가 바뀐 스키마 Job은 지우고 다시 만들어야 적용됨
 kind_chart_applies_after_upgrade() {
-  local before
+  local before after
   before=$(server_pods) || return 1
   yq 'select(.kind == "Job" and .metadata.name == "bot-platform-temporal-schema-*")' "$tmp/company.yaml" >"$tmp/job.yaml"
   yq 'select(.metadata.labels."app.kubernetes.io/name" == "temporal" and .kind != "Job")' "$tmp/company.yaml" >"$tmp/rest.yaml"
   k apply --server-side --force-conflicts --field-manager=argocd-controller -f "$tmp/rest.yaml" || return 1
   refused 'field is immutable' k apply --server-side --force-conflicts --field-manager=argocd-controller -f "$tmp/job.yaml" &&
-    k replace --force -f "$tmp/job.yaml" && k wait -f "$tmp/job.yaml" --for=condition=Complete --timeout=180s &&
+    k delete -f "$tmp/job.yaml" --wait && k create -f "$tmp/job.yaml" && k wait -f "$tmp/job.yaml" --for=condition=Complete --timeout=180s &&
     runs "$server_next" "$tools_next" || return 1
-  [ "$before" = "$(server_pods)" ] ||
-    { echo "같은 이미지인데 파드가 바뀜"; return 1; }
+  after=$(server_pods) || return 1
+  [ "$before" = "$after" ] || { echo "같은 이미지인데 파드가 바뀜"; diff <(echo "$before") <(echo "$after"); return 1; }
 }
 kind_running_workflows_finish() {
   local got
@@ -378,7 +379,7 @@ diagnose() {
   k exec client -- tail -n 20 /tmp/flow.err
 }
 
-run static_rehearsal_starts_one_minor_before static_schema_job_is_replaced_by_argocd
+run static_rehearsal_starts_one_minor_before static_schema_job_is_recreated_by_argocd
 if [ "$mode" = all ]; then
   scenario kind_starts_old_version kind_flows_start kind_requires_backup kind_refuses_skipped_minor kind_refuses_other_changes \
     kind_refuses_while_schema_job_runs kind_failed_schema_stops kind_broken_server_returns_to_previous_image kind_upgrades_one_minor kind_rolls_back_once \
