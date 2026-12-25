@@ -411,8 +411,8 @@ compose_refuses_strangers() {
 }
 compose_cli() {
   docker run --rm --network "${project}_app" -v "$tmp/client:/client:ro" --entrypoint temporal "$(image admin-tools)" "$@" \
-    --address bot-platform-temporal-frontend:7233 --tls-server-name temporal-frontend --tls-ca-path /client/bot-worker-tls/ca.crt \
-    --tls-cert-path /client/bot-worker-tls/tls.crt --tls-key-path /client/bot-worker-tls/tls.key
+    --address bot-platform-temporal-frontend:7233 --tls-server-name temporal-frontend --tls-ca-path /client/temporal-frontend-tls/ca.crt \
+    --tls-cert-path /client/temporal-frontend-tls/tls.crt --tls-key-path /client/temporal-frontend-tls/tls.key
 }
 compose_system_workflow_runs() { system_workflow_runs; }
 compose_system_workflow_runs_after_rotation() { system_workflow_runs; }
@@ -428,7 +428,7 @@ compose_fetch_flow() { docker logs "$project-flow" >"$tmp/flow.log" 2>"$tmp/flow
 compose_flows_start() {
   docker run -d --name "$project-flow" --network "${project}_app" -v "$tmp/client:/client:ro" --entrypoint /client/flow \
     "$(image admin-tools)" -address bot-platform-temporal-frontend:7233 -server-name temporal-frontend -tls /client/bot-worker-tls \
-    -namespace bot-runtime >/dev/null || return 1
+    -starter-tls /client/bot-dispatcher-tls -namespace bot-runtime >/dev/null || return 1
   wait_until 120 "흐름마다 20건" flows_ok_after 0 20 || { cat "$tmp/flow.err"; return 1; }
 }
 compose_serves() {
@@ -584,9 +584,9 @@ spec:
       env:
         - {name: TEMPORAL_ADDRESS, value: "bot-platform-temporal-frontend:7233"}
         - {name: TEMPORAL_TLS_SERVER_NAME, value: temporal-frontend}
-        - {name: TEMPORAL_TLS_SERVER_CA_CERT_PATH, value: /tls/bot-worker-tls/ca.crt}
-        - {name: TEMPORAL_TLS_CLIENT_CERT_PATH, value: /tls/bot-worker-tls/tls.crt}
-        - {name: TEMPORAL_TLS_CLIENT_KEY_PATH, value: /tls/bot-worker-tls/tls.key}
+        - {name: TEMPORAL_TLS_SERVER_CA_CERT_PATH, value: /tls/temporal-frontend-tls/ca.crt}
+        - {name: TEMPORAL_TLS_CLIENT_CERT_PATH, value: /tls/temporal-frontend-tls/tls.crt}
+        - {name: TEMPORAL_TLS_CLIENT_KEY_PATH, value: /tls/temporal-frontend-tls/tls.key}
       volumeMounts: [${mounts%,}]
   volumes: [${volumes%,}]
 YAML
@@ -663,7 +663,7 @@ kind_prometheus_reads_expiry() {
 kind_fetch_flow() { k exec client -c temporal -- cat /tmp/flow.log >"$tmp/flow.log"; }
 kind_flows_start() {
   k exec client -c temporal -- sh -c '{ /tmp/flow -address "$TEMPORAL_ADDRESS" -server-name "$TEMPORAL_TLS_SERVER_NAME" \
-    -tls /tls/bot-worker-tls -namespace bot-runtime >/tmp/flow.log 2>/tmp/flow.err; echo $? >/tmp/flow.rc; } >/dev/null 2>&1 &'
+    -tls /tls/bot-worker-tls -starter-tls /tls/bot-dispatcher-tls -namespace bot-runtime >/tmp/flow.log 2>/tmp/flow.err; echo $? >/tmp/flow.rc; } >/dev/null 2>&1 &'
   wait_until 120 "흐름마다 20건" flows_ok_after 0 20 || { k exec client -c temporal -- tail -n 20 /tmp/flow.err; return 1; }
 }
 secret_serial() { k get secret "$1" -o 'jsonpath={.data.tls\.crt}' | openssl base64 -d -A | serial; }

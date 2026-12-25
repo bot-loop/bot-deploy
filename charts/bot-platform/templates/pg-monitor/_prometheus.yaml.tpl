@@ -48,7 +48,7 @@ scrape_configs:
           |service_requests|service_errors|lock_latency_bucket|semaphore_latency_bucket\
           |approximate_backlog_count|approximate_backlog_age_seconds|poll_success|poll_timeouts\
           |task_schedule_to_start_latency_bucket|workflow_success|workflow_failed|workflow_timeout\
-          |certificates_expiring|certificates_expired"
+          |certificates_expiring|certificates_expired|authz_denied_requests"
   # 워커의 SDK 지표. 워커 파드가 이 라벨을 붙이고 9090을 엶(docs/design/temporal.md 「워커가 맞출 것」)
   - job_name: temporal-sdk
     kubernetes_sd_configs:

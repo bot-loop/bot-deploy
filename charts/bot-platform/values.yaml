@@ -333,8 +333,8 @@ clickhouse-operator:
 temporal:
   server:
     image:
-      repository: docker.io/temporalio/server
-      tag: "1.33.0@sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518"
+      repository: ghcr.io/bot-loop/temporal-server
+      tag: "1.33.0-3391ea516a11@sha256:e77b9e0b7920848ddb733521de9efdc9f6ce60517c5946a96d427cc1cee6d90c"
     config:
       persistence:
         # 만든 뒤 바꿀 수 없음(ADR-0005)

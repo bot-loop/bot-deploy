@@ -44,11 +44,11 @@ services:
     networks: [data]
     deploy: {resources: {limits: {cpus: "0.5", memory: 256M, pids: 64}}}
 
-  # Authorizer가 없는 서버 이미지. #34가 끝나기 전에는 사내에 배포하지 않음(ADR-0005)
+  # 인증서 주체마다 되는 요청을 나눈 서버(docs/design/temporal.md 「권한」)
   temporal:
     <<: *common
     labels: {bot-platform.config: "9ef131dbd901"}
-    image: docker.io/temporalio/server:1.33.0@sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518
+    image: ghcr.io/bot-loop/temporal-server:1.33.0-3391ea516a11@sha256:e77b9e0b7920848ddb733521de9efdc9f6ce60517c5946a96d427cc1cee6d90c
     environment:
       POD_IP: ""
       SERVICES: history,matching,frontend,worker

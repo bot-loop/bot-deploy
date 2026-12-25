@@ -756,6 +756,17 @@
                     }
                   ]
                 }
+              },
+              "patternProperties": {
+                "(?i)^(system\\.disableStreamingAuthorizer|system\\.enableCrossNamespaceCommands|frontend\\.enableTokenNamespaceEnforcement|frontend\\.exposeAuthorizerErrors)$": false
+              }
+            },
+            "internal-frontend": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
               }
             },
             "image": {
@@ -768,6 +779,7 @@
                 "tls"
               ],
               "properties": {
+                "authorization": false,
                 "tls": {
                   "type": "object",
                   "required": [

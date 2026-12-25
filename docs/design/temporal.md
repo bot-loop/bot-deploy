@@ -233,7 +233,7 @@ frontend의 API 전부. 이 역할만 부를 수 있는 API의 이름은 `tempor
 
 ### 거부 기록
 
-- 부르는 쪽은 `PermissionDenied`와 `Request unauthorized.`만 받음. 이유는 서버에만 남음
+- 부르는 쪽은 `PermissionDenied`와 `Request unauthorized.`만 받음. 스트림 요청은 서버 1.33.0이 코드를 바꾸지 않아 `Unknown`에 같은 문구. 이유는 서버에만 남음
 - 지표 `authz_denied_requests`: 라벨 `role`, `reason`. 이유는 `unknown_subject`, `unknown_api`, `api_not_allowed`, `namespace_not_allowed`, `terminate_policy`
 - 로그: Warn `Temporal API 요청 거부`에 `subject`, `role`, `api`, `namespace`, `reason`. 요청 본문은 남기지 않음. 초당 10줄까지이고 넘친 거부도 지표에는 들어감
 - 경보 `TemporalRequestDenied`가 한 건이라도 울림. 볼 곳은 [절차](../runbooks/temporal/alerts.md#temporalrequestdenied)

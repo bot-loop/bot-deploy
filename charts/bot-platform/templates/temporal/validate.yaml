@@ -1,4 +1,5 @@
-{{- /* 결정과 이유: docs/design/temporal.md. 하위 차트가 쓰는 이미지 자리마다 개발용 auto-setup 이미지를 거부함 */ -}}
+{{- /* 결정과 이유: docs/design/temporal.md. 하위 차트가 쓰는 이미지 자리마다 개발용 auto-setup 이미지를 거부하고,
+서버는 권한 검사를 넣은 이미지만 받음. 공식 이미지는 모든 요청을 허용함 */ -}}
 {{- $t := .Values.temporal -}}
 {{- $images := dict "server" $t.server.image "admintools" $t.admintools.image "web" $t.web.image -}}
 {{- range $name := list "frontend" "internal-frontend" "history" "matching" "worker" -}}
@@ -8,6 +9,11 @@
 {{- end -}}
 {{- range $path, $image := $images -}}
 {{- if contains "auto-setup" (printf "%v:%v" $image.repository $image.tag) -}}
-{{- fail (printf "bot-platform: temporal.%s.image %v:%v: auto-setup 이미지는 개발용. temporalio/server와 admin-tools만 씀" $path $image.repository $image.tag) -}}
+{{- fail (printf "bot-platform: temporal.%s.image %v:%v: auto-setup 이미지는 개발용. ghcr.io/bot-loop/temporal-server와 temporalio/admin-tools만 씀" $path $image.repository $image.tag) -}}
+{{- end -}}
+{{- /* 서비스별 이미지에 없는 필드는 하위 차트가 server.image에서 가져옴 */ -}}
+{{- $repository := $image.repository | default $t.server.image.repository -}}
+{{- if and (hasPrefix "server" $path) (ne $repository "ghcr.io/bot-loop/temporal-server") -}}
+{{- fail (printf "bot-platform: temporal.%s.image.repository %v: 권한 검사가 없는 서버 이미지. ghcr.io/bot-loop/temporal-server만 씀" $path $repository) -}}
 {{- end -}}
 {{- end -}}

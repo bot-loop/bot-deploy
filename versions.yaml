@@ -84,9 +84,9 @@ images:
     tag: "1.26.2-202612211230-trixie"
     digest: sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28
   - name: server
-    repository: docker.io/temporalio/server
-    tag: "1.33.0"
-    digest: sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518
+    repository: ghcr.io/bot-loop/temporal-server
+    tag: "1.33.0-3391ea516a11"
+    digest: sha256:e77b9e0b7920848ddb733521de9efdc9f6ce60517c5946a96d427cc1cee6d90c
   - name: admin-tools
     repository: docker.io/temporalio/admin-tools
     tag: "1.33.0"

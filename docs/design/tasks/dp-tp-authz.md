@@ -407,7 +407,7 @@ Go 테스트는 `temporal-server/`, 나머지는 `tests/temporal-authz.sh`의 �
   - `compose_operator_can_terminate`: 같은 실행을 `temporal-web` 인증서로 종료하면 `Terminated`. 앞 테스트가 서버 고장으로 통과하는 것을 막음
   - `compose_child_policy_cannot_terminate`: 워커의 자식 워크플로가 `TERMINATE_IF_RUNNING`을 써도 대상이 `Running`
   - `compose_unknown_subject_is_denied`: 스택의 CA로 CN `stranger` 인증서를 만들어 접속. TLS는 통과하고 요청은 `PermissionDenied`
-  - `compose_unknown_api_is_denied`: 워커 인증서로 gRPC 리플렉션 스트림을 열면 `PermissionDenied`
+  - `compose_unknown_api_is_denied`: 워커 인증서로 gRPC 리플렉션 스트림을 열면 거부. 서버 1.33.0은 스트림의 거부를 `Unknown`과 `Request unauthorized.`로 냄
   - `compose_other_namespace_is_denied`: 워커 인증서로 `ontology`를 폴링
   - `compose_denial_is_recorded`: 앞의 거부가 지표와 로그에 있음
   - `compose_streaming_stays_authorized`: 동적 설정 파일에 `system.disableStreamingAuthorizer: true`를 넣고 다시 띄워도 리플렉션이 거부됨

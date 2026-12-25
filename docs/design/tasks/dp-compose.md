@@ -22,7 +22,7 @@
 | pgBackRest, 스트리밍 대기, Postgres TLS, pgAudit 규칙 | #28 |
 | 비밀값 파일 만들기, 인증서 발급 | #8, #9 |
 | CI 기동 스모크, Helm과의 키 일치 검사 | #16, #15 |
-| Authorizer를 넣은 Temporal 서버 | #34 |
+| Authorizer를 넣은 Temporal 서버([권한](../temporal.md#권한)) | #34 |
 | 봇 서비스 | 서비스 저장소가 이미지를 낸 뒤 버전 PR |
 
 - 이슈 #14의 할 일 가운데 리버스 프록시와 관측 구성요소는 위 이슈의 파일로 채워짐. #14의 완료 조건 「CI 스모크 통과」는 #16에서 채워지므로 구현 PR은 `Refs #14`로 열고 이슈를 닫지 않음
@@ -157,7 +157,7 @@ networks:
 - 설정 파일은 Helm이 렌더링한 `config_template.yaml`과 같은 구조. 다른 곳은 로그 수준 `info`, `publicClient.hostPort` `127.0.0.1:7233`, 두 datastore의 `maxConns: 10`·`maxIdleConns: 10`
 - 연결 상한이 없으면 Temporal이 `temporal-pg`의 연결 100개를 다 써서 `too many clients already`가 나고 `temporal-schema`가 실패함(시제품 확인). 상한은 서비스 4개 × 저장소 2개 × 10 = 80개로 잡음(계산값). 적용한 뒤 워크플로가 없는 상태에서 관측한 최대는 28개, 거부 0건
 - frontend와 internode 모두 mTLS. 클라이언트 인증서가 없는 접속은 거부(시제품 확인). 인증서 이름은 `dp-values.md`와 같음
-- 서버는 Authorizer가 없다는 경고를 남기고 시작함. ADR-0005에 따라 #34가 끝나기 전에는 사내에 배포하지 않음
+- 서버는 주체별 권한 검사를 넣은 `ghcr.io/bot-loop/temporal-server`. 로그에 `authorizer=mtls subjects=5`를 남기고 시작함([권한](../temporal.md#권한))
 
 ### OpenSearch
 

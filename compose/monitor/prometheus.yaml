@@ -27,7 +27,7 @@ scrape_configs:
           |service_requests|service_errors|lock_latency_bucket|semaphore_latency_bucket\
           |approximate_backlog_count|approximate_backlog_age_seconds|poll_success|poll_timeouts\
           |task_schedule_to_start_latency_bucket|workflow_success|workflow_failed|workflow_timeout\
-          |certificates_expiring|certificates_expired"
+          |certificates_expiring|certificates_expired|authz_denied_requests"
   # 워커의 SDK 지표. 워커가 temporal-metrics 네트워크에서 이 별칭을 씀(docs/design/temporal.md 「워커가 맞출 것」)
   - job_name: temporal-sdk
     dns_sd_configs: [{names: [temporal-sdk], type: A, port: 9090, refresh_interval: 30s}]

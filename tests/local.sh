@@ -294,7 +294,7 @@ doctor_passes_healthy_compose() {
   running || return 1
   local/doctor.sh >"$tmp/log" 2>&1 || { cat "$tmp/log"; return 1; }
   grep -x 'ok all_healthy' "$tmp/log" && grep -qx '    colima default: Running, 4 vCPU, 10GiB' "$tmp/log" &&
-    grep -q '있음 docker.io/temporalio/server:.*@sha256:' "$tmp/log" && grep -qx '모두 정상' "$tmp/log"
+    grep -q '있음 ghcr.io/bot-loop/temporal-server:.*@sha256:' "$tmp/log" && grep -qx '모두 정상' "$tmp/log"
 }
 doctor_finds_compose_faults() {
   running && gib 6 >"$STATE/memory" && finds memory_is_enough || return 1

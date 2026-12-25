@@ -16,7 +16,7 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `compose/tls/` | cert-manager `ClusterIssuer`와 Compose용 인증서 발급·검사([TLS 인증서](docs/design/tls.md)) | 있음 |
 | `compose/proxy/` | Compose 프록시의 인증서 발급·검사([웹훅 인바운드](docs/design/ingress.md)) | 있음 |
 | `tools/images.sh` | `versions.yaml`에서 뽑은 이미지 목록 | 있음 |
-| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `compose-pg.sh`(Compose Postgres의 백업·승격·복구, docker 필요), `compose-upgrade.sh`(Compose의 서비스·Temporal·Postgres 업그레이드와 되돌리기 리허설, docker 필요), `pg-monitor.sh`(Postgres 경보 규칙, 수집 설정 대조, 웹훅까지 가는 알림, docker 필요), `temporal-monitor.sh`(Temporal 경보 규칙과 수집 설정 대조, 워커 없는 큐와 DB·서버 중단으로 울리는 경보, docker 필요), `obs.sh`(관측 설정과 일일 작업), `obs-collector.sh`(Collector가 개인정보를 자리마다 가리는지, docker 필요), `obs-live.sh`(관측 구성요소 실제 기동), `cnpg-failover.sh`(Postgres 클러스터 렌더링, kind 장애 조치), `cnpg-pitr.sh`(CNPG 백업 렌더링, kind 시점 복구와 아카이브 경보), `cnpg-upgrade.sh`(업그레이드 스크립트의 중단 조건과 대조, kind 마이너·메이저 리허설), `cnpg-replica.sh`(원격지 replica cluster 렌더링, kind 둘의 데이터센터 전환), `pg-security.sh`(Postgres 접속 TLS와 감사 로그, kind와 Compose), `restore-check.sh`(복구 리허설이 깨진 데이터를 찾는지, docker와 kind 필요), `migrate.sh`·`migrate-kind.sh`(마이그레이션 도구와 실패했을 때의 배포), `pool.sh`(연결 풀 렌더링과 Compose 대조, 상한을 넘은 요청의 대기, 풀을 거친 장애 조치, docker와 kind 필요), `roles.sh`(서비스 역할마다 되는 동작과 거부되는 동작, TLS 검증, 비상 접속, docker 필요), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `egress.sh`(아웃바운드 허용 목록, 프록시와 정책을 띄운 접속 확인), `egress-components.sh`(차트를 kind에 설치해 정책 아래에서 구성요소 기동 확인), `kind-smoke.sh`(kind 스모크의 실패 처리), `local.sh`(맥 기동·정리·점검 스크립트의 거부 조건과 순서. 컨테이너는 띄우지 않음), `ingress.sh`(웹훅 프록시의 경로·발신 IP·크기·속도 제한, docker와 kind 필요), `runbooks.sh`(호출 경보와 런북의 일대일 대응, 런북의 링크와 명령 문법), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
+| `tests/` | `schema.sh`(값 검사, 렌더링, 버전 대조), `render-same.sh`(사내·로컬 렌더링 대조, 값 파일 검사), `argocd.sh`(Application과 단계별 렌더링), `images.sh`(이미지 목록과 적재), `secrets.sh`(비밀값 스크립트, 스키마와 차트·Compose 참조 대조), `compose.sh`(Compose 규칙과 env 파일), `compose-pg.sh`(Compose Postgres의 백업·승격·복구, docker 필요), `compose-upgrade.sh`(Compose의 서비스·Temporal·Postgres 업그레이드와 되돌리기 리허설, docker 필요), `pg-monitor.sh`(Postgres 경보 규칙, 수집 설정 대조, 웹훅까지 가는 알림, docker 필요), `temporal-authz.sh`(Temporal 서버 이미지와 소스 대조, 권한 없는 요청의 거부, docker 필요), `temporal-monitor.sh`(Temporal 경보 규칙과 수집 설정 대조, 워커 없는 큐와 DB·서버 중단으로 울리는 경보, docker 필요), `obs.sh`(관측 설정과 일일 작업), `obs-collector.sh`(Collector가 개인정보를 자리마다 가리는지, docker 필요), `obs-live.sh`(관측 구성요소 실제 기동), `cnpg-failover.sh`(Postgres 클러스터 렌더링, kind 장애 조치), `cnpg-pitr.sh`(CNPG 백업 렌더링, kind 시점 복구와 아카이브 경보), `cnpg-upgrade.sh`(업그레이드 스크립트의 중단 조건과 대조, kind 마이너·메이저 리허설), `cnpg-replica.sh`(원격지 replica cluster 렌더링, kind 둘의 데이터센터 전환), `pg-security.sh`(Postgres 접속 TLS와 감사 로그, kind와 Compose), `restore-check.sh`(복구 리허설이 깨진 데이터를 찾는지, docker와 kind 필요), `migrate.sh`·`migrate-kind.sh`(마이그레이션 도구와 실패했을 때의 배포), `pool.sh`(연결 풀 렌더링과 Compose 대조, 상한을 넘은 요청의 대기, 풀을 거친 장애 조치, docker와 kind 필요), `roles.sh`(서비스 역할마다 되는 동작과 거부되는 동작, TLS 검증, 비상 접속, docker 필요), `tls.sh`(인증서 발급·갱신·경보, docker와 kind 필요), `egress.sh`(아웃바운드 허용 목록, 프록시와 정책을 띄운 접속 확인), `egress-components.sh`(차트를 kind에 설치해 정책 아래에서 구성요소 기동 확인), `kind-smoke.sh`(kind 스모크의 실패 처리), `local.sh`(맥 기동·정리·점검 스크립트의 거부 조건과 순서. 컨테이너는 띄우지 않음), `ingress.sh`(웹훅 프록시의 경로·발신 IP·크기·속도 제한, docker와 kind 필요), `runbooks.sh`(호출 경보와 런북의 일대일 대응, 런북의 링크와 명령 문법), `doc-links.sh`(문서 상대 링크, 공용 PG 요구 항목 대조) | 있음 |
 | `ci/kind/smoke.sh` | `values-local.yaml`을 kind에 설치하는 스모크. 서비스를 거치는 확인은 bot-loop/bot-runtime#30에서 더함 | 일부 있음 |
 | `values-company.yaml`, `values-local.yaml` | 두 대상에서 다른 Helm 값([계약](docs/design/tasks/dp-values.md)) | 있음 |
 | `ci/compose/` | `env/local.env` 전체 구성의 기동 스모크([계약](docs/design/tasks/dp-compose.md#기동-스모크)). 판정 함수의 테스트는 `tests/compose-smoke.sh`(docker 필요) | 있음 |
@@ -33,7 +33,7 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `local/` | 개인 맥의 기동·정리·점검([개인 맥에서 띄우기](#개인-맥에서-띄우기)). `preload.sh`(이미지 사전 적재), `secrets.sh`(비밀값 파일·Secret 생성), `random-env.sh`(무작위 `.env`) | 있음 |
 | `loadtest/temporal/persistence/` | Temporal persistence 부하 테스트와 Cassandra 문턱 판정([방법과 결과](docs/measurements/temporal-persistence.md)) | 있음. 사내 서버에서는 못 재 봄 |
 | `loadtest/temporal/shards/` | Temporal history shard 수 512와 1024 비교([방법과 결과](docs/measurements/temporal-shards.md)) | 있음. 사내 서버에서는 못 재 봄 |
-| `temporal-server/` | Authorizer·ClaimMapper를 넣은 Temporal 서버 빌드 | 계획 |
+| `temporal-server/` | 인증서 주체마다 되는 요청을 나눈 Temporal 서버와 이미지([권한](docs/design/temporal.md#권한)) | 있음 |
 | `docs/decisions/`, `docs/design/`, `docs/runbooks/`, `docs/measurements/` | 결정, 설계, 런북, 측정 | 일부 있음 |
 
 ## 개인 맥에서 띄우기
@@ -188,6 +188,10 @@ tests/temporal.sh kind       # 워커 노드를 하나씩 비우며 공백 측�
 Temporal의 접속 거부와 인증서 교체도 같은 도구로 확인한다.
 
 ```sh
+(cd temporal-server && go test -race ./...)   # 권한 표, 시작 거부, 거부 기록
+tests/temporal-authz.sh          # 배포 이미지의 실행 파일과 소스 대조, 실제 인증서로 거부 확인. crane 필요
+tests/temporal-authz.sh static   # 검사가 없는 이미지와 우회하는 설정의 거부. 컨테이너는 띄우지 않음
+
 tests/temporal-mtls.sh           # 아래 셋 전부
 tests/temporal-mtls.sh render    # 인증서 검증, 다시 읽는 간격, 만료 경보를 Helm과 Compose에서 대조
 tests/temporal-mtls.sh compose   # 인증서 없는 접속과 다른 CA 거부, 봇 인증서의 서비스 사이 포트 접속 거부, certs.sh로 교체하는 동안의 공백 측정
@@ -246,7 +250,6 @@ PG_INIT=allow compose/deploy.sh env/company.env env/company.private.env     # PG
 - 서버 준비: `vm.max_map_count`는 262144 이상, `OPENSEARCH_DATA` 폴더의 소유자는 uid 1000
 - 포트는 `proxy`만 열 수 있음. 다른 서비스는 `docker compose exec`로 들어감
 - 프록시는 웹훅 두 경로만 관문으로 넘김. 앞단과 Jira의 주소를 채우는 방법은 [웹훅 인바운드](docs/design/ingress.md#발신-ip)
-- Temporal에 Authorizer가 없어(#34) 아직 사내에 배포하지 않음
 
 ## 스키마 마이그레이션
 
