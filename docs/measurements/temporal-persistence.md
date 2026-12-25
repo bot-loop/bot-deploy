@@ -93,4 +93,4 @@ loadtest/temporal/persistence/run.sh --data <폴더> --env bigger.env   # 수직
 
 - 사내 서버에서 본 측정과 문턱 판정
 - 쿠버네티스(A)의 측정. 도구는 Compose 구성만 띄움. CNPG는 동기 복제로 커밋마다 대기 서버를 기다리므로 Compose의 결과를 그대로 쓸 수 없음
-- Helm은 Temporal의 연결 상한(`maxConns`)을 두지 않아 부하가 커지면 `max_connections` 100을 넘을 수 있음. 사내 값은 파드 12개가 저장소 둘에 붙으므로 Compose의 10개를 그대로 쓰면 최대 240개임. 상한과 `max_connections`를 #32에서 함께 정해야 함
+- 쿠버네티스는 이 측정 뒤에 파드마다 연결 상한 15개와 `max_connections` 300을 정함([DB 연결](../design/temporal.md#db-연결)). 부하를 걸어 확인하지는 않음

@@ -122,6 +122,9 @@
 | `temporal.server.config.persistence.numHistoryShards` | `512` | ADR-0005. 만든 뒤 바꿀 수 없음 |
 | `temporal.server.config.persistence.datastores.default.sql` | `pluginName`·`driverName` `postgres12`, `databaseName` `temporal`, `connectAddr` `temporal-pg-rw:5432`, `connectProtocol` `tcp`, `user` `temporal`, `existingSecret` `temporal-pg-app`, `secretKey` `password`, `createDatabase` `false`, `manageSchema` `true` | CNPG 서비스 이름 `<클러스터>-rw`와 앱 Secret 이름 `<클러스터>-app` |
 | `temporal.server.config.persistence.datastores.visibility.sql` | 위와 같고 `databaseName` `temporal_visibility` | DB 분리 |
+| 두 datastore의 `sql.maxConns`·`maxIdleConns` | `default` 10, `visibility` 5 | 파드 수와 곱한 합이 `max_connections` 안에 있어야 함([DB 연결](../temporal.md#db-연결)) |
+| `temporal.server.config.namespaces` | `bot-runtime`, `ontology`, 보관 30일 | [네임스페이스](../temporal.md#네임스페이스) |
+| `temporal`의 다섯 구성요소의 `podDisruptionBudget`, `topologySpreadConstraints` | `maxUnavailable: 1`, 노드 기준 `maxSkew: 1` | [노드 하나를 비울 때](../temporal.md#노드-하나를-비울-때) |
 | `temporal.schema.useHelmHooks` | `false` | 위 결정 |
 | `otel-collector.mode` | `statefulset` | 디스크 큐를 파드별 볼륨에 둠([관측 구성](../obs.md#디스크-큐)) |
 | `langfuse.langfuse.features.telemetryEnabled` | `false` | 외부로 사용 통계를 보내지 않음 |
