@@ -184,6 +184,7 @@ PG_INIT=allow compose/deploy.sh env/company.env env/company.private.env     # �
 ```
 
 - `compose/deploy.sh`는 `migrate-*`를 먼저 실행하고 모두 성공하면 `up -d --wait`. `up`을 바로 쓰면 마이그레이션이 실패했을 때 옛 서비스가 이미 지워진 뒤임(`dp-migrate.md`). env에 `PG_PEER_ADDRESS`가 있으면 `postgres/pair.yaml`도 더함
+- 이미지를 올리는 커밋은 `deploy.sh`보다 먼저 [Compose 업그레이드](../../runbooks/compose-upgrade.md)의 순서로 하나씩 교체함
 - `local/secrets.sh`는 #8, `compose/tls/certs.sh`는 #9가 만듦. 서버에서는 파일 소유자가 바뀐 뒤 `certs.sh`를 root로 실행해야 함
 - 셸에 있는 같은 이름의 변수가 env 파일보다 우선함([우선순위](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/), 시제품 확인). 테스트와 `check`는 `env -i`로 환경을 비우고 렌더링. 첫 설치의 `PG_INIT=allow`는 이 우선순위를 씀
 - `include`한 파일은 `compose/.env`가 있으면 `--env-file`을 준 때에도 기본값으로 읽음(시제품 확인). `compose/.env`를 두지 않음

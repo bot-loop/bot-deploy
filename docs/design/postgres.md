@@ -443,6 +443,7 @@ Compose에서 다른 점
 - 순서: 로컬 리허설 → 백업 확인 → 확장 호환 확인 → 업그레이드 → 통계 갱신 → 질의 지연 비교
 - `--link` 방식은 새 버전으로 쓰기 시작하면 옛 데이터 디렉터리로 돌아갈 수 없다. 되돌리기는 직전 백업 복구다
 - A의 절차와 클러스터별 방식, 리허설 기록은 [업그레이드 런북](../runbooks/postgres-upgrade.md)에 있다. 네 클러스터 모두 in-place로 올린다
+- C의 절차와 리허설 기록은 [Compose 업그레이드 런북](../runbooks/compose-upgrade.md)에 있다. `docs/runbooks/compose-upgrade.sh`가 백업을 확인한 뒤 클러스터를 하나씩 올리고, 정상이 되지 않으면 전 이미지로 되돌린다
 - A의 이미지는 `docs/runbooks/postgres-upgrade.sh`로만 바꾼다. 26시간 안의 원격 백업이 없으면 스크립트가 멈추고, 스크립트를 거치지 않은 변경은 `templates/postgres/image-guard.yaml`의 정책이 거부한다. Argo CD가 버전 PR을 병합하자마자 백업 확인 없이 네 클러스터를 올리는 것을 막는다
 - A의 in-place 쓰기 중단은 `pg_upgrade`에 첫 대기 인스턴스를 새로 복제하는 시간을 더한 값이다. `dataDurability: required`라 대기가 하나 생길 때까지 커밋이 끝나지 않는다
 
@@ -487,6 +488,7 @@ Compose에서 다른 점
 | [데이터센터 전환](../runbooks/postgres-dr.md) | A. C는 따로 |
 | 인증서 만료 | A, B, C |
 | [Postgres와 CNPG 업그레이드](../runbooks/postgres-upgrade.md) | A |
+| [Compose 업그레이드](../runbooks/compose-upgrade.md) | C |
 | CNPG 운영자 장애 | A |
 | 운영 팀 연락과 우리 쪽 확인 | B |
 
