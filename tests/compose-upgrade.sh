@@ -278,15 +278,21 @@ config_change_is_refused() {
 
 # 백업 저장소의 폴더를 다른 이름으로 바꿔 둠
 hide() { docker exec "$(ps_id c "$1")" mv "/var/lib/pgbackrest/$2" "/var/lib/pgbackrest/$2.hidden"; }
+# stops_without_backup <이름> <서비스> <명령>...: 저장소 1의 백업이 없는 동안 거부하는지
+stops_without_backup() {
+  local name=$1 service=$2 rc
+  shift 2
+  hide "$name-pg" "backup/$name" || return 1
+  untouched '백업이 저장소 1에 없음' "$service" "$@"
+  rc=$?
+  unhide "$name-pg" "backup/$name" && [ "$rc" -eq 0 ]
+}
 unhide() { docker exec "$(ps_id c "$1")" mv "/var/lib/pgbackrest/$2.hidden" "/var/lib/pgbackrest/$2"; }
 
 service_waits_for_backup() {
   local rc
   use_example v2
-  hide runtime-pg backup/runtime || return 1
-  untouched '백업이 저장소 1에 없음' example upgrade c service example
-  rc=$?
-  unhide runtime-pg backup/runtime && [ "$rc" -eq 0 ] || return 1
+  stops_without_backup runtime example upgrade c service example || return 1
   # 27시간 뒤에 실행한 것처럼 보이게 함
   mkdir -p "$work/stub"
   printf '#!/bin/sh\necho $(($(%s +%%s) + 97200))\n' "$(command -v date)" >"$work/stub/date"
@@ -364,12 +370,10 @@ temporal_refuses_skipped_minor() {
 }
 
 temporal_waits_for_backup() {
-  local rc
+  local before
+  before=$(visibility_version)
   use_temporal "$server_next" "$tools_next"
-  hide temporal-pg backup/temporal || return 1
-  untouched '백업이 저장소 1에 없음' temporal upgrade c temporal
-  rc=$?
-  unhide temporal-pg backup/temporal && [ "$rc" -eq 0 ]
+  stops_without_backup temporal temporal upgrade c temporal && is "$before" "$(visibility_version)"
 }
 
 # 포트는 열지만 요청에 답하지 않는 서버. 헬스체크는 통과함
@@ -406,12 +410,8 @@ broken_postgres_returns_to_previous_image() {
 }
 
 postgres_waits_for_backup() {
-  local rc
   use_pg "$pg_minor"
-  hide runtime-pg backup/runtime || return 1
-  untouched '백업이 저장소 1에 없음' runtime-pg upgrade c postgres runtime
-  rc=$?
-  unhide runtime-pg backup/runtime && [ "$rc" -eq 0 ]
+  stops_without_backup runtime runtime-pg upgrade c postgres runtime
 }
 
 single_postgres_minor_upgrade() {
@@ -443,7 +443,8 @@ unreplicable_tables_stop_major() {
   sql 'CREATE TABLE no_key (id int); CREATE UNLOGGED TABLE scratch (id int PRIMARY KEY)' || return 1
   untouched '기본 키가 없는 표 no_key' runtime-pg upgrade c major-prepare runtime "$work/major.env" || return 1
   grep -qF 'UNLOGGED 표 scratch' "$work/refused" || return 1
-  sql 'DROP TABLE no_key, scratch' && untouched '경로가 지금과 같음' runtime-pg upgrade c major-prepare runtime /dev/null
+  sql 'DROP TABLE no_key, scratch' && untouched '경로가 지금과 같음' runtime-pg upgrade c major-prepare runtime /dev/null &&
+    stops_without_backup runtime runtime-pg prepare_major
 }
 
 empty_next() { docker run --rm --network none -v "$work/next:/next" "$busybox" sh -c 'rm -rf /next/*'; }
@@ -469,7 +470,7 @@ schema_change_stops_switch() {
 }
 
 different_rows_stop_switch() {
-  empty_next && prepare_major || return 1
+  empty_next && prepare_major && stops_without_backup runtime runtime-pg switch_major || return 1
   pg c runtime-pg-next 'INSERT INTO acked VALUES (-1)' || return 1
   untouched '두 서버의 행 수나 시퀀스가 다름' runtime-pg switch_major || return 1
   writes "source = 'v2'" && pg c runtime-pg-next 'DELETE FROM acked WHERE id = -1'
@@ -504,7 +505,19 @@ new_major_is_backed_up() {
   before=$(identity c runtime-pg)
   switch_major && is "$before" "$(identity c runtime-pg)" || return 1
   docker exec "$(ps_id c runtime-pg-backup)" pg-ops check || return 1
-  refused '이미 새 버전으로 전환함' upgrade c major-abort runtime "$work/major.env"
+  refused '이미 새 버전으로 전환함' upgrade c major-abort runtime "$work/major.env" || return 1
+  # 옛 메이저의 백업만 남은 것처럼 보이게 함. 그 백업으로는 새 서버를 복구할 수 없음
+  mkdir -p "$work/old-backup"
+  cat >"$work/old-backup/docker" <<SH
+#!/bin/sh
+case "\$*" in
+  *"--output=json info") "$(command -v docker)" "\$@" | yq -p=json -o=json 'del(.[0].backup[] | select(.database.id > 1))' ;;
+  *) exec "$(command -v docker)" "\$@" ;;
+esac
+SH
+  chmod +x "$work/old-backup/docker"
+  use_pg test.invalid/postgresql:18.99 || return 1
+  stub=$work/old-backup untouched '백업이 저장소 1에 없음' runtime-pg upgrade c postgres runtime && use_pg "$pg_major"
 }
 
 # 경로를 env 파일로 옮긴 뒤의 배포는 새 서버를 그대로 둠
@@ -537,13 +550,13 @@ standby_goes_first() {
   refused '대기 서버를 먼저 올림. 대기 17.11, 올릴 버전 17.12' upgrade a postgres runtime &&
     refused '주 서버에서 먼저 pg-ops sync-off' upgrade b postgres runtime || return 1
   start_writer a && docker exec "$(ps_id a runtime-pg-backup)" pg-ops sync-off && upgrade b postgres runtime || return 1
-  is '17.12 t' "$(pg b runtime-pg "$pg_version || ' ' || pg_is_in_recovery()")" && pg_is a runtime-pg "$pg_version" 17.11 &&
+  is '17.12 true' "$(pg b runtime-pg "$pg_version || ' ' || pg_is_in_recovery()")" && pg_is a runtime-pg "$pg_version" 17.11 &&
     until_ok 60 docker exec "$(ps_id a runtime-pg-backup)" pg-ops sync-on
 }
 
 primary_follows_with_short_outage() {
   upgrade a postgres runtime && stop_writer a '서버 2대 마이너' || return 1
-  is '17.12 f' "$(pg a runtime-pg "$pg_version || ' ' || pg_is_in_recovery()")" &&
+  is '17.12 false' "$(pg a runtime-pg "$pg_version || ' ' || pg_is_in_recovery()")" &&
     until_ok 60 pg_is a runtime-pg "SELECT count(*) FROM pg_stat_replication WHERE sync_state = 'quorum'" 1 &&
     until_ok 30 pg_is b runtime-pg 'SELECT count(*) FROM acked' "$(pg a runtime-pg 'SELECT count(*) FROM acked')"
 }
