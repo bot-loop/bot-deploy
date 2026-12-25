@@ -73,7 +73,7 @@ x-internal: &internal
 networks:
   data: *internal
   app: *internal
-  # 지표 수집과 알림. 다른 서비스는 붙지 않음
+  # 지표 수집과 알림. 지표를 내는 temporal 말고 다른 서비스는 붙지 않음
   monitor: *internal
   edge: {}
   # backup-relay가 원격 백업 저장소로 나가는 길
@@ -93,7 +93,7 @@ networks:
 |---|---|---|
 | `data` | 없음(`internal`) | Postgres 넷, `pgbouncer`, `temporal`, `temporal-schema`, ClickHouse, Keeper, Valkey, SeaweedFS |
 | `app` | 없음(`internal`) | `pgbouncer`, `temporal`, `temporal-ui`, `opensearch`, `pg-audit`, `otel-collector`, Langfuse, 봇 서비스, `proxy` |
-| `monitor` | 없음(`internal`) | `*-pg-exporter`, `node-exporter`, `prometheus`, `alertmanager` |
+| `monitor` | 없음(`internal`) | `*-pg-exporter`, `node-exporter`, `temporal`, `prometheus`, `alertmanager` |
 | `edge` | 있음 | `proxy`만 |
 | `backup` | 있음 | `backup-relay`만. 원격 백업 저장소로 나가는 길 |
 | `replication` | 있음 | `postgres-peer`만. 서버 2대 구성(`compose/postgres/pair.yaml`)에만 있음 |
@@ -415,7 +415,7 @@ services:
 |---|---|
 | `temporal` | `environment`: `SERVICES`와 `TEMPORAL_SERVICES`는 `history,matching,frontend,worker`, `TEMPORAL_SERVER_CONFIG_FILE_PATH`는 `/etc/temporal/config/config_template.yaml`, `POD_IP`와 두 `*_STORE_PASSWORD`는 빈 값. 시작 명령이 세 값을 채우고 `/etc/temporal/entrypoint.sh`를 `exec`. `POD_IP`는 `hostname -i`의 첫 주소 |
 | `temporal`의 secrets | 인증서 6개를 `target`의 절대 경로로 `/etc/temporal/tls/{internode,frontend}/{tls.crt,tls.key,ca.crt}`에 붙임 |
-| `temporal`의 configs | `temporal-config`(위 설정 파일), `temporal-dynamic-config`(`/etc/temporal/dynamic_config/dynamic_config.yaml`, 내용 `{}`) |
+| `temporal`의 configs | `temporal-config`(위 설정 파일), `temporal-dynamic-config`(`/etc/temporal/dynamic_config/dynamic_config.yaml`, 내용은 `system.enableRingpopTLS`. [mTLS](../temporal.md#mtls)) |
 | `temporal`의 depends_on | `temporal-pg` 헬스, `temporal-schema` 완료 |
 | `temporal-namespaces` | 일회성. `temporal` 헬스를 기다린 뒤 없는 네임스페이스만 만듦([네임스페이스](../temporal.md#네임스페이스)) |
 | `temporal-ui` | `environment`는 Helm 렌더링의 `temporal-web`과 같음. `temporal-web-tls`를 `/etc/temporal/tls/`에 붙임. `temporal` 헬스와 `temporal-namespaces`, `secrets-owner` 완료를 기다림 |

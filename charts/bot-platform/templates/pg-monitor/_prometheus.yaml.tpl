@@ -30,6 +30,22 @@ scrape_configs:
       - {action: keep, source_labels: [__meta_kubernetes_pod_container_port_number], regex: "8080"}
       - {source_labels: [__meta_kubernetes_pod_name], target_label: instance}
   {{- end }}
+  # Temporal 서버의 네 서비스. web과 admin-tools에는 9090이 없음
+  - job_name: temporal
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: {names: [{{ .Release.Namespace }}]}
+        selectors: [{role: pod, label: "app.kubernetes.io/name=temporal,app.kubernetes.io/instance={{ .Release.Name }}"}]
+    relabel_configs:
+      - {action: keep, source_labels: [__meta_kubernetes_pod_container_port_number], regex: "9090"}
+      - {source_labels: [__meta_kubernetes_pod_name], target_label: instance}
+  # 인증서의 만료 시각. templates/tls/alerts.yaml의 규칙이 읽음
+  - job_name: cert-manager
+    static_configs: [{targets: ["cert-manager.cert-manager.svc:9402"]}]
+    metric_relabel_configs:
+      - action: keep
+        source_labels: [__name__, namespace]
+        regex: "certmanager_certificate_expiration_timestamp_seconds;{{ .Release.Namespace }}"
   # 볼륨 사용률은 Postgres가 내지 않아 kubelet에서 받음. kubelet 인증서를 클러스터 CA로 검증함
   - job_name: kubelet
     scrape_interval: 60s

@@ -1,4 +1,4 @@
-# Prometheus 규칙 파일. 이 차트에는 Prometheus가 없어 지표를 모으는 쪽이 읽음
+# 차트의 Prometheus가 읽는 규칙(templates/pg-monitor)
 {{- if .Values.tags.data }}
 apiVersion: v1
 kind: ConfigMap

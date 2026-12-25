@@ -212,6 +212,13 @@ tls:
     temporal-web-tls:
       dnsNames: [temporal-web]
       usages: [client auth]
+    # bot-runtime의 디스패처와 워커가 frontend에 낼 인증서
+    bot-dispatcher-tls:
+      dnsNames: [bot-dispatcher]
+      usages: [client auth]
+    bot-worker-tls:
+      dnsNames: [bot-worker]
+      usages: [client auth]
     runtime-pg-server-tls:
       dnsNames: [runtime-pg-rw, runtime-pg-r, runtime-pg-ro]
       usages: [server auth]
@@ -363,12 +370,19 @@ temporal:
                 enabled: true
                 enableHostVerification: true
                 caFile: /etc/temporal/tls/postgres/ca.crt
+      # 바뀐 인증서 파일을 재시작 없이 다시 읽는 간격과, 읽어 둔 인증서의 만료를 세는 지표. 경로와 검증은 아래 server.tls가 만듦
+      tls:
+        refreshInterval: 5m
+        expirationChecks: {warningWindow: 336h, checkInterval: 10m}
       # 이미 있는 네임스페이스는 건드리지 않음. compose/data.yaml의 temporal-namespaces와 같은 목록
       namespaces:
         create: true
         namespace:
           - {name: bot-runtime, retention: 30d}
           - {name: ontology, retention: 30d}
+    # 멤버십 포트(693x)는 기본값이 평문. 시작할 때만 읽음
+    dynamicConfig:
+      system.enableRingpopTLS: [{value: true}]
     # 서비스마다 노드를 비울 때 한 파드씩만 내보내고, 새 파드를 받을 수 있는 노드에 고르게 나눔
     frontend:
       podDisruptionBudget: {maxUnavailable: 1}

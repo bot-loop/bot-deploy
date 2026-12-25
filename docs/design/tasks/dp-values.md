@@ -219,7 +219,8 @@ temporal:
   - `tls`, `ingress`, `oidc.groups`의 나머지와 `postgres.storageClass`, `postgres.backup.bucket`, `postgres.backup.volumeSnapshotClass`: `name`
   - `postgres.backup.endpointCIDRs`: `cidrs`나 빈 배열. `postgres.backup.endpointCASecret`: 문자열. `postgres.backup.snapshotsToKeep`: 1 이상의 정수. `postgres.backup.sidecarResources`: `pgResources`
   - `temporal.server.tls.{internode,frontend}`: `enabled`와 `requireClientAuth`가 `const: true`, `secretName`과 `serverName` 필수. `temporal.web.tls`: `enabled`와 `enableHostVerification`이 `const: true`, 나머지는 같음
-  - `temporal.server.config.tls`: 값과 관계없이 거부. 하위 차트가 `temporal.server.tls`로 만든 설정 위에 이 값을 덮어쓰므로 `requireClientAuth: false`가 위 `const`를 거치지 않음
+  - `temporal.server.config.tls`: `refreshInterval`과 `expirationChecks`만 받고 둘 다 필수. 하위 차트가 `temporal.server.tls`로 만든 설정 위에 이 값을 덮어쓰므로 다른 키를 받으면 `requireClientAuth: false`가 위 `const`를 거치지 않음. 간격은 1초~59분, `warningWindow`는 `const: 336h`([인증서 교체](../temporal.md#인증서-교체))
+  - `temporal.server.dynamicConfig`: `system.enableRingpopTLS`가 `const: [{value: true}]`
   - `emptyPlaintext`를 쓰는 `langfuse` 아래 19곳: `langfuse.salt.value`, `langfuse.encryptionKey.value`, `langfuse.nextauth.secret.value`, `langfuse.licenseKey.value`, `langfuse.smtp.connectionUrl`, `postgresql.auth.password`, `postgresql.directUrl`, `postgresql.shadowDatabaseUrl`, `redis.auth.password`, `clickhouse.auth.password`, `s3.auth.rootPassword`, `s3.accessKeyId.value`, `s3.secretAccessKey.value`, `s3Upload`를 쓰는 `s3.eventUpload`·`s3.mediaUpload`·`s3.batchExport`의 `accessKeyId.value`와 `secretAccessKey.value`
 
 ### 자리표시자 검사(`templates/_helpers.tpl`)
@@ -321,7 +322,7 @@ pending:
 | `schema_rejects_malformed_size` | 클러스터 네 곳의 저장 용량과 메모리에 `10`, `10G`, `0Gi`를 주면 모두 거부 |
 | `schema_rejects_malformed_retention` | `postgres.backup.retentionPolicy`의 `35`, `5w`, `0d` 거부 |
 | `schema_rejects_mtls_off` | 불리언 여섯 개를 `false`로 주면 모두 거부 |
-| `schema_rejects_raw_temporal_tls` | `temporal.server.config.tls`에 끄는 값, 켜는 값, 빈 객체를 하나씩 주면 모두 거부 |
+| `schema_rejects_raw_temporal_tls` | `temporal.server.config.tls`에 끄는 값, 켜는 값, `null`을 하나씩 주면 모두 거부. 빈 객체는 설정을 바꾸지 않음 |
 | `schema_rejects_two_instances` | `instances: 2` 거부 |
 | `schema_rejects_unknown_platform_key` | 새 객체 11곳(`postgres`, `postgres.clusters`, `postgres.clusters.runtime`, `postgres.backup`, `tls`, `ingress`, `ingress.hosts`, `ingress.allow`, `egress`, `oidc`, `oidc.groups`)의 모르는 키 거부 |
 | `private_values_ignored` | `git check-ignore`가 `values-company.private.yaml`을 무시 대상으로 답함 |
@@ -348,7 +349,7 @@ pending:
 | 회사 값 금지 | `ingress.hosts.webhook`에 `.invalid`가 아닌 주소 | `company_placeholders_match_site_fixture` |
 | 자리표시자 검사 | 템플릿의 `fail` 삭제 | `company_without_site_values_rejected` |
 | mTLS 강제 | `requireClientAuth`의 `const` 삭제 | `schema_rejects_mtls_off` |
-| mTLS 강제(직접 지정) | `temporal.server.config`의 `tls: false` 삭제 | `schema_rejects_raw_temporal_tls` |
+| mTLS 강제(직접 지정) | `temporal.server.config.tls`의 `additionalProperties: false` 삭제 | `schema_rejects_raw_temporal_tls` |
 | 인스턴스 수 | `instances.enum` 삭제 | `schema_rejects_two_instances` |
 | 플랫폼 키 오타 | `oidc`의 `additionalProperties` 삭제 | `schema_rejects_unknown_platform_key` |
 | 하위 차트 키 오타 | 두 오버레이에 `temporal.server.histroy.replicaCount` 추가 | `overlay_keys_take_effect` |

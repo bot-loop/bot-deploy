@@ -65,7 +65,6 @@ RAW_TLS_VALUES = [
     {"internode": {"server": {"requireClientAuth": False}}},
     {"frontend": {"client": {"disableHostVerification": True}}},
     {"frontend": {"server": {"requireClientAuth": True}}},
-    {},
 ]
 CLUSTERS = ["runtime", "ontology", "temporal", "langfuse"]
 CLOSED_OBJECTS = [
@@ -390,7 +389,13 @@ def schema_rejects_mtls_off():
 def schema_rejects_raw_temporal_tls():
     path = "temporal.server.config.tls"
     for value in RAW_TLS_VALUES:
-        rejected_lines([*LOCAL, "--set-json", f"{path}={json.dumps(value)}"], [(path, "false schema")])
+        section = next(iter(value))
+        rejected_lines([*LOCAL, "--set-json", f"{path}={json.dumps(value)}"],
+                       [(path, f"additional properties '{section}' not allowed")])
+    # 빈 객체는 values.yaml의 값과 합쳐져 아무것도 바꾸지 않음
+    config = "ConfigMap/bot-platform-temporal-config"
+    check(render(*LOCAL, "--set-json", f"{path}={{}}")[config] == render(*LOCAL)[config], "빈 객체가 설정을 바꿈")
+    rejected_lines([*LOCAL, "--set-json", f"{path}=null"], [(path, "got null, want object")])
 
 
 def schema_rejects_two_instances():

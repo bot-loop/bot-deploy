@@ -19,6 +19,7 @@
 | `temporal-internode-tls` | `temporal-internode` | 서버, 클라이언트 | Temporal 서버 |
 | `temporal-frontend-tls` | `temporal-frontend` | 서버, 클라이언트 | Temporal frontend, admin-tools |
 | `temporal-web-tls` | `temporal-web` | 클라이언트 | Temporal UI |
+| `bot-dispatcher-tls`, `bot-worker-tls` | `bot-dispatcher`, `bot-worker` | 클라이언트 | bot-runtime의 디스패처와 워커. 서비스를 더하는 PR이 붙임 |
 | `<클러스터>-pg-server-tls` | `<클러스터>-pg-rw`, `-r`, `-ro` | 서버 | CNPG `Cluster` 넷(`runtime`, `ontology`, `temporal`, `langfuse`). `temporal`의 CA는 Temporal 서버와 스키마 Job도 읽음 |
 | `pgbouncer-tls` | `pgbouncer`, `runtime-pooler-rw`, `ontology-pooler-rw`, `ontology-pooler-ro` | 서버 | Compose의 PgBouncer, CNPG `Pooler` 셋 |
 
@@ -38,8 +39,9 @@
 
 ## 만료 경보
 
-- 쿠버네티스: ConfigMap `bot-platform-tls-alerts`의 `tls.rules.yaml`. cert-manager 지표로 만료 14일 미만이 1시간 이어지면 경보. 차트의 Prometheus([Postgres 모니터링](postgres.md#모니터링과-경보))는 Postgres 지표만 모음. 이 규칙은 cert-manager 지표를 모으는 쪽이 읽어야 동작
-- Compose: `compose/tls/certs.sh check <디렉터리>`가 14일 안 만료, SAN, CA, 키 짝이 어긋나면 종료 코드 1. 주기 실행과 알림 연결은 Compose 구성(#14)에서
+- 쿠버네티스: ConfigMap `bot-platform-tls-alerts`의 `tls.rules.yaml`. 차트의 Prometheus가 cert-manager 지표를 모으고 만료 14일 미만이 1시간 이어지면 경보
+- Temporal 서버가 읽어 둔 인증서는 두 대상 모두 [따로 봄](temporal.md#만료-경보)
+- Compose: `compose/tls/certs.sh check <디렉터리>`가 14일 안 만료, SAN, CA, 키 짝이 어긋나면 종료 코드 1. Temporal이 쓰지 않는 인증서의 주기 실행과 알림 연결은 Compose 구성(#14)에서
 
 ## Compose 발급
 
@@ -50,11 +52,10 @@ compose/tls/certs.sh check <디렉터리>
 ```
 
 - 디렉터리는 git 밖에 둠. 키 파일은 0600
-- `issue`를 다시 실행하면 남은 기간 30일 미만이거나 검사에 실패한 인증서만 발급. 모두 발급하고 검사한 뒤에만 파일을 옮김. 인증서 목록 읽기, 서명, 검사 가운데 하나라도 실패하면 CA 인증서를 포함해 쓰던 파일을 바꾸지 않고 종료 코드 1. 서비스 재시작은 Compose 구성(#14)에서
+- `issue`를 다시 실행하면 남은 기간 30일 미만이거나 검사에 실패한 인증서만 발급. 모두 발급하고 검사한 뒤에만 파일을 옮김. 인증서 목록 읽기, 서명, 검사 가운데 하나라도 실패하면 CA 인증서를 포함해 쓰던 파일을 바꾸지 않고 종료 코드 1. Temporal은 새 파일을 스스로 읽음([인증서 교체](temporal.md#인증서-교체)). 나머지 서비스의 재시작은 Compose 구성(#14)에서
 - CA 교체와 CA 만료(자체 서명 5년)는 자동이 아님. 새 CA와 키를 주고 `issue`를 실행하면 모든 인증서를 다시 발급
 
 ## 남은 것
 
 - OpenSearch 데모 인증서 교체([우산 차트 계약](tasks/dp-umbrella.md))
 - Langfuse, ClickHouse, OTel Collector, OpenSearch 구간의 TLS
-- Temporal mTLS의 실제 접속 확인. Postgres는 `tests/pg-security.sh`가 확인

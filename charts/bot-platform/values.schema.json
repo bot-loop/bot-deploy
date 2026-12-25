@@ -735,6 +735,7 @@
           "required": [
             "image",
             "config",
+            "dynamicConfig",
             "tls",
             "frontend",
             "history",
@@ -742,16 +743,62 @@
             "worker"
           ],
           "properties": {
+            "dynamicConfig": {
+              "type": "object",
+              "required": [
+                "system.enableRingpopTLS"
+              ],
+              "properties": {
+                "system.enableRingpopTLS": {
+                  "const": [
+                    {
+                      "value": true
+                    }
+                  ]
+                }
+              }
+            },
             "image": {
               "$ref": "#/definitions/image"
             },
             "config": {
               "type": "object",
               "required": [
-                "persistence"
+                "persistence",
+                "tls"
               ],
               "properties": {
-                "tls": false,
+                "tls": {
+                  "type": "object",
+                  "required": [
+                    "refreshInterval",
+                    "expirationChecks"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "refreshInterval": {
+                      "type": "string",
+                      "pattern": "^([1-9]|[1-5][0-9])[sm]$"
+                    },
+                    "expirationChecks": {
+                      "type": "object",
+                      "required": [
+                        "warningWindow",
+                        "checkInterval"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "warningWindow": {
+                          "const": "336h"
+                        },
+                        "checkInterval": {
+                          "type": "string",
+                          "pattern": "^([1-9]|[1-5][0-9])[sm]$"
+                        }
+                      }
+                    }
+                  }
+                },
                 "persistence": {
                   "type": "object",
                   "required": [

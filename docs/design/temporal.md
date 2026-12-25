@@ -74,6 +74,68 @@ Temporal은 [연결 풀](postgres.md#연결-풀)을 거치지 않고 `temporal-p
 - 보관 기간을 바꾸려면 `values.yaml`과 `compose/data.yaml`을 함께 고친 뒤 `temporal operator namespace update -n <이름> --retention <기간>`을 직접 실행함. 줄이면 지난 실행은 다시 볼 수 없음
 - 더할 때도 두 파일을 함께 고침. 목록이 다르면 `tests/temporal.sh`가 실패함
 
+## mTLS
+
+이슈 #33. 인증서의 이름과 발급은 [TLS 인증서](tls.md).
+
+| 구간 | 포트 | 서버가 내는 인증서 | 접속하는 쪽이 내는 인증서 |
+|---|---|---|---|
+| 클라이언트 → frontend | 7233, 7243 | `temporal-frontend-tls` | `bot-dispatcher-tls`, `bot-worker-tls`, `temporal-web-tls`. admin-tools와 네임스페이스 작업은 `temporal-frontend-tls`, Temporal의 worker 서비스는 `temporal-internode-tls` |
+| 서비스 사이의 gRPC | 7234, 7235 | `temporal-internode-tls` | `temporal-internode-tls` |
+| 멤버십 | 6933, 6934, 6935, 6939 | `temporal-internode-tls` | `temporal-internode-tls` |
+
+- 표의 포트는 모두 클라이언트 인증서를 요구함. 인증서가 없거나 다른 CA가 서명했으면 TLS 악수에서 끊음. 값 파일로 끄는 길은 `values.schema.json`이 막음
+- 멤버십 포트는 Temporal의 기본값이 평문. 동적 설정 `system.enableRingpopTLS`로 켬. 시작할 때만 읽고, 켠 파드와 끈 파드는 서로 접속하지 못함. 평문으로 이미 떠 있는 클러스터에 적용할 때는 서버를 모두 멈춘 뒤 띄워야 함
+- 쿠버네티스와 Compose가 같은 설정을 씀. 다른 것은 발급하는 쪽뿐
+
+### 인증서 교체
+
+| | 쿠버네티스 | Compose |
+|---|---|---|
+| 발급 | cert-manager가 만료 30일 전에 | `compose/tls/certs.sh issue <디렉터리>`가 남은 기간 30일 미만인 것을. 서버의 cron이나 systemd 타이머로 하루 한 번 root가 실행 |
+| 서버가 보는 파일 | kubelet이 Secret 볼륨을 갱신. 1분 남짓 | 같은 파일에 덮어써 바로 보임 |
+| 서버 | 5분마다 다시 읽음(`refreshInterval`) | 같음 |
+
+- 새 접속부터 새 인증서를 쓰고 이미 맺은 접속은 끊지 않음. 서버를 다시 시작하지 않음
+- 파일을 바꾸는 도중에 읽어 키와 인증서가 어긋나면 쓰던 것을 그대로 쓰고 다음 간격에 다시 읽음
+- `refreshInterval`이 없으면 서버는 시작할 때 읽은 인증서를 만료될 때까지 씀. 스키마가 빈 값과 `0`을 거부함
+- Web UI는 접속할 때마다 인증서 파일을 확인함(ui 2.61.0 소스 확인)
+- 디스패처와 워커는 접속할 때마다 파일을 읽어야 함. Go의 `tls.Config`에 `Certificates` 대신 `GetClientCertificate`를 씀. 시작할 때 한 번만 읽으면 맺은 접속은 이어지지만 만료 뒤의 재접속이 실패함
+- CA가 바뀔 때는 재시작이 필요함. 서버가 접속하는 쪽으로 쓰는 CA 목록은 시작할 때만 읽음(server 1.33.0 소스 확인). 옛 CA와 새 CA를 함께 믿는 기간을 두는 구성은 없어 그동안 접속이 끊김
+
+### 만료 경보
+
+| 경보 | 조건 | 등급 | 대상 |
+|---|---|---|---|
+| `TemporalCertificateExpiresWithin14Days` | 서버가 읽어 둔 인증서나 CA의 만료까지 14일 미만, 1시간 | 티켓 | 둘 다 |
+| `TemporalCertificateExpired` | 만료된 것이 있음, 1분 | 호출 | 둘 다 |
+| `TemporalCertificateMetricsMissing` | 만료 지표 없음, 15분 | 티켓 | 둘 다 |
+| `CertificateExpiresWithin14Days` | cert-manager가 아는 모든 인증서, 1시간 | 티켓 | 쿠버네티스 |
+
+- 앞의 셋은 서버의 지표 `certificates_expiring`, `certificates_expired`를 봄. 발급은 됐는데 서버가 읽지 못한 경우도 걸림. 규칙은 `alerts/temporal-tls.yaml`
+- 클라이언트 인증서는 서버의 지표에 없음. 쿠버네티스는 네 번째 규칙이 봄. Compose는 `certs.sh issue`가 서버 인증서와 함께 발급하므로 그 실행이 멈추면 앞의 셋이 울림
+- cert-manager는 네임스페이스 `cert-manager`에 같은 이름으로 설치한 것을 읽음(`charts/cert-manager-values.yaml`)
+
+### 교체 측정
+
+`tests/temporal-mtls.sh`로 잼(2026-12-25). 1초마다 진행하는 워크플로 넷과 1초마다 새로 시작하는 워크플로를 돌리는 채로 internode, frontend, 클라이언트 인증서를 모두 바꿈.
+
+| 환경 | 잰 시간 | 가장 긴 공백 | 새 워크플로의 완료 사이 | 실패 | 서버 재시작 |
+|---|---|---|---|---|---|
+| kind, 서버 파드 12개, 첫 교체 | 64초 | 1.2초 | 1.2초 | 0 | 0 |
+| 같음, 두 번째 교체 | 69초 | 1.2초 | 1.4초 | 0 | 0 |
+| Compose, 서버 1개 | 24초 | 1.0초 | 1.1초 | 0 | 0 |
+
+- 다시 읽는 간격은 시험에서만 3초. 새 인증서를 읽기까지의 시간만 달라지고 읽은 뒤의 동작은 같음
+- 교체 뒤 history와 matching 파드를 하나씩 지워도 새 파드가 새 인증서로 들어오고 워크플로가 이어짐
+- kind의 Postgres는 CNPG가 아니라 파드 하나. 서버의 레플리카와 mTLS 설정은 사내 값 그대로
+
+### 남는 위험
+
+- 역할을 아직 나누지 않음. 같은 CA가 서명한 클라이언트 인증서면 frontend의 모든 API를 부를 수 있음. 주체별 허용은 #34
+- internode 포트도 CA만 봄. 봇의 인증서로도 TLS 악수는 통과함. 쿠버네티스는 NetworkPolicy가 Temporal 파드 밖의 접속을 막고, Compose는 `app`과 `monitor` 네트워크의 컨테이너가 닿을 수 있음
+- Codec Server는 frontend에 접속하지 않아 인증서를 만들지 않음([bot-runtime의 구현](https://github.com/bot-loop/bot-runtime/blob/main/cmd/codec-server/main.go) 확인). 접속이 생기면 `tls.certificates`에 더함
+
 ## Web UI
 
 사내 SSO를 아직 붙이지 않아 바깥에서 들어오는 길을 모두 닫음.

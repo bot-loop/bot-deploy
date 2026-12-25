@@ -184,6 +184,15 @@ tests/temporal.sh compose    # 단일 서버의 네임스페이스와 워크플�
 tests/temporal.sh kind       # 워커 노드를 하나씩 비우며 공백 측정, 두 번째 축출 거부
 ```
 
+Temporal의 접속 거부와 인증서 교체도 같은 도구로 확인한다.
+
+```sh
+tests/temporal-mtls.sh           # 아래 셋 전부
+tests/temporal-mtls.sh render    # 인증서 검증, 다시 읽는 간격, 만료 경보를 Helm과 Compose에서 대조
+tests/temporal-mtls.sh compose   # 인증서 없는 접속과 다른 CA 거부, certs.sh로 교체하는 동안의 공백 측정
+tests/temporal-mtls.sh kind      # 서버 파드 12개에서 cert-manager로 두 번 교체하는 동안의 공백 측정
+```
+
 ## 값 파일
 
 로컬은 `-f values-local.yaml` 하나를 준다. 사내는 자리표시자(`.invalid`)를 채운 파일을 함께 준다. 자리표시자가 남으면 렌더링이 실패한다.

@@ -47,7 +47,7 @@ services:
   # Authorizer가 없는 서버 이미지. #34가 끝나기 전에는 사내에 배포하지 않음(ADR-0005)
   temporal:
     <<: *common
-    labels: {bot-platform.config: "fe446d0708c9"}
+    labels: {bot-platform.config: "343c4aadd381"}
     image: docker.io/temporalio/server:1.33.0@sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518
     environment:
       POD_IP: ""
@@ -83,6 +83,8 @@ services:
     networks:
       data: {}
       app: {aliases: [bot-platform-temporal-frontend]}
+      # Prometheus가 9090을 읽음
+      monitor: {}
     healthcheck:
       test: [CMD, nc, -z, 127.0.0.1, "7233"]
       interval: 10s
@@ -313,6 +315,10 @@ configs:
             listenAddress: 0.0.0.0:9090
             timerType: histogram
         tls:
+            expirationChecks:
+              checkInterval: 10m
+              warningWindow: 336h
+            refreshInterval: 5m
             frontend:
               client:
                 rootCaFiles:
@@ -389,7 +395,8 @@ configs:
 
   temporal-dynamic-config:
     content: |
-      {}
+      system.enableRingpopTLS:
+      - value: true
 
 secrets:
   temporal-internode-tls-crt:

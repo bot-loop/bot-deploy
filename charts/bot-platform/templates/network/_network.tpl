@@ -55,6 +55,7 @@ paths:
   {{- end }}
   - {from: cnpg-operator, to: barman-plugin, ports: [9090]}
   - {from: prometheus, to: alertmanager, ports: [9093]}
+  - {from: prometheus, to: temporal, ports: [9090]}
   - {from: temporal, to: temporal-pg, ports: [5432]}
   - {from: temporal, to: temporal-frontend, ports: [7233, 7243]}
   - {from: temporal, to: temporal, ports: [6933, 6934, 6935, 6939, 7234, 7235, 7239]}

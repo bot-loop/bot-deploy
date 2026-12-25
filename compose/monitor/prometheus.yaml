@@ -13,6 +13,8 @@ scrape_configs:
       - {targets: ["ontology-pg-exporter:9187"], labels: {cluster: ontology-pg, instance: ontology-pg}}
       - {targets: ["temporal-pg-exporter:9187"], labels: {cluster: temporal-pg, instance: temporal-pg}}
       - {targets: ["langfuse-pg-exporter:9187"], labels: {cluster: langfuse-pg, instance: langfuse-pg}}
+  - job_name: temporal
+    static_configs: [{targets: ["temporal:9090"], labels: {instance: temporal}}]
   - job_name: node
     # 지표 파일에 적힌 cluster와 instance를 그대로 씀
     honor_labels: true
