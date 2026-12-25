@@ -416,6 +416,31 @@ jobs:
       - run: shellcheck --shell=sh charts/bot-platform/templates/ingress/_edge-proxy.sh.tpl
       - run: tests/ingress.sh
 
+  temporal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.1
+      - name: 의존성 받기
+        run: |
+          helm repo add temporal https://go.temporal.io/helm-charts
+          helm repo add langfuse https://langfuse.github.io/langfuse-k8s
+          helm repo add opensearch https://opensearch-project.github.io/helm-charts
+          helm dependency build charts/bot-platform
+      - name: kind와 crane 설치
+        run: |
+          GOBIN=/usr/local/bin go install sigs.k8s.io/kind@v0.33.0
+          GOBIN=/usr/local/bin go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
+      - run: shellcheck -x tests/temporal.sh
+      - run: go vet ./tests/fixtures/temporal/...
+      - run: tests/temporal.sh
+
   temporal-persistence:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
