@@ -1,6 +1,7 @@
 // flow는 tests/temporal.sh가 Temporal의 진행을 재는 워커 겸 클라이언트다.
 // 쉬지 않는 워크플로 넷과 1초마다 새로 시작하는 짧은 워크플로를 돌리고
-// 표준 출력에 <시각 ms> <흐름> ok|fail <설명>을 한 줄씩 남긴다.
+// 표준 출력에 <시각 ms> <흐름> start|ok|retry|fail <설명>을 한 줄씩 남긴다.
+// runs의 ok는 설명에 첫 시작 요청부터 완료까지 걸린 ms를 적는다.
 package main
 
 import (
@@ -14,10 +15,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
 
+	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/log"
@@ -97,16 +100,31 @@ func run(ctx context.Context, address, serverName, tlsDir, namespace string) err
 			runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 			defer cancel()
 			begin := time.Now()
-			handle, err := c.ExecuteWorkflow(runCtx, client.StartWorkflowOptions{TaskQueue: queue}, short)
-			if err == nil {
-				err = handle.Get(runCtx, nil)
-			}
-			if err != nil {
+			record(runs, "start", "")
+			if err := startAndWait(runCtx, c, fmt.Sprintf("short-%d", begin.UnixNano())); err != nil {
 				record(runs, "fail", err.Error())
 				return
 			}
-			record(runs, "ok", time.Since(begin).Round(time.Millisecond).String())
+			record(runs, "ok", strconv.FormatInt(time.Since(begin).Milliseconds(), 10))
 		})
+	}
+}
+
+// startAndWait는 시작 요청이 실패하면 같은 ID로 다시 보낸다. 앞 요청이 이미 시작했으면 그 실행을 이어 기다린다.
+func startAndWait(ctx context.Context, c client.Client, id string) error {
+	options := client.StartWorkflowOptions{
+		ID: id, TaskQueue: queue, WorkflowIDReusePolicy: enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE,
+	}
+	for {
+		handle, err := c.ExecuteWorkflow(ctx, options, short)
+		if err == nil {
+			return handle.Get(ctx, nil)
+		}
+		if ctx.Err() != nil {
+			return err
+		}
+		record(runs, "retry", err.Error())
+		time.Sleep(time.Second)
 	}
 }
 

@@ -380,7 +380,7 @@ compose_runs_workflows() {
   docker run --rm --name "$project-flow" --network "${project}_app" -v "$tmp/client:/client:ro" --entrypoint /client/flow "$image" \
     -address bot-platform-temporal-frontend:7233 -server-name temporal-frontend -tls /client -namespace bot-runtime -for 15s \
     >"$tmp/compose-flow" 2>"$tmp/compose-flow.err" || { tail -n 20 "$tmp/compose-flow.err"; return 1; }
-  awk '$3 != "ok" {bad = 1; print} {n[$2]++} END {for (s in n) if (n[s] >= 5) k++; if (k != 5) {print "진행한 흐름 " k + 0 "개"; bad = 1}; exit bad}' \
+  awk '$3 == "start" {next} $3 != "ok" {bad = 1; print} {n[$2]++} END {for (s in n) if (n[s] >= 5) k++; if (k != 5) {print "진행한 흐름 " k + 0 "개"; bad = 1}; exit bad}' \
     "$tmp/compose-flow"
 }
 compose_tests() {
@@ -548,33 +548,39 @@ flows_ok_after() {
     awk -v t="$1" -v n="$2" '$3 == "ok" && $1 > t {c[$2]++} END {for (s in c) if (c[s] >= n) k++; exit k != 5}' "$tmp/flow.log"
 }
 kind_flows_start() {
-  k exec client -- sh -c '/tmp/flow -address "$TEMPORAL_ADDRESS" -server-name "$TEMPORAL_TLS_SERVER_NAME" -tls /tls \
-    -namespace bot-runtime >/tmp/flow.log 2>/tmp/flow.err &'
+  k exec client -- sh -c '{ /tmp/flow -address "$TEMPORAL_ADDRESS" -server-name "$TEMPORAL_TLS_SERVER_NAME" -tls /tls \
+    -namespace bot-runtime >/tmp/flow.log 2>/tmp/flow.err; echo $? >/tmp/flow.rc; } >/dev/null 2>&1 &'
   wait_until 120 "흐름마다 20건" flows_ok_after 0 20 || { k exec client -- tail -n 20 /tmp/flow.err; return 1; }
 }
 
-# measure <이름> <비우기 시작 ms> <비우기 끝 ms>: 흐름마다 가장 긴 공백. 한도를 넘거나 실패한 실행이 있으면 1
+# measure <이름> <비우기 시작 ms> <비우기 끝 ms>: 흐름마다 가장 긴 공백과 새 워크플로의 가장 긴 지연.
+# 한도를 넘거나 실패한 실행이 있으면 1. 시작 요청의 재시도는 세어서 보여 줌
 measure() {
   python3 - "$gap_limit_ms" "$@" "$tmp/flow.log" <<'PY'
 import collections
 import sys
 
 limit, name, start, end = int(sys.argv[1]), sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
-flows, failures = collections.defaultdict(list), []
+flows, failures, retries, delays = collections.defaultdict(list), [], 0, [0]
 with open(sys.argv[5], encoding="utf-8") as f:
     for line in f:
         at, flow, result, detail = line.rstrip("\n").split(" ", 3)
         if result == "ok":
             flows[flow].append(int(at))
-        else:
+            if flow == "runs" and int(at) > start:
+                delays.append(int(detail))
+        elif result == "retry":
+            retries += int(at) > start
+        elif result == "fail":
             failures.append(line)
 gaps = {flow: max(b - a for a, b in zip(sorted(times), sorted(times)[1:]) if b > start) for flow, times in flows.items()}
 steady = [g for flow, g in gaps.items() if flow != "runs"]
 print(f"측정 {name}: 비우는 데 {(end - start) / 1000:.1f}초")
 print(f"  쉬지 않는 워크플로의 가장 긴 공백 {', '.join(f'{g / 1000:.1f}' for g in sorted(steady))}초")
-print(f"  새 워크플로의 완료 사이 가장 긴 공백 {gaps['runs'] / 1000:.1f}초, 완료 {sum(at > start for at in flows['runs'])}건, 실패 {len(failures)}건")
+print(f"  새 워크플로의 완료 사이 가장 긴 공백 {gaps['runs'] / 1000:.1f}초, 완료 {len(delays) - 1}건, 실패 {len(failures)}건")
+print(f"  첫 시작 요청부터 완료까지 가장 긴 시간 {max(delays) / 1000:.1f}초, 다시 보낸 시작 요청 {retries}번")
 print("".join(failures[:5]), end="")
-sys.exit(1 if failures or max(gaps.values()) > limit else 0)
+sys.exit(1 if failures or max(*gaps.values(), *delays) > limit else 0)
 PY
 }
 # drain_node <이름> <노드>: 비운 채로 진행을 확인하고 노드를 되돌림
@@ -620,6 +626,19 @@ kind_budget_blocks_second_eviction() {
     k rollout status "deployment/bot-platform-temporal-$service" --timeout=180s || return 1
   done
 }
+# 측정할 때 아직 끝나지 않았던 실행까지 대조함
+kind_every_run_finished() {
+  k exec client -- sh -c 'kill -TERM "$(pidof flow)"' && wait_until 360 "시작한 실행의 완료" k exec client -- test -s /tmp/flow.rc || return 1
+  fetch_flow && awk -v limit="$gap_limit_ms" '$2 == "runs" {n[$3]++} $2 == "runs" && $3 == "ok" && $4 > max {max = $4}
+    END {
+      printf "새 워크플로 시작 %d건, 완료 %d건, 가장 오래 걸린 것 %.1f초\n", n["start"], n["ok"], max / 1000
+      exit !(n["start"] > 0 && n["start"] == n["ok"] && !n["fail"] && max <= limit)
+    }' "$tmp/flow.log" >"$tmp/finished"
+  local rc=$?
+  cat "$tmp/finished"
+  cat "$tmp/finished" >>"$tmp/measured"
+  [ "$(k exec client -- cat /tmp/flow.rc)" = 0 ] && return "$rc"
+}
 kind_postgres_had_room() {
   local limit
   limit=$(pg_admin 'SHOW max_connections') || return 1
@@ -639,7 +658,7 @@ diagnose() {
 kind_tests() {
   scenario kind_starts kind_shards_are_512 kind_namespaces_exist kind_web_is_unreachable kind_services_are_on_three_nodes \
     kind_flows_start kind_flows_survive_draining_standby_node kind_flows_survive_draining_primary_node \
-    kind_budget_blocks_second_eviction kind_postgres_had_room || diagnose
+    kind_budget_blocks_second_eviction kind_every_run_finished kind_postgres_had_room || diagnose
   [ ! -s "$tmp/measured" ] || cat "$tmp/measured"
 }
 
