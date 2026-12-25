@@ -37,13 +37,15 @@ clusters:
       - {name: claim_object, per: run, rows: 1, dataBytes: 190, indexBytes: 133, keepDays: 37, basis: 측정}
   - name: ontology
     databases: [ontology]
-    walRatio: 3.2
+    walRatio: 4.4
     tables:
       - {name: obj_bot_run, per: run, rows: 1, dataBytes: 392, indexBytes: 109, keepDays: 427, basis: 측정}
       - {name: obj_bot_run_history, per: run, rows: 1, dataBytes: 748, indexBytes: 104, keepDays: 427, basis: 측정}
       - {name: bot_run_span, per: run, rows: 3, dataBytes: 253, indexBytes: 112, basis: 측정}
       - {name: link_run_of, per: run, rows: 1, dataBytes: 136, indexBytes: 112, basis: 측정}
-      - {name: obj_endpoint_history, per: endpointHour, rows: 1, dataBytes: 1360, indexBytes: 101, keepDays: 427, basis: 측정}
+      # 수집기가 한 시간에 두 번 고치고, 그때마다 시간별 값 336개가 든 이전 행 전체가 남음
+      - {name: obj_endpoint_history, per: endpointHour, rows: 2, dataBytes: 8356, indexBytes: 125, keepDays: 427, basis: 측정}
+      - {name: endpoint_window, per: endpointHour, rows: 1, dataBytes: 118, indexBytes: 125, keepDays: 14, basis: 측정}
       - {name: obj_proposal, per: proposal, rows: 1, dataBytes: 1887, indexBytes: 96, basis: 측정}
       - {name: obj_proposal_history, per: proposal, rows: 2, dataBytes: 2050, indexBytes: 102, keepDays: 427, basis: 측정}
       - {name: proposal_event, per: proposal, rows: 3, dataBytes: 175, indexBytes: 144, basis: 측정}

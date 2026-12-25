@@ -120,12 +120,12 @@ Postgres 클러스터마다 키는 `instances`, `storageSize`, `walStorageSize`,
 | 이름 | company 인스턴스 | company 데이터 / WAL | company 자원 | local |
 |---|---|---|---|---|
 | `runtime` | 3 | `120Gi` / `20Gi` | 요청과 상한 모두 CPU `"2"`, 메모리 `4Gi` | 넷 모두 1인스턴스, `2Gi` / `1Gi`, 요청 `100m`·`512Mi`, 상한 `"1"`·`512Mi` |
-| `ontology` | 3 | `450Gi` / `20Gi` | 같음 | 같음 |
+| `ontology` | 3 | `1200Gi` / `20Gi` | 같음 | 같음 |
 | `temporal` | 3 | `600Gi` / `50Gi` | 같음 | 같음 |
 | `langfuse` | 3 | `50Gi` / `10Gi` | 같음 | 같음 |
 
 - 사내는 요청과 상한을 같게 둠. CNPG 문서가 Postgres에 Guaranteed QoS를 권함
-- 데이터 크기와 자원은 `infra-sizing.md` 3단계의 인스턴스당 볼륨과 최소 사양. WAL 크기는 추정(하루 WAL 약 20GB의 하루치 이상)
+- 데이터 크기와 자원은 `infra-sizing.md` 3단계의 인스턴스당 볼륨과 최소 사양. WAL 크기는 추정(클러스터별 하루 WAL의 하루치 이상. 가장 많은 `temporal`이 37GB)
 
 ### 하위 차트 키
 

@@ -37,9 +37,11 @@ for db in runtime ontology; do
   for file in /tmp/work/$db/*.sql; do
     psql -XqAt -v ON_ERROR_STOP=1 -1 -U "$db" -d "$db" -f "$file" >/dev/null
   done
-  start=$(psql -XAt -U postgres -c "SELECT pg_current_wal_insert_lsn()")
-  psql -XqAt -U "$db" -d "$db" -f "/tmp/work/pg-capacity/sample/$db.sql" >/dev/null
-  psql -XAt -U postgres -c "SELECT '$db WAL', pg_wal_lsn_diff(pg_current_wal_insert_lsn(), '$start')"
+  for sample in /tmp/work/pg-capacity/sample/"$db"*.sql; do
+    start=$(psql -XAt -U postgres -c "SELECT pg_current_wal_insert_lsn()")
+    psql -XqAt -U "$db" -d "$db" -f "$sample" >/dev/null
+    psql -XAt -U postgres -c "SELECT '$(basename "$sample") WAL', pg_wal_lsn_diff(pg_current_wal_insert_lsn(), '$start')"
+  done
   psql -XqAt -U "$db" -d "$db" -f /tmp/work/pg-capacity/sizes.sql >"/tmp/work/$db.csv"
 done
 postgres --version

@@ -17,7 +17,7 @@ postgres:
           memory: 4Gi
     ontology:
       instances: 3
-      storageSize: 450Gi
+      storageSize: 1200Gi
       walStorageSize: 20Gi
       resources:
         requests:

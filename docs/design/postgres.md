@@ -187,8 +187,8 @@
 | 데이터센터 | 5분 / 4시간. [원격지 replica cluster](#원격지-replica-cluster)가 있어야 함. 사내 리허설 전 | 5분 / 복구 리허설 값 | 같음 |
 | 잘못된 쓰기 | 직전 시각 / 2시간 | 직전 시각 / 2시간 | 같음 |
 
-- RPO 5분의 근거: 아카이브 간격 60초 + 전송 시간이고, 아카이브 나이 5분에 호출 경보가 울린다. 원격지 회선이 WAL 생성량을 따라가야 한다. 3단계 추정 WAL은 하루 약 20GB(평균 초당 2Mbit)다
-- RTO 2시간의 근거: 330GB를 초당 200MB로 복구하면 약 28분이고 WAL 재생과 확인을 더한다(추정). 저장소가 초당 50MB면 복사만 약 1시간 50분이라 달성하지 못한다. 복구 속도를 리허설에서 잰다
+- RPO 5분의 근거: 아카이브 간격 60초 + 전송 시간이고, 아카이브 나이 5분에 호출 경보가 울린다. 원격지 회선이 WAL 생성량을 따라가야 한다. 3단계 추정 WAL은 하루 약 44GB(평균 초당 4Mbit)다
+- RTO 2시간의 근거: 1년 뒤 네 클러스터를 합친 647GB를 차례로 초당 200MB로 복구하면 약 54분이고 WAL 재생과 확인을 더한다(추정). 저장소가 초당 50MB면 복사만 약 3시간 40분이라 달성하지 못한다. 복구 속도를 리허설에서 잰다
 - B는 이 표의 A 열을 운영 팀과 합의한다
 
 ## 연결 풀
@@ -382,7 +382,7 @@ Compose에서 다른 점
 
 - 규모별 부하 가정은 `docs/design/infra-sizing.md`, 표별 행 크기와 첫해 산정표는 [Postgres 첫해 용량](../measurements/postgres-capacity.md)에 있다
 - 볼륨은 산정값의 3배로 잡고 WAL 볼륨을 나눈다. `values-company.yaml`의 볼륨이 이보다 작으면 `go test ./tools/pg-capacity/...`가 실패한다
-- 3단계 인스턴스당 볼륨: `temporal-pg` 600GB, `ontology-pg` 450GB, `runtime-pg` 120GB, `langfuse-pg` 50GB. 2단계는 합쳐서 100GB로 시작한다
+- 3단계 인스턴스당 볼륨: `temporal-pg` 600GB, `ontology-pg` 1,200GB, `runtime-pg` 120GB, `langfuse-pg` 50GB. 2단계는 합쳐서 200GB로 시작한다
 - 복제 슬롯이 WAL을 무한히 붙잡지 않게 `max_slot_wal_keep_size`를 WAL 볼륨의 절반으로 둔다
 
 ## 사내 공용 PG 요구 조건

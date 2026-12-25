@@ -1,4 +1,4 @@
--- ontology DB에 봇 실행 20,000건과 제안 20,000건, Endpoint 갱신 20,000건어치의 합성 행을 넣음. 부르는 쪽: sample/measure.sh
+-- ontology DB에 봇 실행 20,000건과 제안 20,000건어치의 합성 행을 넣음. 부르는 쪽: sample/measure.sh
 -- 이력과 액션 기록의 연쇄는 마이그레이션의 트리거가 만듦. ID마다 권고 잠금을 쥐는 표가 있어 1,000건씩 커밋하고,
 -- 갱신으로 죽은 행이 쌓이지 않게 그때마다 VACUUM함(autovacuum이 도는 상태)
 \set ON_ERROR_STOP on
@@ -70,18 +70,6 @@ BEGIN
     COMMIT;
 END $$;
 SELECT format('CALL load_runs(%s)', first), 'VACUUM obj_bot_run, obj_proposal' FROM generate_series(1, 19001, 1000) first \gexec
-
--- Endpoint 200개의 파생 속성을 시간마다 고침. 24시간 배열이 이력에 통째로 남음
-INSERT INTO obj_endpoint (id, source_system, source_version, observed_at, markings, method, route, service)
-SELECT 'endpoint:service-' || n % 20 || ':GET:/api/v1/resource/' || n, 'ops-board', '1', now(), '{internal}', 'GET',
-       '/api/v1/resource/' || n, 'service:service-' || n % 20
-  FROM generate_series(1, 200) n;
-CREATE PROCEDURE load_hour(hour integer) LANGUAGE sql AS $$
-    UPDATE obj_endpoint SET error_rate = random(), req_per_h = 1000 * random(), slow_hours_14d = hour,
-        p50_ms_by_hour = (SELECT jsonb_agg(round((random() * 100 + hour * 0)::numeric, 2)) FROM generate_series(1, 24)),
-        p99_ms_by_hour = (SELECT jsonb_agg(round((random() * 1000 + hour * 0)::numeric, 2)) FROM generate_series(1, 24))
-$$;
-SELECT format('CALL load_hour(%s)', hour), 'VACUUM obj_endpoint' FROM generate_series(1, 100) hour \gexec
 -- 공용 카탈로그는 DB 소유자가 정리할 수 없다는 경고를 숨김
 SET client_min_messages = 'error';
 VACUUM ANALYZE;
