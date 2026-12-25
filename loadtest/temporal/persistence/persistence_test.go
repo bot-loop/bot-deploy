@@ -14,8 +14,10 @@ import (
 	"strings"
 	"testing"
 
+	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/testsuite"
+	"google.golang.org/grpc"
 )
 
 func TestTargetIsThreeTimesPeak(t *testing.T) {
@@ -224,6 +226,60 @@ func TestParsePools(t *testing.T) {
 	}
 }
 
+// clusterInfo는 DB에 기록된 shard 수만 답하는 서버다.
+type clusterInfo struct {
+	workflowservice.WorkflowServiceClient
+	shards int32
+}
+
+func (c clusterInfo) GetClusterInfo(context.Context, *workflowservice.GetClusterInfoRequest, ...grpc.CallOption) (*workflowservice.GetClusterInfoResponse, error) {
+	return &workflowservice.GetClusterInfoResponse{HistoryShardCount: c.shards}, nil
+}
+
+func TestHistoryShardsRejectsOtherDatabase(t *testing.T) {
+	db := clusterInfo{shards: 512}
+	for _, want := range []int{0, 512} {
+		if got, err := historyShards(t.Context(), db, want); err != nil || got != 512 {
+			t.Errorf("%d: %d, %v", want, got, err)
+		}
+	}
+	if _, err := historyShards(t.Context(), db, 1024); err == nil || !strings.Contains(err.Error(), "DB의 history shard 수가 512") {
+		t.Errorf("1024: %v", err)
+	}
+}
+
+func TestShardWaits(t *testing.T) {
+	read := func(high, low, other string) map[string]histogram {
+		line := func(metric, labels, counts string) (out string) {
+			for i, n := range strings.Fields(counts) {
+				out += fmt.Sprintf("%s_bucket{%s,le=\"%s\"} %s\n", metric, labels, []string{"0.005", "0.01", "+Inf"}[i], n)
+			}
+			return out
+		}
+		got, err := parse(strings.NewReader(metrics("1 1 1 1", "1 1 1 1") + "# TYPE semaphore_latency histogram\n" +
+			line("semaphore_latency", `operation="ShardInfo",priority="1"`, high) +
+			line("semaphore_latency", `operation="ShardInfo",priority="2"`, low) +
+			"# TYPE lock_latency histogram\n" + line("lock_latency", `operation="Other"`, other)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.shardWaits
+	}
+	before, after := read("0 9 9", "0 0 0", "0 0 0"), read("90 99 99", "0 10 10", "0 0 50")
+	got, err := shardWaits(before, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 측정 전의 9건과 shard가 아닌 잠금은 빠지고 우선순위 둘은 합침
+	if len(got) != 1 || got[0].Metric != "semaphore_latency" || got[0].Count != 100 ||
+		math.Abs(got[0].P50-50.0/18) > 0.01 || math.Abs(got[0].P95-7.5) > 0.01 || math.Abs(got[0].P99-9.5) > 0.01 {
+		t.Fatalf("%+v", got)
+	}
+	if _, err := shardWaits(after, before); err == nil {
+		t.Fatal("줄어든 지표를 받아들임")
+	}
+}
+
 func TestParseRejectsMilliseconds(t *testing.T) {
 	text := strings.NewReplacer(`"0.01"`, `"10"`, `"0.1"`, `"100"`, `"0.2"`, `"200"`).Replace(metrics("1 1 1 1", "1 1 1 1"))
 	if _, err := parse(strings.NewReader(text)); err == nil || !strings.Contains(err.Error(), "100ms 경계가 없음") {
@@ -266,9 +322,18 @@ func TestReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	err = run(t.Context(), []string{"report", "-measurement", measurementFile, "-cpu", cpuFile, "-cpus", "2", "-hold", "맥에서 실행"}, &out)
+	err = run(t.Context(), []string{"report", "-measurement", measurementFile, "-cpu", cpuFile, "-cpus", "2", "-hold", "맥에서 실행",
+		"-summary", filepath.Join(dir, "summary.json")}, &out)
 	if err != nil {
 		t.Fatal(err)
+	}
+	b, err = os.ReadFile(filepath.Join(dir, "summary.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got summary
+	if err := json.Unmarshal(b, &got); err != nil || !got.Held || len(got.Reasons) != 2 || math.Abs(got.CPU-0.25) > 0.001 {
+		t.Errorf("%s: %v", b, err)
 	}
 	for _, want := range []string{"판정: 판정 보류\n", "- 맥에서 실행\n", "못 미침", "| 25.0%(상한 2코어) |", "| 기록 | UpdateWorkflowExecution | 400000 | 4.0 | 20.0 |",
 		"| 구간 끝에 다 찬 연결 풀 | history의 main 10/10 | |\n\n"} {

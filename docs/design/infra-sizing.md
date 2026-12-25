@@ -120,7 +120,7 @@ Langfuse v4 유휴 측정값(맥 한 대, `docker stats`, 2026-12-22)
 | 온톨로지 Endpoint 이력(Endpoint 하나에 한 시간 17KB) | 봇 실행 수와 무관 | 2.4GB/월(200개) | 24GB/월(2,000개) | 13개월 |
 | 감사 로그(액션 기록 + pgAudit) | 0.01GB 미만 | 0.3GB/월 | 6.6GB/월 | DB 13개월, WORM 5년 |
 
-- 3단계 인스턴스당 볼륨: temporal-pg 600GB, ontology-pg 1,200GB, runtime-pg 120GB, langfuse-pg 50GB, ClickHouse 800GB, OpenSearch 100GB. 합계 2,870GB가 세 벌이라 약 8.6TB. 최소 사양은 워커 한 대가 빠져도 담기게 NVMe를 4TB로 둔다. Postgres 볼륨은 [표별 산정](../measurements/postgres-capacity.md)의 3배
+- 3단계 인스턴스당 볼륨: temporal-pg 600GB, ontology-pg 1,200GB, runtime-pg 120GB, langfuse-pg 50GB, ClickHouse 800GB, OpenSearch 100GB. 합계 2,870GB가 세 벌이라 약 8.6TB. 매주 [복구 리허설](postgres.md#복구-리허설)이 도는 동안 가장 큰 ontology-pg 하나만큼 1.2TB가 더 필요하다. 최소 사양은 워커 한 대가 빠져도 담기게 NVMe를 4TB로 둔다. Postgres 볼륨은 [표별 산정](../measurements/postgres-capacity.md)의 3배
 - 디스크 종류: Postgres WAL과 etcd는 SSD 이상이어야 한다. HDD와 네트워크 파일 시스템에는 두지 않는다
 - IOPS: 3단계 액션은 평균 초당 21건, 피크 10배면 초당 약 210건이다. 액션 하나에 DB 커밋 5번을 가정하면 초당 약 1,000 커밋이라 temporal-pg 볼륨에 3,000 IOPS와 fsync p99 10ms 아래를 요구한다(추정). 2단계는 500 IOPS면 된다(추정). etcd는 순차 50 IOPS 이상, 부하가 크면 500 IOPS(공식)
 

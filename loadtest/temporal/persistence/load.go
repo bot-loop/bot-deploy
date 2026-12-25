@@ -41,6 +41,7 @@ type loadConfig struct {
 	address, serverName, tlsDir, metricsURL string
 	actions                                 float64
 	warmup, window                          time.Duration
+	shards                                  int
 }
 
 func (c loadConfig) validate() error {
@@ -95,6 +96,10 @@ func measure(ctx context.Context, cfg loadConfig) (measurement, error) {
 		return m, err
 	}
 	defer c.Close()
+	shards, err := historyShards(ctx, c.WorkflowService(), cfg.shards)
+	if err != nil {
+		return m, err
+	}
 	if err := registerNamespace(ctx, c); err != nil {
 		return m, err
 	}
@@ -174,6 +179,10 @@ func measure(ctx context.Context, cfg loadConfig) (measurement, error) {
 		Started:        started.Load(),
 		StartFailures:  failures.Load(),
 		Pools:          after.pools,
+		HistoryShards:  shards,
+	}
+	if m.ShardWaits, err = shardWaits(before.shardWaits, after.shardWaits); err != nil {
+		return m, err
 	}
 	if m.Latencies, err = latencies(before.latency, after.latency); err != nil {
 		return m, err
@@ -196,6 +205,20 @@ func loadTLS(dir, serverName string) (*tls.Config, error) {
 		return nil, errors.New("ca.crt에 인증서가 없음")
 	}
 	return &tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: pool, ServerName: serverName}, nil
+}
+
+// historyShards는 DB에 기록된 shard 수를 돌려주고 want와 다르면 오류를 낸다.
+// 서버는 설정이 DB와 달라도 경고만 남기고 DB의 값으로 떠서 다른 shard 수를 잰 결과가 됨.
+func historyShards(ctx context.Context, service workflowservice.WorkflowServiceClient, want int) (int32, error) {
+	info, err := service.GetClusterInfo(ctx, &workflowservice.GetClusterInfoRequest{})
+	if err != nil {
+		return 0, fmt.Errorf("shard 수 조회: %w", err)
+	}
+	got := info.GetHistoryShardCount()
+	if want != 0 && int(got) != want {
+		return 0, fmt.Errorf("DB의 history shard 수가 %d. %d와 다른 DB라 부하를 걸지 않음", got, want)
+	}
+	return got, nil
 }
 
 // registerNamespace는 네임스페이스를 만들고 서버의 캐시에 나타날 때까지 기다린다.
