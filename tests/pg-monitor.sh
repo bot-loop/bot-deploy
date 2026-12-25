@@ -65,13 +65,15 @@ run() {
 # ---------------------------------------------------------------- static
 
 rules_pass_their_tests() {
-  prom_tool promtool check rules --lint=all --lint-fatal alerts/postgres.yaml &&
-    prom_tool promtool test rules alerts/tests/postgres_test.yaml
+  prom_tool promtool check rules --lint=all --lint-fatal alerts/postgres.yaml alerts/capacity.yaml &&
+    prom_tool promtool test rules alerts/tests/postgres_test.yaml alerts/tests/capacity_test.yaml
 }
 
 # 경보마다 울리는 경우와 울리지 않는 경우가 하나 이상
-every_alert_has_both_cases() {
-  yq -o=json . alerts/postgres.yaml >"$tmp/rules.json" && yq -o=json . alerts/tests/postgres_test.yaml >"$tmp/tests.json" &&
+every_alert_has_both_cases() { both_cases postgres && both_cases capacity; }
+# both_cases <규칙 파일 이름>
+both_cases() {
+  yq -o=json . "alerts/$1.yaml" >"$tmp/rules.json" && yq -o=json . "alerts/tests/$1_test.yaml" >"$tmp/tests.json" &&
     PYTHONUTF8=1 python3 - "$tmp/rules.json" "$tmp/tests.json" <<'PY'
 import json
 import sys
@@ -101,6 +103,7 @@ helm_reads_the_same_rules_and_routes() {
   render_helm || return 1
   # yq가 끝에 줄바꿈을 하나 더 붙임
   diff <(cat alerts/postgres.yaml; echo) <(config_map bot-platform-postgres-alerts postgres.yaml) &&
+    diff <(cat alerts/capacity.yaml; echo) <(config_map bot-platform-postgres-alerts capacity.yaml) &&
     diff <(cat alerts/alertmanager.yaml; echo) <(config_map alertmanager alertmanager.yaml) &&
     diff <(cat charts/bot-platform/templates/pg-monitor/_alertmanager.sh.tpl; echo) <(config_map alertmanager alertmanager.sh)
 }
@@ -140,7 +143,7 @@ pages_repeat_sooner_than_tickets() {
 dashboard_reads_recorded_names() {
   config_map bot-platform-postgres-dashboard postgres.json >"$tmp/dashboard.json"
   yq -p=json '.panels[].targets[].expr' "$tmp/dashboard.json" | grep -oE 'pg:[a-z_:]+' | sort -u >"$tmp/shown"
-  yq '.groups[].rules[].record // ""' alerts/postgres.yaml | grep . | sort -u >"$tmp/recorded"
+  yq -N '.groups[].rules[].record // ""' alerts/postgres.yaml alerts/capacity.yaml | grep . | sort -u >"$tmp/recorded"
   [ -s "$tmp/shown" ] || { echo "대시보드에 식이 없음"; return 1; }
   [ -z "$(comm -23 "$tmp/shown" "$tmp/recorded")" ] ||
     { echo "기록 규칙에 없는 이름:"; comm -23 "$tmp/shown" "$tmp/recorded"; return 1; }
@@ -197,7 +200,7 @@ starts_without_other_postgres() {
 rule_metrics_are_exported() {
   local name names missing=
   until_ok 180 has 'bot_platform_pg_last_backup_timestamp_seconds > 0' || return 1
-  names=$(grep -oE '\b(bot_platform_pg|pg|node_filesystem)_[a-z_]+' alerts/postgres.yaml | sort -u)
+  names=$(grep -ohE '\b(bot_platform_pg|pg|node_filesystem)_[a-z_]+' alerts/postgres.yaml alerts/capacity.yaml | sort -u)
   [ -n "$names" ] || return 1
   for name in $names; do
     [ "$name" != bot_platform_pg_wal_receiver_up ] || continue
@@ -216,8 +219,10 @@ common_names_have_values() {
     'pg:cluster:xid_age{cluster="runtime-pg"} > 0' \
     'pg:volume:used_ratio{cluster="runtime-pg",volume="data"} > 0 < 1' \
     'pg:volume:used_ratio{cluster="runtime-pg",volume="wal"} > 0 < 1' \
-    'pg:volume:used_ratio{cluster="postgres-backup",volume="data"} > 0 < 1'; do
-    until_ok 90 has "$expr" || return 1
+    'pg:volume:used_ratio{cluster="postgres-backup",volume="data"} > 0 < 1' \
+    'pg:volume:used_bytes{cluster="runtime-pg",volume="data"} > 0' \
+    'pg:volume:available_bytes{cluster="runtime-pg",volume="wal"} > 0'; do
+    until_ok 300 has "$expr" || return 1
   done
 }
 
