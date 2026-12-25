@@ -79,6 +79,17 @@ postgres:
     endpointCASecret: ""
     # 클러스터마다 남길 완료된 볼륨 스냅샷 수
     snapshotsToKeep: 3
+  # 매주 원격 백업을 <네임스페이스>-restore-check에 복구해 확인함(docs/design/postgres.md 「복구 리허설」)
+  restoreCheck:
+    # 첫 발행 전이라 비어 있음. 비어 있으면 아무것도 만들지 않음
+    image:
+      repository: ghcr.io/bot-loop/restore-check
+      tag: ""
+    # UTC. 0은 일요일. 백업(17~20시)이 끝난 뒤
+    weekday: 6
+    hour: 21
+    # 클러스터 하나의 상한
+    timeout: 4h
   # 다른 데이터센터와의 복제(docs/runbooks/postgres-dr.md). peer를 비우면 데이터센터 하나
   replica:
     # 이 데이터센터와 상대 데이터센터의 이름
