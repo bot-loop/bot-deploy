@@ -322,7 +322,8 @@ func NewAuthorizer(logger log.Logger, metrics metrics.Handler) authorization.Aut
 | `loadtest/temporal/persistence/run.sh`, `load.go` | `temporal-web-tls`로 네임스페이스 등록, 시작, 폴링을 모두 함 | 시험용 스택 안에서만 `temporal-worker-tls`. `shards/run.sh`는 이 스크립트를 부르므로 함께 바뀜 |
 
 - `ci/compose/smoke.sh`(`temporal-web-tls`로 클러스터 상태 조회)와 `ci/kind/smoke.sh`(admintools)는 바꾸지 않음. 쓰는 API가 `operator`와 `admin`의 목록에 있음
-- `tests/pg-security.sh`와 `tests/egress-components.sh`는 서버를 띄우지만 이미지 이름과 주체를 보지 않아 바꾸지 않음. 새 이미지를 받을 권한은 필요
+- `tests/pg-security.sh`는 이미지 이름과 주체를 보지 않아 바꾸지 않음. 새 이미지를 받을 권한은 필요
+- `tests/egress-components.sh`는 노드가 이미지를 직접 받던 방식이라, 비공개 패키지인 서버 이미지만 호스트에서 받아 `local/preload.sh`로 노드에 넣음
 
 ### CI 워크플로
 
@@ -447,10 +448,10 @@ git ls-files -z '*.md' | xargs -0 tests/doc-links.sh
 - 큐별로 나누지 않음. 워커 인증서로 `bot-runtime`의 모든 큐를 폴링할 수 있음
 - Web UI에 로그인이 없어 UI에 닿는 사람은 모두 `operator`. 접속은 지금처럼 port-forward로만
 
-## 확인하지 못한 것
+## 구현하면서 확인한 것
 
-- [미확인] 실제 mTLS 접속에서의 판정과 네 서비스를 나눠 띄운 쿠버네티스에서 시스템 워커의 동작. 구현 PR의 `tests/temporal-authz.sh`와 `tests/temporal-mtls.sh`가 봄
-- [미확인] Web UI 2.61.0이 부르는 API 전체. WorkflowService의 조회 메서드를 모두 넣었으므로 조회 화면은 돌 것으로 봄. 구현 때 UI 화면을 열고 거부 로그로 확인
-- [미확인] `temporal operator cluster describe`가 부르는 API. `GetClusterInfo`로 보고 `ci/compose/smoke.sh`가 확인
-- [미확인] macOS와 Linux에서 빌드한 실행 파일의 해시가 같은지. CI는 Linux끼리 비교하므로 완료 조건에는 영향 없음
-- [미확인] 조직 설정이 저장소에 연결된 패키지의 권한 상속을 막아 두었는지. 막혀 있으면 패키지 설정에서 이 저장소에 읽기 권한을 줌
+- 실제 mTLS 접속에서의 판정: `tests/temporal-authz.sh`의 거부 다섯 이유와, `tests/temporal.sh`·`tests/temporal-mtls.sh`의 정상 흐름
+- Web UI 2.61.0: 네임스페이스, 실행 목록과 상세, 스케줄, 일괄 작업, 큐, 워커, 활동, 보관, Nexus 화면을 여는 동안 `temporal-web`의 거부 0건. 진행 중인 실행의 이벤트 기록 화면은 요청까지만 보고 그려진 화면은 보지 못함. UI의 실행 시작 요청은 `api_not_allowed`로 거부됨(Compose, 2026-12-25)
+- `temporal operator cluster describe`: `temporal-frontend`와 `temporal-web` 인증서로 성공
+- macOS와 Linux에서 빌드한 실행 파일의 sha256이 amd64, arm64 모두 같음
+- 저장소에 연결된 패키지는 이 저장소의 워크플로가 `GITHUB_TOKEN`의 `packages: read`로 받음

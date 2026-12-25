@@ -10,7 +10,7 @@ chart=charts/bot-platform
 ns=bot-platform
 node_image=kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
-for tool in helm yq kind kubectl docker openssl; do
+for tool in helm yq kind kubectl docker crane openssl; do
   command -v "$tool" >/dev/null || { echo "${tool} 없음" >&2; exit 2; }
 done
 
@@ -43,6 +43,10 @@ kind create cluster --name "$cluster" --image "$node_image" --config "$tmp/kind.
 helm install cert-manager oci://quay.io/jetstack/charts/cert-manager --version "$(yq '.prerequisites[0].version' versions.yaml)" \
   -n cert-manager --create-namespace -f charts/cert-manager-values.yaml --wait >/dev/null || die "cert-manager"
 kubectl apply -f compose/tls/clusterissuer-local.yaml >/dev/null || die "발급자"
+# 패키지가 비공개면 노드에는 받을 권한이 없음. 호스트의 로그인으로 받아 넣음
+yq '{"images": [.images[] | select(.name == "server")], "prerequisites": []}' versions.yaml >"$tmp/images.yaml" ||
+  die "versions.yaml"
+local/preload.sh --kind "$cluster" "$tmp/images.yaml" >/dev/null || die "Temporal 서버 이미지"
 
 helm install bot-platform "$chart" -n "$ns" --create-namespace -f values-local.yaml --set tags.data=false \
   --wait --timeout 5m >/dev/null || die "1단계: 운영자, 정책, 프록시"
