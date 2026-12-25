@@ -5,8 +5,8 @@
 #   static     클러스터가 필요 없는 검사만
 # Compose의 리허설은 tests/compose-upgrade.sh. 올리기 전의 버전도 그 파일의 server_first, tools_first를 씀
 # 만든 클러스터는 끝날 때 지움. 테스트 함수는 run이 이름으로 부름
-# 작은따옴표 안의 $는 컨테이너의 셸이 풂
-# shellcheck disable=SC2016,SC2329
+# 작은따옴표 안의 $는 컨테이너의 셸이 풂. A && B || { 실패 }는 둘 중 하나라도 실패하면 실패
+# shellcheck disable=SC2015,SC2016,SC2329
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 # shellcheck source=tests/fixtures/migrate/lib.sh
