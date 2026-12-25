@@ -46,6 +46,8 @@ trap 'exit 130' INT TERM
 
 # shellcheck source=tests/lib/cnpg-backup.sh
 . tests/lib/cnpg-backup.sh
+# shellcheck source=tests/lib/planted-format.sh
+. tests/lib/planted-format.sh
 
 upgrade() { UPGRADE_TIMEOUT=900 docs/runbooks/postgres-upgrade.sh "$@"; }
 
@@ -208,6 +210,13 @@ sql() {
   k exec "$(k get cluster "$1" -o jsonpath='{.status.currentPrimary}')" -c postgres -- \
     psql -qXAt -v ON_ERROR_STOP=1 -d "$db" -c "$2"
 }
+# catalog_sql <클러스터>: 표준 입력의 SQL을 실행. 런북의 psql_on과 같음
+catalog_sql() {
+  k exec -i "$(k get cluster "$1" -o jsonpath='{.status.currentPrimary}')" -c postgres -- \
+    env PGOPTIONS='-c search_path=pg_catalog' psql -qXAt -v ON_ERROR_STOP=1 -d "$db"
+}
+superuser_sql() { sql "$pg" "$1"; }
+is() { [ "$1" = "$2" ] || { echo "기대값 $1"; echo "실제 값 $2"; return 1; }; }
 is_true() { [ "$(sql "$@" 2>/dev/null)" = t ]; }
 image_of() { k get cluster "$1" -o jsonpath='{.spec.imageName}'; }
 
@@ -347,6 +356,19 @@ pause_ms() {
     END { print first - last }'
 }
 
+# 형식은 postgres-upgrade.sh가 행 수를 세는 호출과 확장을 갱신하는 호출의 것. 뒤 단계는 모두 이 함수가 있는 DB에서 돎
+app_plants_functions() { plant_format "$db" 'text, text, name, name' 'text, name'; }
+record_never_calls_app_functions() {
+  upgrade record "$pg" >"$tmp/planted" || return 1
+  planted_format_is_not_called "$db" || return 1
+  grep -q '^rows|runtime|public.items|20000$' "$tmp/planted" || { cat "$tmp/planted"; echo "표를 세지 않음"; return 1; }
+}
+# 메이저의 finish까지 거친 뒤에 봄. pgaudit을 다시 만드는 SQL도 format으로 만듦
+upgrade_never_calls_app_functions() {
+  is '2 public, pg_catalog' "$(sql "$pg" "SELECT count(*) || ' ' || current_setting('search_path') FROM pg_proc
+    WHERE proname = 'format' AND pronamespace = 'public'::regnamespace")" && planted_format_is_not_called "$db"
+}
+
 upgrade_without_backup_is_refused() {
   refused '완료된 기본 백업이 없음' upgrade start "$pg" "$minor" "$tmp/refused" || return 1
   [ "$(image_of "$pg")" = "$first" ] || { echo "이미지가 바뀜"; return 1; }
@@ -386,11 +408,13 @@ logical_replication_moves_to_new_major() {
   lsn=$(sql "$pg" "SELECT pg_current_wal_lsn()") || return 1
   wait_until 60 "남은 변경 적용" is_true "$pg" \
     "SELECT bool_and(replay_lsn >= '$lsn') FROM pg_stat_replication WHERE application_name = 'next'" || return 1
-  sql "$pg" "SELECT format('SELECT setval(%L, %s);', format('%I.%I', schemaname, sequencename), last_value)
-    FROM pg_sequences WHERE last_value IS NOT NULL" >"$tmp/sequences" || return 1
-  sql "$pg" "SELECT format('REFRESH MATERIALIZED VIEW %s;', oid::regclass)
-    FROM pg_class WHERE relkind = 'm' AND relispopulated ORDER BY oid" >"$tmp/views" || return 1
-  sql "$pg-next" "$(cat "$tmp/sequences" "$tmp/views")" >/dev/null || return 1
+  catalog_sql "$pg" >"$tmp/objects" <<'SQL' || return 1
+SELECT format('SELECT setval(%L, %s);', format('%I.%I', schemaname, sequencename), last_value)
+FROM pg_sequences WHERE last_value IS NOT NULL;
+SELECT format('REFRESH MATERIALIZED VIEW %s;', oid::regclass)
+FROM pg_class WHERE relkind = 'm' AND relispopulated ORDER BY oid;
+SQL
+  catalog_sql "$pg-next" <"$tmp/objects" >/dev/null || return 1
   upgrade record "$pg" >"$tmp/origin" && upgrade record "$pg-next" >"$tmp/next" &&
     upgrade compare "$tmp/origin" "$tmp/next" || return 1
   write_to "$pg-next" switched || return 1
@@ -516,12 +540,15 @@ if [ "$mode" = render ]; then
   exit 0
 fi
 step create_cluster
+step app_plants_functions
+step record_never_calls_app_functions
 step upgrade_without_backup_is_refused
 step manifest_cannot_start_an_upgrade
 step minor_updates_standbys_first_then_switches_over
 step logical_replication_moves_to_new_major
 step failed_major_goes_back_to_old_image
 step in_place_major_keeps_rows_and_updates_extensions
+step upgrade_never_calls_app_functions
 step manifest_matches_upgraded_cluster
 step upgraded_cluster_writes_to_its_own_folder
 step old_backup_restores_rows_before_the_upgrade

@@ -39,10 +39,11 @@ wait_for() {
 get() { k get cluster "$1" -o json | yq -p=json -oy "$2"; }
 
 # sql <클러스터> <DB>: 표준 입력의 SQL을 주 서버에서 superuser로 실행
+# 앱 역할이 public에 만든 format 같은 함수를 부르지 않게 pg_catalog만 찾음. 접속 옵션이라 DB의 설정보다 우선함(docs/design/roles.md)
 sql() {
   local primary
   primary=$(get "$1" .status.currentPrimary) || return 1
-  k exec -i "$primary" -c postgres -- psql -qXAt -v ON_ERROR_STOP=1 -d "$2"
+  k exec -i "$primary" -c postgres -- env PGOPTIONS='-c search_path=pg_catalog' psql -qXAt -v ON_ERROR_STOP=1 -d "$2"
 }
 
 major() {
