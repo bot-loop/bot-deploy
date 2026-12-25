@@ -29,6 +29,7 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `secrets.schema.yaml` | Secret 이름·키 목록([비밀값](docs/design/secrets.md)) | 있음 |
 | `local/` | 개인 맥의 기동·정리·점검([개인 맥에서 띄우기](#개인-맥에서-띄우기)). `preload.sh`(이미지 사전 적재), `secrets.sh`(비밀값 파일·Secret 생성), `random-env.sh`(무작위 `.env`) | 있음 |
 | `loadtest/temporal/persistence/` | Temporal persistence 부하 테스트와 Cassandra 문턱 판정([방법과 결과](docs/measurements/temporal-persistence.md)) | 있음. 사내 서버에서는 못 재 봄 |
+| `loadtest/temporal/shards/` | Temporal history shard 수 512와 1024 비교([방법과 결과](docs/measurements/temporal-shards.md)) | 있음. 사내 서버에서는 못 재 봄 |
 | `temporal-server/` | Authorizer·ClaimMapper를 넣은 Temporal 서버 빌드 | 계획 |
 | `docs/decisions/`, `docs/design/`, `docs/runbooks/`, `docs/measurements/` | 결정, 설계, 런북, 측정 | 일부 있음 |
 
@@ -168,6 +169,7 @@ Temporal persistence 부하 테스트는 `docker`, Go, `openssl`, `yq`가 필요
 ```sh
 loadtest/temporal/persistence/test.sh          # 두 저장소가 다른 DB인지 Helm과 Compose 렌더링으로 확인. helm과 docker compose도 필요. 컨테이너는 띄우지 않음
 loadtest/temporal/persistence/run.sh --smoke   # 짧은 부하로 도구를 확인. 문턱은 판정하지 않음
+loadtest/temporal/shards/run.sh --smoke        # history shard 수 512와 1024로 위 부하를 차례로 돌림. shard 수는 고르지 않음
 ```
 
 ## 값 파일

@@ -125,7 +125,7 @@ func cpuUse(samples []cpuSample, start, end, cpus float64) (average, busiest flo
 	return average, busiest, nil
 }
 
-func report(out io.Writer, measurementFile, cpuFile string, cpus float64, holds []string) error {
+func report(out io.Writer, measurementFile, cpuFile, summaryFile string, cpus float64, holds []string) error {
 	b, err := os.ReadFile(measurementFile)
 	if err != nil {
 		return err
@@ -149,6 +149,15 @@ func report(out io.Writer, measurementFile, cpuFile string, cpus float64, holds 
 	}
 
 	verdict, reasons := judge(m, busiest, holds)
+	if summaryFile != "" {
+		b, err := json.Marshal(summary{Held: verdict == onHold, Reasons: reasons, CPU: busiest})
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(summaryFile, b, 0o644); err != nil {
+			return err
+		}
+	}
 	fmt.Fprintf(out, "판정: %s\n\n", verdict)
 	for _, r := range reasons {
 		fmt.Fprintf(out, "- %s\n", r)

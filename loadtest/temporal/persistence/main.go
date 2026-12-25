@@ -39,6 +39,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		fs.Float64Var(&cfg.actions, "actions", 0, "초당 시작할 액션 수")
 		fs.DurationVar(&cfg.warmup, "warmup", 0, "측정 전에 부하만 거는 시간")
 		fs.DurationVar(&cfg.window, "window", 0, "측정 시간")
+		fs.IntVar(&cfg.shards, "shards", 0, "DB의 history shard 수. 다르면 부하를 걸지 않음. 0이면 확인하지 않음")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -53,6 +54,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		file := fs.String("measurement", "", "load의 출력")
 		cpuFile := fs.String("cpu", "", "한 줄에 <가동 시간 초> <누적 CPU 마이크로초>")
 		cpus := fs.Float64("cpus", 0, "DB 컨테이너의 CPU 상한")
+		summaryFile := fs.String("summary", "", "판정을 JSON으로 남길 파일")
 		fs.Func("hold", "판정을 보류하는 이유. 여러 번 줄 수 있음", func(s string) error {
 			holds = append(holds, s)
 			return nil
@@ -60,7 +62,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
-		return report(out, *file, *cpuFile, *cpus, holds)
+		return report(out, *file, *cpuFile, *summaryFile, *cpus, holds)
 	default:
 		return fmt.Errorf("모르는 명령: %s", args[0])
 	}
@@ -78,6 +80,9 @@ type measurement struct {
 	Completed      int64     `json:"executions_completed"`
 	Latencies      []latency `json:"latencies"`
 	Pools          []pool    `json:"pools_at_end"`
+	// DB에 기록된 값. 서버 설정과 다르면 서버는 이 값을 씀
+	HistoryShards int32       `json:"history_shards"`
+	ShardWaits    []shardWait `json:"shard_waits"`
 }
 
 func (m measurement) window() time.Duration {
@@ -91,6 +96,22 @@ type latency struct {
 	Count     float64 `json:"count"`
 	P50       float64 `json:"p50_ms"`
 	P99       float64 `json:"p99_ms"`
+}
+
+// shardWait은 history shard의 잠금 하나를 얻을 때까지 기다린 시간이다.
+type shardWait struct {
+	Metric string  `json:"metric"`
+	Count  float64 `json:"count"`
+	P50    float64 `json:"p50_ms"`
+	P95    float64 `json:"p95_ms"`
+	P99    float64 `json:"p99_ms"`
+}
+
+// summary는 다른 도구가 읽는 판정이다. 보류가 아닌데 이유가 있으면 문턱을 넘은 것이다.
+type summary struct {
+	Held    bool     `json:"held"`
+	Reasons []string `json:"reasons"`
+	CPU     float64  `json:"db_cpu_busiest"`
 }
 
 // pool은 Temporal 서비스 하나가 저장소 하나에 여는 DB 연결 풀이다.
