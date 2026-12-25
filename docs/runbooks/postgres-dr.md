@@ -190,10 +190,18 @@ kubectl --context <remote> -n bot-platform exec -c postgres runtime-pg-1 -- psql
 
 ## 경보
 
-| 경보 | 할 일 |
-|---|---|
-| `PostgresReplicaClusterStale` | 주 데이터센터의 `PostgresWalArchiveStale`이 함께 울리면 그쪽 저장소 문제. 대기에서만 울리면 designated primary의 `plugin-barman-cloud` 로그에서 상대 저장소 접속을 확인 |
-| `PostgresReplicaClusterAgeMissing` | 대기의 파드가 떠 있는지, `cnpg_metrics_exporter`에게 `ops.heartbeat` 권한이 있는지 확인(처음 만들기 3) |
+대기 데이터센터에서만 울림. 그동안 주 데이터센터를 잃으면 RPO 5분을 넘겨 잃을 수 있음. 앱의 쓰기에는 영향이 없음
+
+### PostgresReplicaClusterStale
+
+- 조건: 대기가 마지막으로 재생한 heartbeat가 5분을 넘김
+- 주 데이터센터의 `PostgresWalArchiveStale`이 함께 울리면 그쪽 저장소 문제. [WAL 아카이브 멈춤](postgres/wal-archive-failure.md#postgreswalarchivestale)
+- 대기에서만 울리면 designated primary의 `plugin-barman-cloud` 로그에서 상대 저장소 접속을 확인
+
+### PostgresReplicaClusterAgeMissing
+
+- 조건: 위의 나이 지표가 5분 동안 없음
+- 대기의 파드가 떠 있는지, `cnpg_metrics_exporter`에게 `ops.heartbeat` 권한이 있는지 확인([처음 만들기](#처음-만들기) 3)
 
 ## 리허설 기록
 
