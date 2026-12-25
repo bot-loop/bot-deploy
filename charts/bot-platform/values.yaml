@@ -332,6 +332,9 @@ temporal:
               driverName: postgres12
               databaseName: temporal
               connectAddr: temporal-pg-rw:5432
+              # 파드마다 여는 연결. 파드 수 × 두 저장소의 합이 temporal-pg의 max_connections 안에 있어야 함
+              maxConns: 10
+              maxIdleConns: 10
               connectProtocol: tcp
               user: temporal
               existingSecret: temporal-pg-app
@@ -348,6 +351,8 @@ temporal:
               driverName: postgres12
               databaseName: temporal_visibility
               connectAddr: temporal-pg-rw:5432
+              maxConns: 5
+              maxIdleConns: 5
               connectProtocol: tcp
               user: temporal
               existingSecret: temporal-pg-app
@@ -358,6 +363,49 @@ temporal:
                 enabled: true
                 enableHostVerification: true
                 caFile: /etc/temporal/tls/postgres/ca.crt
+      # 이미 있는 네임스페이스는 건드리지 않음. compose/data.yaml의 temporal-namespaces와 같은 목록
+      namespaces:
+        create: true
+        namespace:
+          - {name: bot-runtime, retention: 30d}
+          - {name: ontology, retention: 30d}
+    # 서비스마다 노드를 비울 때 한 파드씩만 내보내고, 새 파드를 받을 수 있는 노드에 고르게 나눔
+    frontend:
+      podDisruptionBudget: {maxUnavailable: 1}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: frontend}
+    history:
+      podDisruptionBudget: {maxUnavailable: 1}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: history}
+    matching:
+      podDisruptionBudget: {maxUnavailable: 1}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: matching}
+    worker:
+      podDisruptionBudget: {maxUnavailable: 1}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: worker}
     tls:
       internode:
         enabled: true
@@ -393,6 +441,13 @@ temporal:
       - name: postgres-ca
         mountPath: /etc/temporal/tls/postgres
         readOnly: true
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+  # SSO가 없어 바깥 경로를 열지 않음(docs/design/temporal.md 「Web UI」)
   web:
     image:
       repository: docker.io/temporalio/ui
@@ -402,9 +457,30 @@ temporal:
       secretName: temporal-web-tls
       serverName: temporal-frontend
       enableHostVerification: true
+    podDisruptionBudget: {maxUnavailable: 1}
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: DoNotSchedule
+        nodeTaintsPolicy: Honor
+        labelSelector:
+          matchLabels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: web}
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
   schema:
     # hook은 같은 릴리스가 만드는 temporal-pg보다 먼저 돌아 끝나지 않음
     useHelmHooks: false
+    # 스키마 Job과 네임스페이스 Job의 컨테이너마다
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
 
 otel-collector:
   # 큐가 파드 교체 뒤에도 남게 파드별 볼륨을 붙임. deployment로 바꾸면 볼륨이 없어짐

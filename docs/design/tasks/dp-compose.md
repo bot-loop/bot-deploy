@@ -37,7 +37,7 @@
 | `compose/postgres.yaml` | `runtime-pg`, `ontology-pg`, `temporal-pg`, `langfuse-pg`. #28이 `<이름>-pg-backup` 넷, `backup-relay`, `pgbackrest-files`를, #24가 `runtime-pg-roles`, `ontology-pg-roles`를 더함 | 구현 | #28, #24 |
 | `compose/pg-exporter.yaml`, `compose/monitor/prometheus.yaml` | `<이름>-pg-exporter` 넷, `node-exporter`, `prometheus`, `alertmanager`, 일회성 `monitor-owner`([모니터링](../postgres.md#모니터링과-경보)) | #26이 만듦 | #26 |
 | `compose/postgres/pair.yaml` | `postgres-peer`. 서버 2대 구성에서만 `-f`로 더함 | #28이 만듦 | #28 |
-| `compose/data.yaml` | `temporal-schema`, `temporal`, `temporal-ui`, `opensearch`, `pg-audit-index`, `pg-audit`([감사 로그](../postgres.md#감사-로그)) | 구현 | #32, #33, #34 |
+| `compose/data.yaml` | `temporal-schema`, `temporal`, `temporal-namespaces`, `temporal-ui`, `opensearch`, `pg-audit-index`, `pg-audit`([감사 로그](../postgres.md#감사-로그)) | 구현 | #32, #33, #34 |
 | `compose/pgbouncer.yaml` | `pgbouncer` | `services.yaml`에 구현. #25가 파일을 나눔 | #25 |
 | `compose/services.yaml` | `secrets-owner` | 구현 | #14. 봇 서비스가 여기에 들어감 |
 | `compose/obs.yaml` | `otel-collector`, `langfuse-web`, `langfuse-worker`, `clickhouse`, `clickhouse-keeper`, `valkey`, `seaweedfs`, `obs-daily`, 일회성 `otel-probe`, `langfuse-buckets`([관측 구성](../obs.md)) | main에 있으면 아래 규칙에 맞게 고침, 없으면 빈 파일 | #13 |
@@ -417,7 +417,8 @@ services:
 | `temporal`의 secrets | 인증서 6개를 `target`의 절대 경로로 `/etc/temporal/tls/{internode,frontend}/{tls.crt,tls.key,ca.crt}`에 붙임 |
 | `temporal`의 configs | `temporal-config`(위 설정 파일), `temporal-dynamic-config`(`/etc/temporal/dynamic_config/dynamic_config.yaml`, 내용 `{}`) |
 | `temporal`의 depends_on | `temporal-pg` 헬스, `temporal-schema` 완료 |
-| `temporal-ui` | `environment`는 Helm 렌더링의 `temporal-web`과 같음. `temporal-web-tls`를 `/etc/temporal/tls/`에 붙임. `temporal` 헬스와 `secrets-owner` 완료를 기다림 |
+| `temporal-namespaces` | 일회성. `temporal` 헬스를 기다린 뒤 없는 네임스페이스만 만듦([네임스페이스](../temporal.md#네임스페이스)) |
+| `temporal-ui` | `environment`는 Helm 렌더링의 `temporal-web`과 같음. `temporal-web-tls`를 `/etc/temporal/tls/`에 붙임. `temporal` 헬스와 `temporal-namespaces`, `secrets-owner` 완료를 기다림 |
 | `opensearch` | `entrypoint`가 `OPENSEARCH_INITIAL_ADMIN_PASSWORD`를 파일에서 채우고 `./opensearch-docker-entrypoint.sh opensearch`를 `exec`. `ulimits.nofile` 65536, `stop_grace_period` 1분, 볼륨은 `/usr/share/opensearch/data` |
 
 ### 규칙 검사 `tests/compose.sh`

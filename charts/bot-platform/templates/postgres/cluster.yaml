@@ -91,6 +91,10 @@ spec:
       {{- include "bot-platform.pg-security.hba" $key | nindent 6 }}
     parameters:
       {{- include "bot-platform.pg-security.parameters" $key | nindent 6 }}
+      {{- if eq $key "temporal" }}
+      # 풀을 거치지 않는 Temporal 파드의 연결 상한 합(docs/design/temporal.md 「DB 연결」)
+      max_connections: "300"
+      {{- end }}
       # heartbeat가 1분 안에 WAL을 만들므로 조용해도 이 간격으로 세그먼트가 바뀜
       archive_timeout: 60s
       # 복제 슬롯이 붙잡는 WAL은 WAL 볼륨의 절반까지

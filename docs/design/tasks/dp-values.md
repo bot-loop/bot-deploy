@@ -22,7 +22,7 @@
 | Ingress | #11 |
 | Argo CD Application | #12 |
 | CNPG `Cluster`와 백업 리소스 | #19, #20 |
-| Temporal PodDisruptionBudget, 네임스페이스, UI의 SSO | #32 |
+| Temporal PodDisruptionBudget, 네임스페이스([Temporal 구성](../temporal.md)), UI의 SSO | #32 |
 | Compose의 `env/company.env`, `env/local.env` | #14. 아래 키 표를 원본으로 씀 |
 
 ## 결정

@@ -1,0 +1,13 @@
+{{- /* 결정과 이유: docs/design/temporal.md. 하위 차트가 쓰는 이미지 자리마다 개발용 auto-setup 이미지를 거부함 */ -}}
+{{- $t := .Values.temporal -}}
+{{- $images := dict "server" $t.server.image "admintools" $t.admintools.image "web" $t.web.image -}}
+{{- range $name := list "frontend" "internal-frontend" "history" "matching" "worker" -}}
+{{- with (index $t.server $name | default dict).image -}}
+{{- $_ := set $images (printf "server.%s" $name) . -}}
+{{- end -}}
+{{- end -}}
+{{- range $path, $image := $images -}}
+{{- if contains "auto-setup" (printf "%v:%v" $image.repository $image.tag) -}}
+{{- fail (printf "bot-platform: temporal.%s.image %v:%v: auto-setup 이미지는 개발용. temporalio/server와 admin-tools만 씀" $path $image.repository $image.tag) -}}
+{{- end -}}
+{{- end -}}

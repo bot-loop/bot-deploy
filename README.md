@@ -2,7 +2,7 @@
 
 bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 사내 서버(Docker Compose), 개인 맥(Compose 기본)에 배포하는 저장소다. 세 대상은 같은 컨테이너 이미지와 같은 설정 키를 쓰고 값만 다르다. Postgres 운영 방식만 대상에 따라 다르다(ADR-0004).
 
-결정 문서: [Postgres 자체 운영](docs/decisions/0004-postgres-자체-운영.md), [Temporal 자체 운영](docs/decisions/0005-temporal-자체-운영.md), [세 배포 대상](docs/decisions/0006-사내-로컬-동일-배포.md). 상세는 [Postgres 구성](docs/design/postgres.md), [인프라 산정](docs/design/infra-sizing.md), [관측 구성](docs/design/obs.md). 공용 PG 운영 팀에 보내는 [요구 조건 회신 양식](docs/design/postgres-shared-request.md)(미회신).
+결정 문서: [Postgres 자체 운영](docs/decisions/0004-postgres-자체-운영.md), [Temporal 자체 운영](docs/decisions/0005-temporal-자체-운영.md), [세 배포 대상](docs/decisions/0006-사내-로컬-동일-배포.md). 상세는 [Postgres 구성](docs/design/postgres.md), [Temporal 구성](docs/design/temporal.md), [인프라 산정](docs/design/infra-sizing.md), [관측 구성](docs/design/obs.md). 공용 PG 운영 팀에 보내는 [요구 조건 회신 양식](docs/design/postgres-shared-request.md)(미회신).
 
 ## 폴더
 
@@ -173,6 +173,15 @@ Temporal persistence 부하 테스트는 `docker`, Go, `openssl`, `yq`가 필요
 loadtest/temporal/persistence/test.sh          # 두 저장소가 다른 DB인지 Helm과 Compose 렌더링으로 확인. helm과 docker compose도 필요. 컨테이너는 띄우지 않음
 loadtest/temporal/persistence/run.sh --smoke   # 짧은 부하로 도구를 확인. 문턱은 판정하지 않음
 loadtest/temporal/shards/run.sh --smoke        # history shard 수 512와 1024로 위 부하를 차례로 돌림. shard 수는 고르지 않음
+```
+
+노드를 비워도 워크플로가 이어지는지는 노드 4개짜리 kind 클러스터에서 확인한다. `docker`, `helm`, `yq`, Go, `openssl` 3, `kind`, `kubectl`, `crane`이 필요하고 만든 것은 끝나면 지운다.
+
+```sh
+tests/temporal.sh            # 아래 셋 전부
+tests/temporal.sh render     # shard 수, PDB, 자원, 연결 상한, 네임스페이스를 Helm과 Compose에서 대조. 컨테이너는 띄우지 않음
+tests/temporal.sh compose    # 단일 서버의 네임스페이스와 워크플로 실행. Docker Engine 28 이상
+tests/temporal.sh kind       # 워커 노드를 하나씩 비우며 공백 측정, 두 번째 축출 거부
 ```
 
 ## 값 파일

@@ -735,7 +735,11 @@
           "required": [
             "image",
             "config",
-            "tls"
+            "tls",
+            "frontend",
+            "history",
+            "matching",
+            "worker"
           ],
           "properties": {
             "image": {
@@ -877,6 +881,18 @@
                   }
                 }
               }
+            },
+            "frontend": {
+              "$ref": "#/definitions/temporalService"
+            },
+            "history": {
+              "$ref": "#/definitions/temporalService"
+            },
+            "matching": {
+              "$ref": "#/definitions/temporalService"
+            },
+            "worker": {
+              "$ref": "#/definitions/temporalService"
             }
           }
         },
@@ -887,7 +903,8 @@
           "type": "object",
           "required": [
             "image",
-            "tls"
+            "tls",
+            "podDisruptionBudget"
           ],
           "properties": {
             "image": {
@@ -913,6 +930,25 @@
                 },
                 "serverName": {
                   "$ref": "#/definitions/name"
+                }
+              }
+            },
+            "podDisruptionBudget": {
+              "$ref": "#/definitions/temporalPdb"
+            },
+            "ingress": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              }
+            },
+            "service": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "ClusterIP"
                 }
               }
             }
@@ -2001,6 +2037,29 @@
               "$ref": "#/definitions/size"
             }
           }
+        }
+      }
+    },
+    "temporalPdb": {
+      "type": "object",
+      "required": [
+        "maxUnavailable"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "maxUnavailable": {
+          "const": 1
+        }
+      }
+    },
+    "temporalService": {
+      "type": "object",
+      "required": [
+        "podDisruptionBudget"
+      ],
+      "properties": {
+        "podDisruptionBudget": {
+          "$ref": "#/definitions/temporalPdb"
         }
       }
     }
