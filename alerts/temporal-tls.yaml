@@ -1,0 +1,24 @@
+# Temporal 서버가 메모리에 읽어 둔 인증서의 만료. Helm과 Compose의 Prometheus가 같은 파일을 읽음
+# 서버가 세는 창(14일)은 설정의 expirationChecks.warningWindow. 설명은 docs/design/temporal.md 「인증서 교체」
+groups:
+  - name: bot-platform-temporal-tls
+    rules:
+      # 만료 30일 전에 새로 발급하므로 여기까지 왔으면 발급이나 다시 읽기가 멈춘 것
+      - alert: TemporalCertificateExpiresWithin14Days
+        expr: max by (instance) (certificates_expiring) > 0
+        for: 1h
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.instance }}: Temporal이 쓰는 인증서 {{ $value }}개의 만료까지 14일 미만. 발급과 다시 읽기를 확인"
+      - alert: TemporalCertificateExpired
+        expr: max by (instance) (certificates_expired) > 0
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.instance }}: Temporal이 쓰는 인증서 {{ $value }}개가 만료됨. 새 접속이 모두 실패함"
+      - alert: TemporalCertificateMetricsMissing
+        expr: absent(certificates_expiring)
+        for: 15m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Temporal의 인증서 만료 지표가 15분 동안 없음"

@@ -36,7 +36,7 @@ services:
         done
     secrets:
       - temporal-pg-app-password
-      # DB 서버 인증서의 CA. 모든 인증서의 ca.crt가 같고 이 파일은 컨테이너 사용자가 읽을 수 있음
+      # DB 서버 인증서의 CA. temporal-internode-tls 말고는 ca.crt가 모두 같고 이 파일은 컨테이너 사용자가 읽을 수 있음
       - {source: temporal-frontend-tls-ca, target: /etc/temporal/tls/postgres/ca.crt}
     depends_on:
       temporal-pg: {condition: service_healthy}
@@ -47,7 +47,7 @@ services:
   # Authorizer가 없는 서버 이미지. #34가 끝나기 전에는 사내에 배포하지 않음(ADR-0005)
   temporal:
     <<: *common
-    labels: {bot-platform.config: "9f21aacc6627"}
+    labels: {bot-platform.config: "9ef131dbd901"}
     image: docker.io/temporalio/server:1.33.0@sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518
     environment:
       POD_IP: ""
@@ -76,6 +76,9 @@ services:
       - {source: temporal-frontend-tls-crt, target: /etc/temporal/tls/frontend/tls.crt}
       - {source: temporal-frontend-tls-key, target: /etc/temporal/tls/frontend/tls.key}
       - {source: temporal-frontend-tls-ca, target: /etc/temporal/tls/frontend/ca.crt}
+      - {source: temporal-worker-tls-crt, target: /etc/temporal/tls/worker/tls.crt}
+      - {source: temporal-worker-tls-key, target: /etc/temporal/tls/worker/tls.key}
+      - {source: temporal-worker-tls-ca, target: /etc/temporal/tls/worker/ca.crt}
       - {source: temporal-frontend-tls-ca, target: /etc/temporal/tls/postgres/ca.crt}
     depends_on:
       temporal-pg: {condition: service_healthy}
@@ -320,6 +323,10 @@ configs:
               valueChars: {ranges: [{startRange: a, endRange: z}, {startRange: A, endRange: Z}, {startRange: "0", endRange: "9"}], safeChars: "_-"}
               replacementChar: "_"
         tls:
+            expirationChecks:
+              checkInterval: 10m
+              warningWindow: 336h
+            refreshInterval: 5m
             frontend:
               client:
                 rootCaFiles:
@@ -342,6 +349,13 @@ configs:
                 - /etc/temporal/tls/internode/ca.crt
                 keyFile: /etc/temporal/tls/internode/tls.key
                 requireClientAuth: true
+            systemWorker:
+              certFile: /etc/temporal/tls/worker/tls.crt
+              client:
+                rootCaFiles:
+                - /etc/temporal/tls/worker/ca.crt
+                serverName: temporal-frontend
+              keyFile: /etc/temporal/tls/worker/tls.key
 
       services:
         frontend:
@@ -396,7 +410,8 @@ configs:
 
   temporal-dynamic-config:
     content: |
-      {}
+      system.enableRingpopTLS:
+      - value: true
 
 secrets:
   temporal-internode-tls-crt:
@@ -411,6 +426,12 @@ secrets:
     file: ${BOT_SECRETS_DIR:?}/temporal-frontend-tls/tls.key
   temporal-frontend-tls-ca:
     file: ${BOT_SECRETS_DIR:?}/temporal-frontend-tls/ca.crt
+  temporal-worker-tls-crt:
+    file: ${BOT_SECRETS_DIR:?}/temporal-worker-tls/tls.crt
+  temporal-worker-tls-key:
+    file: ${BOT_SECRETS_DIR:?}/temporal-worker-tls/tls.key
+  temporal-worker-tls-ca:
+    file: ${BOT_SECRETS_DIR:?}/temporal-worker-tls/ca.crt
   temporal-web-tls-crt:
     file: ${BOT_SECRETS_DIR:?}/temporal-web-tls/tls.crt
   temporal-web-tls-key:

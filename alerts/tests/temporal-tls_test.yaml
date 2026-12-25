@@ -1,0 +1,48 @@
+rule_files: [../temporal-tls.yaml]
+evaluation_interval: 1m
+tests:
+  # 14일 안에 만료하는 인증서를 읽은 채 1시간
+  - interval: 1m
+    input_series:
+      - {series: 'certificates_expiring{instance="history-0",service_name="history"}', values: "2x120"}
+      - {series: 'certificates_expiring{instance="matching-0",service_name="matching"}', values: "0x120"}
+      - {series: 'certificates_expired{instance="history-0",service_name="history"}', values: "0x120"}
+    alert_rule_test:
+      - {eval_time: 59m, alertname: TemporalCertificateExpiresWithin14Days, exp_alerts: []}
+      - eval_time: 61m
+        alertname: TemporalCertificateExpiresWithin14Days
+        exp_alerts:
+          - exp_labels: {severity: ticket, instance: history-0}
+            exp_annotations: {summary: "history-0: Temporal이 쓰는 인증서 2개의 만료까지 14일 미만. 발급과 다시 읽기를 확인"}
+      - {eval_time: 61m, alertname: TemporalCertificateExpired, exp_alerts: []}
+      - {eval_time: 61m, alertname: TemporalCertificateMetricsMissing, exp_alerts: []}
+
+  # 새 인증서를 읽으면 해소됨
+  - interval: 1m
+    input_series:
+      - {series: 'certificates_expiring{instance="history-0"}', values: "2x50 0x60"}
+    alert_rule_test:
+      - {eval_time: 90m, alertname: TemporalCertificateExpiresWithin14Days, exp_alerts: []}
+
+  - interval: 1m
+    input_series:
+      - {series: 'certificates_expired{instance="temporal"}', values: "0x10 1x10"}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: TemporalCertificateExpired, exp_alerts: []}
+      - eval_time: 13m
+        alertname: TemporalCertificateExpired
+        exp_alerts:
+          - exp_labels: {severity: page, instance: temporal}
+            exp_annotations: {summary: "temporal: Temporal이 쓰는 인증서 1개가 만료됨. 새 접속이 모두 실패함"}
+
+  # 지표가 사라짐. 마지막 표본 뒤 5분까지는 값이 있는 것으로 봄
+  - interval: 1m
+    input_series:
+      - {series: 'certificates_expiring{instance="temporal"}', values: "0x10 _x60"}
+    alert_rule_test:
+      - {eval_time: 25m, alertname: TemporalCertificateMetricsMissing, exp_alerts: []}
+      - eval_time: 35m
+        alertname: TemporalCertificateMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations: {summary: "Temporal의 인증서 만료 지표가 15분 동안 없음"}

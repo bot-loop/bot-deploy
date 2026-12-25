@@ -16,7 +16,7 @@ services:
           done
         }
         own 101 edge-tls
-        own 1000 temporal-pg-app temporal-internode-tls temporal-frontend-tls temporal-web-tls temporal-web-oidc opensearch-admin
+        own 1000 temporal-pg-app temporal-internode-tls temporal-frontend-tls temporal-worker-tls temporal-web-tls temporal-web-oidc opensearch-admin
         own 1001 langfuse-app langfuse-pg-app langfuse-redis-auth langfuse-clickhouse langfuse-s3 langfuse-oidc
     restart: "no"
     network_mode: none

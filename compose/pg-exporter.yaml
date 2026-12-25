@@ -90,7 +90,7 @@ services:
   # Postgres나 exporter를 기다리지 않음. 떠 있지 않은 것이 경보의 대상
   prometheus:
     <<: *common
-    labels: {bot-platform.config: "d9e30fb70ca4"}
+    labels: {bot-platform.config: "bfed84d32669"}
     image: docker.io/prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     user: "1001:1001"
     command:
@@ -102,6 +102,7 @@ services:
       - {source: prometheus-config, target: /etc/prometheus/prometheus.yaml}
       - {source: postgres-alerts, target: /etc/prometheus/rules/postgres.yaml}
       - {source: capacity-alerts, target: /etc/prometheus/rules/capacity.yaml}
+      - {source: temporal-tls-alerts, target: /etc/prometheus/rules/temporal-tls.yaml}
       - {source: temporal-alerts, target: /etc/prometheus/rules/temporal.yaml}
     volumes: ["${PROMETHEUS_DATA:?}:/prometheus"]
     depends_on:
@@ -144,6 +145,8 @@ configs:
     file: ../alerts/postgres.yaml
   capacity-alerts:
     file: ../alerts/capacity.yaml
+  temporal-tls-alerts:
+    file: ../alerts/temporal-tls.yaml
   temporal-alerts:
     file: ../alerts/temporal.yaml
   alertmanager-config:

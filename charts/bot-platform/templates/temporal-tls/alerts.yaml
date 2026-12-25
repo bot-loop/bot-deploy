@@ -1,0 +1,11 @@
+{{- /* 규칙은 Compose와 같은 alerts/의 파일. Temporal이 뜨지 않는 대기 데이터센터에는 만들지 않음 */ -}}
+{{- if and .Values.tags.data (ne (toString .Values.workloads.enabled) "false") }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bot-platform-temporal-tls-alerts
+  namespace: {{ .Release.Namespace }}
+data:
+  temporal-tls.yaml: |
+    {{- .Files.Get "alerts/temporal-tls.yaml" | required "alerts/temporal-tls.yaml이 없음" | nindent 4 }}
+{{- end }}

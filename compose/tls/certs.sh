@@ -2,7 +2,8 @@
 # cert-manager가 없는 Compose 대상의 인증서 발급과 검사. 이름·SAN·용도는 Helm 차트의 tls.certificates를 읽음
 # 사용법: compose/tls/certs.sh issue <디렉터리> [<CA 인증서> <CA 키>]
 #         compose/tls/certs.sh check <디렉터리>
-# issue: CA를 주지 않으면 <디렉터리>에 자체 서명 CA를 만듦. 남은 기간이 30일 미만이거나 검사에 실패한 인증서만 다시 발급
+# issue: CA를 주지 않으면 <디렉터리>에 자체 서명 CA를 만듦. 차트에서 ca를 적은 인증서는 받은 CA와 관계없이
+#        <디렉터리>/<ca>.crt의 전용 CA가 서명하고, 없으면 만듦. 남은 기간이 30일 미만이거나 검사에 실패한 인증서만 다시 발급
 # check: 체인, SAN, 용도, 키 짝, 14일 안 만료를 검사하고 하나라도 어긋나면 1. 만료 경보는 이 종료 코드를 씀
 set -euo pipefail
 
@@ -48,6 +49,9 @@ sans() {
 
 usages() { n=$1 list '.tls.certificates[strenv(n)].usages[]'; }
 
+# ca_of <이름>: 서명하는 CA의 파일 이름. 차트에 ca가 없으면 공통 CA인 ca
+ca_of() { n=$1 list '.tls.certificates[strenv(n)].ca // "ca"'; }
+
 # verify <디렉터리> <이름> <남아 있어야 하는 초> <현재 CA 인증서>
 verify() {
   local d=$1/$2 at usage uses want got
@@ -69,28 +73,38 @@ verify() {
     { echo "$2: 키와 인증서가 짝이 아님"; return 1; }
 }
 
+# new_ca <CA 이름> <키> <인증서>: 5년짜리 자체 서명 CA
+new_ca() {
+  local cn=$1
+  [ "$cn" != ca ] || cn=bot-platform-local-ca
+  quiet openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1825 \
+    -subj "/CN=$cn" -keyout "$2" -out "$3" -addext keyUsage=critical,keyCertSign,cRLSign
+}
+
 # 새 파일은 모두 임시 폴더에서 만들고 검사함. 하나라도 실패하면 <디렉터리>를 바꾸지 않음
 issue() {
-  local out=$1 ca_crt=${2:-} ca_key=${3:-} list name san eku new issued=
+  local out=$1 given_crt=${2:-} given_key=${3:-} list name san eku new ca ca_key issued=
   list=$(names)
   tmp=$(mktemp -d)
   trap 'rm -rf "${tmp:?}"' EXIT
   new=$tmp/new
   mkdir "$new"
-  if [ -n "$ca_crt" ]; then
-    [ -n "$ca_key" ] || die "CA 키가 필요함"
-    cp "$ca_crt" "$new/ca.crt"
-  elif [ -f "$out/ca.crt" ]; then
-    ca_key=$out/ca.key
-    cp "$out/ca.crt" "$new/ca.crt"
-  else
-    ca_key=$new/ca.key
-    quiet openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1825 \
-      -subj /CN=bot-platform-local-ca -keyout "$ca_key" -out "$new/ca.crt" \
-      -addext keyUsage=critical,keyCertSign,cRLSign
-  fi
   for name in $list; do
-    if verify "$out" "$name" $((30 * 86400)) "$new/ca.crt" >/dev/null; then
+    ca=$(ca_of "$name")
+    if [ "$ca" = ca ] && [ -n "$given_crt" ]; then
+      [ -n "$given_key" ] || die "CA 키가 필요함"
+      ca_key=$given_key
+      cp "$given_crt" "$new/ca.crt"
+    elif [ -f "$new/$ca.key" ]; then
+      ca_key=$new/$ca.key
+    elif [ -f "$out/$ca.crt" ]; then
+      ca_key=$out/$ca.key
+      cp "$out/$ca.crt" "$new/$ca.crt"
+    else
+      ca_key=$new/$ca.key
+      new_ca "$ca" "$ca_key" "$new/$ca.crt"
+    fi
+    if verify "$out" "$name" $((30 * 86400)) "$new/$ca.crt" >/dev/null; then
       echo "유지 $name"
       continue
     fi
@@ -106,10 +120,10 @@ issue() {
     mkdir "$new/$name"
     quiet openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
       -subj "/CN=${san%%$'\n'*}" -keyout "$new/$name/tls.key" -out "$tmp/csr"
-    quiet openssl x509 -req -in "$tmp/csr" -CA "$new/ca.crt" -CAkey "$ca_key" -days "$days" \
+    quiet openssl x509 -req -in "$tmp/csr" -CA "$new/$ca.crt" -CAkey "$ca_key" -days "$days" \
       -extfile "$tmp/ext" -out "$new/$name/tls.crt"
-    cp "$new/ca.crt" "$new/$name/"
-    verify "$new" "$name" 0 "$new/ca.crt" >&2
+    cp "$new/$ca.crt" "$new/$name/ca.crt"
+    verify "$new" "$name" 0 "$new/$ca.crt" >&2
     issued="$issued $name"
   done
   mkdir -p "$out"
@@ -120,10 +134,11 @@ issue() {
 }
 
 check() {
-  local list name bad=0
+  local list name ca bad=0
   list=$(names)
   for name in $list; do
-    verify "$1" "$name" $((14 * 86400)) "$1/ca.crt" || bad=1
+    ca=$(ca_of "$name")
+    verify "$1" "$name" $((14 * 86400)) "$1/$ca.crt" || bad=1
   done
   [ "$bad" -eq 0 ]
 }

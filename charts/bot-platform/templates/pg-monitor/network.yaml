@@ -16,4 +16,21 @@ spec:
         - ipBlock: {cidr: 192.168.0.0/16}
       ports:
         - {protocol: TCP, port: 10250}
+---
+# cert-manager는 다른 네임스페이스에 따로 설치함(charts/cert-manager-values.yaml)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-cert-manager
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: prometheus, app.kubernetes.io/instance: {{ .Release.Name }}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cert-manager}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: cert-manager}}
+      ports:
+        - {protocol: TCP, port: 9402}
 {{- end }}

@@ -26,7 +26,7 @@ spec:
     metadata:
       labels: {{- toYaml $labels | nindent 8 }}
       annotations:
-        checksum/config: {{ print (include (print $base "/_prometheus.yaml.tpl") .) (.Files.Get "alerts/postgres.yaml") (.Files.Get "alerts/capacity.yaml") (.Files.Get "alerts/temporal.yaml") (include (print .Template.BasePath "/pg-replica/metrics.yaml") .) | sha256sum }}
+        checksum/config: {{ print (include (print $base "/_prometheus.yaml.tpl") .) (.Files.Get "alerts/postgres.yaml") (.Files.Get "alerts/capacity.yaml") (.Files.Get "alerts/temporal.yaml") (include (print .Template.BasePath "/pg-replica/metrics.yaml") .) (include (print .Template.BasePath "/tls/alerts.yaml") .) (include (print .Template.BasePath "/temporal-tls/alerts.yaml") .) | sha256sum }}
     spec:
       serviceAccountName: prometheus
       enableServiceLinks: false
@@ -72,9 +72,11 @@ spec:
               - configMap: {name: bot-platform-postgres-alerts}
               {{- if ne (toString .Values.workloads.enabled) "false" }}
               - configMap: {name: bot-platform-temporal-alerts}
+              - configMap: {name: bot-platform-temporal-tls-alerts}
               {{- end }}
               # 대기 데이터센터에만 있음(templates/pg-replica/metrics.yaml)
               - configMap: {name: bot-platform-postgres-replica-alerts, optional: true}
+              - configMap: {name: bot-platform-tls-alerts}
   volumeClaimTemplates:
     - metadata: {name: data}
       spec:

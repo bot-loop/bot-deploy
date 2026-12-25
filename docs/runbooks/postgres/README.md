@@ -17,6 +17,7 @@
 | `PostgresRestoreCheckFailedRepeatedly` | [복구 리허설 연속 실패](restore-check-failed.md#postgresrestorecheckfailedrepeatedly) |
 | `PostgresReplicaClusterStale` | [대기 데이터센터의 지연](../postgres-dr.md#postgresreplicaclusterstale) |
 | `PostgresReplicaClusterAgeMissing` | [대기 데이터센터의 지연을 못 잼](../postgres-dr.md#postgresreplicaclusteragemissing) |
+| `TemporalCertificateExpired` | [Temporal 인증서 만료](../temporal/certificate-expiry.md#temporalcertificateexpired) |
 | `TemporalServiceMissing` | [Temporal 서비스의 지표 없음](../temporal/alerts.md#temporalservicemissing) |
 | `TemporalFrontendErrorsHigh` | [Temporal frontend 오류](../temporal/alerts.md#temporalfrontenderrorshigh) |
 | `TemporalWorkflowTasksNotPolled` | [워커 없는 봇 그룹](../temporal/alerts.md#temporalworkflowtasksnotpolled) |
@@ -32,6 +33,7 @@
 | `PostgresDiskUsageHigh`, `PostgresVolumeFullWithin30Days` | [디스크 가득 참](disk-full.md) | A, C |
 | `PostgresRestoreCheckFailed`, `PostgresRestoreCheckStale` | [복구 리허설 실패](restore-check-failed.md) | A, C |
 | `CertificateExpiresWithin14Days`, TLS 접속 실패 | [인증서 만료](certificate-expiry.md) | A, C |
+| `TemporalCertificateExpiresWithin14Days`, `TemporalCertificateMetricsMissing` | [Temporal 인증서 만료](../temporal/certificate-expiry.md) | A, C |
 | `failed calling webhook "mcluster.cnpg.io"`, 조정이 멈춤 | [운영자 장애](operator-down.md) | A |
 | 잘못된 쓰기나 마이그레이션 | [시점 복구](../postgres-cnpg-restore.md), C는 [백업 복구](../postgres-compose-restore.md#특정-시각으로-복구) | A, C |
 | 서버를 잃음 | [수동 승격](../postgres-manual-promote.md), 1대면 [백업 복구](../postgres-compose-restore.md) | C |

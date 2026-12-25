@@ -365,6 +365,7 @@ A는 CNPG `Pooler`(`charts/bot-platform/templates/pooler/`), B와 C는 같은 �
 | 볼륨 사용률 | kubelet의 `kubelet_volume_stats_*` | `node-exporter`. 데이터, WAL, 백업 볼륨을 읽기 전용으로 붙임 |
 | 기본 백업 시각 | Barman 플러그인 | 백업 컨테이너가 쓴 파일을 `node-exporter`가 읽음 |
 | 동기 대기 수 | `cnpg_collector_sync_replicas` | 위와 같음. postgres_exporter의 `pg_stat_replication_*`에는 `sync_state`가 없음 |
+| Temporal의 인증서 만료([만료 경보](temporal.md#만료-경보)) | 서버 파드의 9090, cert-manager의 9402 | `temporal`의 9090 |
 | 저장과 평가 | Prometheus 하나. 15초마다 수집, 30일이나 8GB까지 보관 | 같음 |
 | 알림 | Alertmanager 하나 | 같음. 설정은 `alerts/alertmanager.yaml` 한 파일 |
 

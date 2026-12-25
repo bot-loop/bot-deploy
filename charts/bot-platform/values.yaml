@@ -203,14 +203,28 @@ tls:
   clusterIssuer: local-ca
   # 인증서 이름은 Secret 이름과 같음. dnsNames마다 <이름>.<네임스페이스>[.svc[.cluster.local]]을 더함
   certificates:
+    # ca를 적은 인증서만 clusterIssuer 대신 전용 CA가 서명함(templates/temporal-tls/internode-ca.yaml).
+    # 봇과 Web UI의 인증서로 Temporal의 서비스 사이 포트에 접속하지 못하게 함
     temporal-internode-tls:
       dnsNames: [temporal-internode]
       usages: [server auth, client auth]
+      ca: temporal-internode-ca
     temporal-frontend-tls:
       dnsNames: [temporal-frontend]
       usages: [server auth, client auth]
     temporal-web-tls:
       dnsNames: [temporal-web]
+      usages: [client auth]
+    # Temporal 서버의 시스템 워크플로가 frontend에 낼 인증서
+    temporal-worker-tls:
+      dnsNames: [temporal-worker]
+      usages: [client auth]
+    # bot-runtime의 디스패처와 워커가 frontend에 낼 인증서
+    bot-dispatcher-tls:
+      dnsNames: [bot-dispatcher]
+      usages: [client auth]
+    bot-worker-tls:
+      dnsNames: [bot-worker]
       usages: [client auth]
     runtime-pg-server-tls:
       dnsNames: [runtime-pg-rw, runtime-pg-r, runtime-pg-ro]
@@ -363,6 +377,17 @@ temporal:
                 enabled: true
                 enableHostVerification: true
                 caFile: /etc/temporal/tls/postgres/ca.crt
+      # 바뀐 인증서 파일을 재시작 없이 다시 읽는 간격과, 읽어 둔 인증서의 만료를 세는 지표. 경로와 검증은 아래 server.tls가 만듦
+      tls:
+        refreshInterval: 5m
+        expirationChecks: {warningWindow: 336h, checkInterval: 10m}
+        # 서버가 frontend에 접속할 때 쓰는 인증서. 없으면 internode 인증서를 내고 frontend가 거부함
+        systemWorker:
+          certFile: /etc/temporal/tls/worker/tls.crt
+          keyFile: /etc/temporal/tls/worker/tls.key
+          client:
+            rootCaFiles: [/etc/temporal/tls/worker/ca.crt]
+            serverName: temporal-frontend
       metrics:
         prometheus:
           # 큐와 네임스페이스 이름의 -를 그대로 냄. 기본값은 _로 바꿔 이름이 봇 그룹과 달라짐. 값에 허용하는 문자만 기본값과 다름
@@ -377,6 +402,9 @@ temporal:
         namespace:
           - {name: bot-runtime, retention: 30d}
           - {name: ontology, retention: 30d}
+    # 멤버십 포트(693x)는 기본값이 평문. 시작할 때만 읽음
+    dynamicConfig:
+      system.enableRingpopTLS: [{value: true}]
     # 서비스마다 노드를 비울 때 한 파드씩만 내보내고, 새 파드를 받을 수 있는 노드에 고르게 나눔
     frontend:
       podDisruptionBudget: {maxUnavailable: 1}
@@ -431,9 +459,15 @@ temporal:
         secret:
           secretName: temporal-pg-server-tls
           items: [{key: ca.crt, path: ca.crt}]
+      - name: worker-tls
+        secret:
+          secretName: temporal-worker-tls
     additionalVolumeMounts:
       - name: postgres-ca
         mountPath: /etc/temporal/tls/postgres
+        readOnly: true
+      - name: worker-tls
+        mountPath: /etc/temporal/tls/worker
         readOnly: true
   admintools:
     image:

@@ -84,8 +84,8 @@ helm_reads_the_same_files() {
   # yq가 끝에 줄바꿈을 하나 더 붙임
   diff <(cat alerts/temporal.yaml; echo) <(config_map bot-platform-temporal-alerts temporal.yaml) &&
     diff <(cat dashboards/temporal/temporal.json; echo) <(config_map bot-platform-temporal-dashboard temporal.json) &&
-    yq 'select(.kind == "StatefulSet" and .metadata.name == "prometheus") | .spec.template.spec.volumes[].projected.sources[].configMap.name' \
-      "$tmp/helm.yaml" | grep -qx bot-platform-temporal-alerts
+    yq -e 'select(.kind == "StatefulSet" and .metadata.name == "prometheus") | .spec.template.spec.volumes[].projected.sources[].configMap.name |
+      select(. == "bot-platform-temporal-alerts")' "$tmp/helm.yaml"
 }
 
 # 규칙이 읽는 지표 이름이 두 대상의 수집 설정에 모두 남고, 규칙이 읽지 않는 이름은 남기지 않음
@@ -99,10 +99,14 @@ import re
 import sys
 
 configs = {t: json.load(open(f"{sys.argv[1]}/{t}-prometheus.json", encoding="utf-8")) for t in ("helm", "compose")}
-with open("alerts/temporal.yaml", encoding="utf-8") as f:
-    text = re.sub(r"^\s*#.*$", "", f.read(), flags=re.M)
+text = ""
+for path in ("alerts/temporal.yaml", "alerts/temporal-tls.yaml"):
+    with open(path, encoding="utf-8") as f:
+        text += re.sub(r"^\s*#.*$", "", f.read(), flags=re.M)
 # 지표 이름은 여는 중괄호나 범위 앞에 옴. temporal:*와 pg:*는 기록 규칙의 이름
-read = set(re.findall(r"(?<![\w:])([a-z_]+)(?=\{[a-z_]+[=!]|\[\d+[mhd]\])", text)) | {"persistence_requests"}
+read = set(re.findall(r"(?<![\w:])([a-z_]+)(?=\{[a-z_]+[=!]|\[\d+[mhd]\])", text))
+# 라벨 조건 없이 괄호 안에 혼자 있는 이름. 묶는 라벨은 뺌
+read |= set(re.findall(r"\(([a-z_]+)\)", re.sub(r"\b(?:by|on|without|ignoring) \([^)]*\)", "", text)))
 errors, keeps = [], {}
 for target, config in configs.items():
     jobs = {j["job_name"]: j for j in config["scrape_configs"]}
