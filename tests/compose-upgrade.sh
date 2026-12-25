@@ -42,7 +42,8 @@ cleanup() {
     docker volume ls -q --filter "label=com.docker.compose.project=$id-$p" | xargs docker volume rm >/dev/null 2>&1
   done
   docker network rm "$id-wire" "$id-addr-a" "$id-addr-b" >/dev/null 2>&1
-  docker images -q --filter "reference=test.invalid/*:*$id*" | sort -u | xargs docker rmi -f >/dev/null 2>&1
+  # 내용이 같으면 다른 실행의 이미지와 ID가 같으므로 이름으로 지움
+  docker images --format '{{.Repository}}:{{.Tag}}' --filter "reference=test.invalid/*:*$id*" | xargs docker rmi -f >/dev/null 2>&1
   # 리눅스에서는 컨테이너의 root가 만든 파일이 남음
   docker run --rm --network none -v "$work:/work" "$busybox" sh -c 'rm -rf /work/*' >/dev/null 2>&1
   rm -rf "${work:?}"
@@ -505,7 +506,20 @@ new_major_is_backed_up() {
   before=$(identity c runtime-pg)
   switch_major && is "$before" "$(identity c runtime-pg)" || return 1
   docker exec "$(ps_id c runtime-pg-backup)" pg-ops check || return 1
-  refused '이미 새 버전으로 전환함' upgrade c major-abort runtime "$work/major.env" || return 1
+  refused '이미 새 버전으로 전환함' upgrade c major-abort runtime "$work/major.env"
+}
+
+# 경로를 env 파일로 옮긴 뒤의 배포는 새 서버를 그대로 둠
+deploy_after_major_changes_nothing() {
+  local before
+  before=$(identity c runtime-pg)
+  cat "$work/major.env" >>"$work/c.env"
+  # 남은 temporal-pg의 메이저는 이 리허설에서 올리지 않음
+  dc c up -d --no-deps --wait runtime-pg runtime-pg-backup >"$work/up" 2>&1 || { cat "$work/up"; return 1; }
+  is "$before" "$(identity c runtime-pg)"
+}
+
+old_major_backup_does_not_count() {
   # 옛 메이저의 백업만 남은 것처럼 보이게 함. 그 백업으로는 새 서버를 복구할 수 없음
   mkdir -p "$work/old-backup"
   cat >"$work/old-backup/docker" <<SH
@@ -518,16 +532,6 @@ SH
   chmod +x "$work/old-backup/docker"
   use_pg test.invalid/postgresql:18.99 || return 1
   stub=$work/old-backup untouched '백업이 저장소 1에 없음' runtime-pg upgrade c postgres runtime && use_pg "$pg_major"
-}
-
-# 경로를 env 파일로 옮긴 뒤의 배포는 새 서버를 그대로 둠
-deploy_after_major_changes_nothing() {
-  local before
-  before=$(identity c runtime-pg)
-  cat "$work/major.env" >>"$work/c.env"
-  # 남은 temporal-pg의 메이저는 이 리허설에서 올리지 않음
-  dc c up -d --no-deps --wait runtime-pg runtime-pg-backup >"$work/up" 2>&1 || { cat "$work/up"; return 1; }
-  is "$before" "$(identity c runtime-pg)"
 }
 
 # ---------------------------------------------------------------- 서버 2대: 대기 서버 먼저
@@ -580,7 +584,8 @@ for t in setup usage_errors_stop single_server_starts config_change_is_refused s
   postgres_waits_for_backup single_postgres_minor_upgrade \
   deploy_after_upgrade_keeps_containers major_needs_its_own_commands unreplicable_tables_stop_major \
   schema_change_stops_switch different_rows_stop_switch broken_major_returns_to_old_server major_switch_keeps_commits \
-  new_major_is_backed_up deploy_after_major_changes_nothing pair_starts standby_goes_first primary_follows_with_short_outage; do
+  new_major_is_backed_up deploy_after_major_changes_nothing \
+  old_major_backup_does_not_count pair_starts standby_goes_first primary_follows_with_short_outage; do
   ran=$((ran + 1))
   t0=$SECONDS
   if "$t" >"$work/result" 2>&1; then
