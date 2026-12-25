@@ -62,14 +62,17 @@ static_rehearsal_starts_one_minor_before() {
     { echo "tests/compose-upgrade.sh의 server_first $old 는 $new 의 바로 앞 마이너가 아님"; return 1; }
 }
 # 이 표시가 없으면 이미지가 바뀐 스키마 Job 때문에 Argo CD의 동기화가 멈춤(docs/design/tasks/dp-argocd.md)
-static_schema_job_is_recreated_by_argocd() {
+# 차트가 네임스페이스 Job에도 붙이는 것은 같은 문서에 적음. 차트를 올려 달라지면 문서도 고침
+static_jobs_are_recreated_by_argocd() {
   local values got
   for values in "-f values-local.yaml" "-f values-company.yaml -f tests/fixtures/values/company-site.yaml"; do
     # shellcheck disable=SC2086 # 인자마다 나눔
     got=$(helm template bot-platform "$chart" -n "$ns" $values 2>/dev/null |
-      yq 'select(.kind == "Job" and .metadata.name == "bot-platform-temporal-schema-*") | .metadata.annotations |
-        ."argocd.argoproj.io/hook" + " " + ."argocd.argoproj.io/hook-delete-policy"')
-    [ "$got" = "Sync BeforeHookCreation" ] || { echo "$values: 스키마 Job의 hook: $got"; return 1; }
+      yq -N 'select(.kind == "Job" and .metadata.labels."app.kubernetes.io/name" == "temporal") |
+        (.metadata.name | sub("-[0-9].*", "")) + " " + .metadata.annotations."argocd.argoproj.io/hook" + " " +
+        .metadata.annotations."argocd.argoproj.io/hook-delete-policy"' | sort)
+    [ "$got" = "bot-platform-temporal-namespace Sync BeforeHookCreation
+bot-platform-temporal-schema Sync BeforeHookCreation" ] || { echo "$values: Temporal Job의 hook: $got"; return 1; }
   done
 }
 
@@ -118,9 +121,16 @@ server_pods() {
   k get pods -l 'app.kubernetes.io/name=temporal,app.kubernetes.io/component in (frontend,history,matching,worker,admintools,web)' -o json |
     yq -p=json -oy '.items[] | select(.metadata.deletionTimestamp == null) | .metadata.uid + " " + .spec.containers[0].image' | sort
 }
-# snapshot: 파드와 이미지, 스키마 버전, Job. 거부한 명령의 앞뒤가 같아야 함
+# server_generations: 스펙을 고칠 때마다 늘어남. 바꿨다가 되돌려 파드가 그대로인 것도 드러남
+server_generations() {
+  k get deployments -l app.kubernetes.io/name=temporal \
+    -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.generation}{"\n"}{end}' | sort >"$tmp/generations" &&
+    [ "$(wc -l <"$tmp/generations")" -eq 6 ] || { echo "Temporal의 Deployment가 여섯이 아님" >&2; return 1; }
+  cat "$tmp/generations"
+}
+# snapshot: 파드와 이미지, Deployment의 세대, 스키마 버전, Job. 거부한 명령의 앞뒤가 같아야 함
 snapshot() {
-  server_pods && k get jobs -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort && schema_versions
+  server_pods && server_generations && k get jobs -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort && schema_versions
 }
 # untouched <문구> <명령>...
 untouched() {
@@ -260,13 +270,14 @@ kind_refuses_while_schema_job_runs() {
 }
 # 스키마 도구의 계정이 표를 고칠 수 없게 해 실제 도구가 실패하게 함. 서버는 계속 읽고 씀
 kind_failed_schema_stops() {
-  local before
+  local before after
   pg_admin 'ALTER TABLE executions_visibility OWNER TO postgres; GRANT ALL ON executions_visibility TO temporal' temporal_visibility || return 1
-  before=$(server_pods) || return 1
-  refused '스키마 갱신이 실패함(Failed). 서버는 전 이미지로 계속 돎' script upgrade &&
-    grep -qF 'must be owner of table executions_visibility' "$tmp/refused" || return 1
-  [ "$before" = "$(server_pods)" ] ||
-    { echo "스키마가 실패했는데 서버 파드가 바뀜"; return 1; }
+  before=$(server_pods && server_generations) || return 1
+  refused '스키마 갱신이 실패함(Failed). 서버는 전 이미지로 계속 돎' script upgrade || return 1
+  grep -qF 'must be owner of table executions_visibility' "$tmp/refused" || { echo "SQL 오류가 출력에 없음"; return 1; }
+  after=$(server_pods && server_generations) || return 1
+  [ "$before" = "$after" ] ||
+    { echo "스키마가 실패했는데 서버를 바꿈"; diff <(echo "$before") <(echo "$after"); return 1; }
   runs "$server_first" "$tools_first" && progress 5 &&
     pg_admin 'ALTER TABLE executions_visibility OWNER TO temporal' temporal_visibility
 }
@@ -375,11 +386,11 @@ diagnose() {
   echo "--- 진단"
   k get cluster,pods,jobs -o wide
   k get events --sort-by=.lastTimestamp | tail -n 40
-  k logs -l app.kubernetes.io/name=temporal --all-containers --prefix --tail=8
+  k logs -l app.kubernetes.io/name=temporal --all-containers --ignore-errors --prefix --tail=8
   k exec client -- tail -n 20 /tmp/flow.err
 }
 
-run static_rehearsal_starts_one_minor_before static_schema_job_is_recreated_by_argocd
+run static_rehearsal_starts_one_minor_before static_jobs_are_recreated_by_argocd
 if [ "$mode" = all ]; then
   scenario kind_starts_old_version kind_flows_start kind_requires_backup kind_refuses_skipped_minor kind_refuses_other_changes \
     kind_refuses_while_schema_job_runs kind_failed_schema_stops kind_broken_server_returns_to_previous_image kind_upgrades_one_minor kind_rolls_back_once \

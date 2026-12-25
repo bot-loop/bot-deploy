@@ -93,7 +93,7 @@ docs/runbooks/temporal-upgrade.sh upgrade $VALUES
 
 ### 스키마 Job이 실패했을 때
 
-1. 출력에 나온 SQL 오류를 봄. 전체 로그는 `kubectl -n bot-platform logs job/bot-platform-temporal-schema-upgrade --all-containers`
+1. 출력에 나온 SQL 오류를 봄. 전체 로그는 `kubectl -n bot-platform logs job/bot-platform-temporal-schema-upgrade --all-containers --ignore-errors`
 2. 원인을 고친 뒤 `upgrade`를 다시 실행. 도구는 DB에 적힌 버전 다음부터 이어서 적용함
 3. 바로 고칠 수 없으면 전 서버로 둔 채 이슈를 만듦. 이미 적용된 표나 열을 손으로 되돌리지 않음
 
@@ -109,7 +109,7 @@ tctl workflow list -n bot-runtime --query 'ExecutionStatus = "Running"' --limit 
 1. 버전이 올린 버전과 같음
 2. 올리기 전에 돌던 실행 하나를 골라 이어서 진행하거나 끝나는지 봄
 3. 30분 동안 [Temporal 경보](../design/temporal.md#지표와-경보)가 울리지 않음. 새 API를 권한 표에 넣지 않았으면 `TemporalRequestDenied`가 울림
-4. PR을 병합하고 동기화를 되돌림. 이미지가 이미 같아 서버 파드는 다시 뜨지 않음. 차트의 스키마 Job은 새 이미지로 한 번 더 돌고 바꿀 것 없이 끝남([이유](../design/tasks/dp-argocd.md#temporal-스키마-job))
+4. PR을 병합하고 동기화를 되돌림. 이미지가 이미 같아 서버 파드는 다시 뜨지 않음. 차트의 스키마 Job과 네임스페이스 Job은 새 이미지로 한 번 더 돌고 바꿀 것 없이 끝남([이유](../design/tasks/dp-argocd.md#temporal-스키마-job))
 
    ```sh
    argocd app sync bot-platform-data && argocd app wait bot-platform-data --sync --health

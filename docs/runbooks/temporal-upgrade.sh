@@ -122,7 +122,7 @@ preflight() {
   for service in "${deployments[@]}"; do require_ready "$service"; done
   require_images_only
   state=$(job_state) || die "중단: 스키마 Job의 상태를 읽지 못함"
-  [ "$state" != running ] || die "중단: 앞서 시작한 스키마 Job이 아직 돌고 있음: kubectl -n bot-platform logs job/$schema_job --all-containers"
+  [ "$state" != running ] || die "중단: 앞서 시작한 스키마 Job이 아직 돌고 있음: kubectl -n bot-platform logs job/$schema_job --all-containers --ignore-errors"
   "$root/docs/runbooks/postgres-upgrade.sh" check temporal-pg
   echo "확인 끝: $old -> $new"
 }
@@ -144,7 +144,8 @@ update_schema() {
     state=$(job_state) || state=running
   done
   [ "$state" = Complete ] || {
-    k logs "job/$schema_job" --all-containers --tail=40 >&2 || true
+    # 앞 단계가 실패하면 뒤 컨테이너의 로그는 없음. kubectl이 읽는 순서는 매번 달라, 그 오류에서 멈추면 SQL 오류가 빠짐
+    k logs "job/$schema_job" --all-containers --ignore-errors --tail=40 >&2 || true
     die "중단: 스키마 갱신이 실패함($state). 서버는 전 이미지로 계속 돎"
   }
   echo "스키마 갱신 완료"
