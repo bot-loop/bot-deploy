@@ -1,6 +1,6 @@
 # CloudNativePG 업그레이드
 
-- 대상: 형태 A의 네 클러스터와 CNPG 운영자. Compose(형태 C)의 마이너는 [수동 승격 런북](postgres-manual-promote.md#정기-점검과-업그레이드)
+- 대상: 형태 A의 네 클러스터와 CNPG 운영자. Compose(형태 C)는 [Compose 업그레이드](compose-upgrade.md)
 - 주기: 마이너는 분기마다, 보안 수정은 바로. 메이저는 지원 종료 1년 전까지
 - 저장소 루트에서 실행. `kubectl`, `yq`(mikefarah v4), `bash`가 필요
 - 순서: 로컬 리허설(`tests/cnpg-upgrade.sh`) → 사내 스테이징 → 운영. 운영에서는 `langfuse-pg`로 시작하고 `runtime-pg`를 마지막에
