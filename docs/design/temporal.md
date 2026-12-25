@@ -362,6 +362,13 @@ bot-runtime의 워커는 아직 지표를 내지 않아 SDK 패널은 비어 있
 - 나머지 넷(`TemporalPersistenceLatencyHigh`, `TemporalShardWaitHigh`, `TemporalActivityTasksNotPolled`, `TemporalTaskQueueBacklogOld`)은 규칙 테스트에서만 울려 봄
 - 호출 등급 경보의 절차는 [런북](../runbooks/temporal/alerts.md)
 
+## 버전 올리기
+
+이슈 #37. 절차와 릴리스 추적은 [업그레이드 런북](../runbooks/temporal-upgrade.md), Compose는 [Compose 업그레이드](../runbooks/compose-upgrade.md#temporal).
+
+- 스키마 Job이 성공한 뒤 네 서비스를 하나씩 바꿈. 마이너를 건너뛰는 변경과 스키마 갱신 실패는 서버를 바꾸기 전에 멈춤
+- 스크립트를 거치지 않은 이미지 변경을 막는 정책은 없음. [Postgres](../runbooks/postgres-upgrade.md#이미지를-바꾸는-순서)와 다른 점
+
 ## 확인하지 못한 것
 
 - 사내 클러스터의 노드 비우기와 노드 그룹 교체. 위 측정은 kind 한 대 안의 노드 넷

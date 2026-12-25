@@ -2,6 +2,7 @@
 # CloudNativePG 클러스터의 Postgres 이미지를 올림. 절차와 이유: docs/runbooks/postgres-upgrade.md
 # 사용법:
 #   postgres-upgrade.sh backup <클러스터>                      원격 저장소에 기본 백업
+#   postgres-upgrade.sh check <클러스터>                       26시간 안의 백업과 WAL 아카이브만 확인
 #   postgres-upgrade.sh start <클러스터> <이미지> <기록 파일>  백업 확인, 전 상태 기록, 이미지 변경
 #   postgres-upgrade.sh finish <클러스터> <기록 파일>          확장과 통계 갱신, 전후 대조
 #   postgres-upgrade.sh revert <클러스터>                      pg_upgrade가 실패했을 때 이전 이미지로
@@ -110,6 +111,7 @@ check_backup() {
   [ "$archiving" = True ] || die "중단: $1의 WAL 아카이브가 멈춰 있음"
   echo "백업 확인 ${server}: ${age}초 전"
 }
+check() { check_backup "$1"; }
 
 # 명령 치환 안에서는 set -e가 꺼지므로 실패를 하나씩 돌려줌. 빠진 DB가 있는 기록으로는 대조할 수 없음.
 # 채우지 않은 구체화 뷰(WITH NO DATA)는 읽을 수 없고 행도 없어 세지 않음
@@ -249,6 +251,6 @@ revert() {
 }
 
 case "${1:-} $#" in
-  "backup 2" | "record 2" | "revert 2" | "compare 3" | "finish 3" | "start 4") "$@" ;;
-  *) sed -n '3,9s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  "backup 2" | "check 2" | "record 2" | "revert 2" | "compare 3" | "finish 3" | "start 4") "$@" ;;
+  *) sed -n '3,10s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

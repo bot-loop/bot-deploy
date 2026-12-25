@@ -67,6 +67,7 @@ argocd app sync bot-platform
 3. `bot-platform-services`가 `main`을 읽어 맞춤
 
 - Postgres 이미지를 바꾸는 PR은 클러스터를 먼저 올린 뒤 병합함([업그레이드 런북](../../runbooks/postgres-upgrade.md#이미지를-바꾸는-순서)). 먼저 병합하면 `bot-platform-data`의 동기화가 정책에 막혀 실패함
+- Temporal 서버의 버전 PR도 스크립트로 먼저 올린 뒤 병합함([업그레이드 런북](../../runbooks/temporal-upgrade.md)). 먼저 병합하면 막는 정책이 없어 백업과 마이너 간격을 확인하지 않고 바뀜
 - 서비스를 처음 더하는 PR은 `dp-umbrella.md`의 「서비스 차트 추가」를 따름
 - 서비스 저장소 CI의 PR 생성은 아직 없음. 서비스 차트가 나온 뒤 서비스 저장소에서 만듦
 
@@ -122,6 +123,29 @@ argocd app wait bot-platform-operators --sync --health
 
 앞 단계가 실패하면 뒤 단계를 동기화하지 않고 「되돌림」을 따름.
 
+### Temporal 스키마 Job
+
+- 이름에 차트 버전과 리비전만 들어가고 Argo CD에서는 리비전이 늘 1. 차트 버전 그대로 이미지만 바꾸면 같은 이름의 Job을 고쳐야 하는데 쿠버네티스가 `field is immutable`로 거부함
+- `values.yaml`의 `temporal.schema.jobAnnotations`로 Argo CD의 `Sync` hook으로 둠. 동기화할 때마다 앞 Job을 지우고(`BeforeHookCreation`) 다시 만듦. 스키마 도구는 이미 적용한 버전을 건너뛰어 다시 돌아도 바뀌는 것이 없음
+- Job이 끝나야 동기화가 끝남. 실패하면 `backoffLimit`(100)까지 다시 시도하는 동안 `waiting for completion of hook`으로 남음
+
+2026-12-26에 개인 맥의 kind에서 Argo CD v3.6.7로 확인. 위 Application과 같은 `automated`, `ServerSideApply=true`에 Job 하나와 ConfigMap 하나를 둔 시험용 저장소.
+
+| Job의 표시 | 이미지만 바꾼 커밋의 결과 |
+|---|---|
+| 없음 | 비교가 `Failed to compare desired state to live state`로 실패. 동기화가 시작되지 않아 같은 Application의 다른 변경도 적용되지 않음 |
+| `sync-options: Force=true,Replace=true` | 같음. 비교가 먼저 실패해 옵션이 쓰이지 않음 |
+| 위에 `compare-options: ServerSideDiff=false`를 더함 | 같음 |
+| `hook: Sync`, `BeforeHookCreation` | 새 이미지의 Job이 끝나고 `Synced`. Argo CD 표시 없이 Helm `post-upgrade`만 붙인 시험용 Job은 `PostSync`로 돎 |
+
+- 차트 1.10은 `schema.jobAnnotations`를 네임스페이스 Job(`bot-platform-temporal-namespace`)에도 붙이고, 따로 정하는 값이 없음
+  - Argo CD 표시가 있는 객체는 Helm hook 종류를 무시함([v3.6.7 소스](https://github.com/argoproj/argo-cd/blob/v3.6.7/gitops-engine/pkg/sync/hook/hook.go)). 이 Job은 `post-install,post-upgrade`가 있어도 `PostSync`로 가지 않고 `Sync` 단계에서 스키마 Job, 서버와 함께 시작함
+  - 서버가 답하기 전의 시도는 실패하고 `OnFailure`로 다시 함. 네임스페이스가 이미 있으면 조회만 하고 끝남. 서버가 끝내 뜨지 않으면 이 Job도 `backoffLimit`(100)까지 동기화를 붙잡음
+  - 지우는 정책은 두 표시를 합침([소스](https://github.com/argoproj/argo-cd/blob/v3.6.7/gitops-engine/pkg/sync/hook/delete_policy.go)). Helm의 `hook-succeeded`가 남아 있어 성공하면 지워짐
+  - 직접 `helm`으로 설치할 때는 Helm hook 그대로 서버를 적용한 뒤에 돎
+  - 렌더링과 소스로 확인. 이 Job을 Argo CD로 돌려 보지는 못함
+- 표시가 없던 Job이 남아 있으면 hook으로 바꾸는 첫 동기화는 그 Job을 지우기만 하고 새로 만들지 않음. 이 표시가 없는 버전을 Argo CD로 배포한 적이 있으면 `kubectl -n bot-platform delete job -l app.kubernetes.io/name=temporal,app.kubernetes.io/component=database`를 먼저 실행
+
 ## 되돌림
 
 `targetRevision`을 이전 커밋으로 바꾸고 상위 Application을 동기화. 세 Application이 모두 그 커밋을 읽음. 값 저장소는 `main` 그대로.
@@ -147,7 +171,6 @@ argocd app sync bot-platform
 - Argo CD 적용 전체. Application 스키마 검증, 여러 소스의 값 파일 읽기, wave 대기, 위 명령
 - 사내 Argo CD 버전. 여러 소스와 `helm.valuesObject`를 지원해야 함
 - 리소스 추적 방식이 label이면 차트의 `app.kubernetes.io/instance`를 덮음. 기본값인 annotation인지 확인
-- Temporal 스키마 Job은 이름에 차트 버전과 리비전만 들어감. 차트 버전 그대로 이미지만 올리면 Job 수정이 거부될 것으로 예상
 - Helm `pre-install` hook인 `bot-platform-s3-sftp-secret`은 동기화마다 새 값이 될 것으로 예상. 읽는 파드는 없음
 
 ## 출처

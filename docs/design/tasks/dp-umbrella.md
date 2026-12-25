@@ -126,6 +126,7 @@
 | `temporal.server.config.namespaces` | `bot-runtime`, `ontology`, 보관 30일 | [네임스페이스](../temporal.md#네임스페이스) |
 | `temporal`의 다섯 구성요소의 `podDisruptionBudget`, `topologySpreadConstraints` | `maxUnavailable: 1`, 노드 기준 `maxSkew: 1` | [노드 하나를 비울 때](../temporal.md#노드-하나를-비울-때) |
 | `temporal.schema.useHelmHooks` | `false` | 위 결정 |
+| `temporal.schema.jobAnnotations` | `argocd.argoproj.io/hook: Sync`, `argocd.argoproj.io/hook-delete-policy: BeforeHookCreation` | 이미지만 바뀐 Job은 고칠 수 없음. 네임스페이스 Job에도 붙어 `PostSync` 대신 `Sync`에서 돎([Argo CD 계약](dp-argocd.md#temporal-스키마-job)) |
 | `otel-collector.mode` | `statefulset` | 디스크 큐를 파드별 볼륨에 둠([관측 구성](../obs.md#디스크-큐)) |
 | `langfuse.langfuse.features.telemetryEnabled` | `false` | 외부로 사용 통계를 보내지 않음 |
 | 두 datastore의 `sql.tls` | `enabled`·`enableHostVerification` `true`, `caFile` `/etc/temporal/tls/postgres/ca.crt` | Postgres가 평문을 거부. 다른 값은 스키마가 거부 |

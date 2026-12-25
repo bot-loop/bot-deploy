@@ -516,6 +516,12 @@ temporal:
   schema:
     # hook은 같은 릴리스가 만드는 temporal-pg보다 먼저 돌아 끝나지 않음
     useHelmHooks: false
+    # Job의 이름에 이미지가 없어, 이미지가 바뀌면 Argo CD가 고칠 수 없는 필드로 보고 동기화를 멈춤. 동기화마다 지우고 다시 만들게 함
+    # Force, Replace 옵션으로는 풀리지 않음(docs/design/tasks/dp-argocd.md 「Temporal 스키마 Job」)
+    # 차트가 네임스페이스 Job에도 붙임. 그 Job은 Helm의 post-install, post-upgrade가 무시되고 서버와 함께 시작함
+    jobAnnotations:
+      argocd.argoproj.io/hook: Sync
+      argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
     # 스키마 Job과 네임스페이스 Job의 컨테이너마다
     resources:
       requests:

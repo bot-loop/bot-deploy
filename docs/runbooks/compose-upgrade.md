@@ -1,6 +1,6 @@
 # Compose 업그레이드
 
-- 대상: 형태 C(쿠버네티스 없는 서버)와 개인 맥의 봇 서비스, Temporal, Postgres. 쿠버네티스의 Postgres는 [Postgres 업그레이드](postgres-upgrade.md)
+- 대상: 형태 C(쿠버네티스 없는 서버)와 개인 맥의 봇 서비스, Temporal, Postgres. 쿠버네티스는 [Postgres 업그레이드](postgres-upgrade.md)와 [Temporal 서버 업그레이드](temporal-upgrade.md)
 - 형태 C에는 롤링이 없어 컨테이너를 하나씩 교체하고 그동안 그 구성요소가 멈춤
 - 모든 단계는 `docs/runbooks/compose-upgrade.sh`로 실행. `docker compose`와 `yq`(mikefarah v4)가 필요하고 배포에 쓰는 계정으로 저장소 루트에서 실행
 - 아래 `env`는 배포할 때 주는 env 파일. 사내 서버는 `env/company.env env/company.private.env`, 맥은 `env/local.env`
@@ -60,7 +60,7 @@ docs/runbooks/compose-upgrade.sh rollback bot-approval env/company.env env/compa
 docs/runbooks/compose-upgrade.sh temporal env/company.env env/company.private.env
 ```
 
-1. PR을 만들기 전에 [릴리스 노트](https://github.com/temporalio/temporal/releases)를 읽음. 경로에 있는 패치 버전의 노트까지
+1. PR을 만들기 전에 [릴리스 노트](https://github.com/temporalio/temporal/releases)를 읽음. 경로에 있는 패치 버전의 노트까지. 확인 주기와 PR에서 바꿀 파일은 [Temporal 서버 업그레이드](temporal-upgrade.md#릴리스-추적)
 2. 지금 마이너의 최신 패치로 먼저 올림. 그다음 마이너 하나. 두 단계 이상이면 PR과 실행을 나눔
 3. `compose/data.yaml`의 `temporal`, `temporal-schema`, `temporal-namespaces`를 같은 버전으로 바꿈. Helm 쪽 값과 `versions.yaml`도 같은 PR
 4. 명령을 실행. `temporal-schema`가 두 DB의 스키마를 올린 뒤 서버를 교체하고, 새 `admin-tools`로 네임스페이스를 읽어 서버가 DB까지 답하는지 확인
