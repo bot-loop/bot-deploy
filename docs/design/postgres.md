@@ -53,8 +53,9 @@
 | `max_connections` | `temporal-pg`만 300 | Temporal이 풀을 거치지 않음([DB 연결](temporal.md#db-연결)) |
 
 - `failoverQuorum`의 대가: 주 서버와 대기 하나가 함께 죽으면 남은 대기로 자동 승격하지 않음. CNPG의 판정식은 `R + W > N`(승격할 수 있는 동기 대기 수 + 1 > 2)이라 대기 둘이 모두 준비 상태여야 승격함. 대기 하나를 점검하는 동안 주 서버가 죽어도 같음
-  - 이때 쓰기는 주 서버나 다른 대기가 돌아올 때까지 멈추고 RTO 2분을 지키지 못함. 남은 대기를 올리면 확인된 커밋을 잃을 수 있어 사람이 판단함. 절차는 「자동 장애 조치 실패, 주 서버 없음」 런북에 둠
+  - 이때 쓰기는 주 서버나 다른 대기가 돌아올 때까지 멈추고 RTO 2분을 지키지 못함. 남은 대기를 올리면 확인된 커밋을 잃을 수 있어 사람이 판단함. 절차는 [주 서버 없음 런북](../runbooks/postgres/primary-missing.md)에 둠
 - CNPG 운영자 둘은 `topologySpreadConstraints`로 서로 다른 노드에 둠. 주 서버의 노드에 운영자가 모두 있으면 그 노드가 죽을 때 승격을 지시할 운영자가 없음
+- 운영자가 Barman 플러그인에 닿지 못하면 조정 전체가 멈춰 장애 조치도 하지 않음. 플러그인을 2개로 두어도 두 파드의 노드를 함께 잃으면 다른 노드에 다시 뜰 때까지 승격이 늦음. [첫 리허설](../runbooks/postgres/rehearsals.md#2026-12-25-형태-a)에서 확인
 - `switchoverDelay` 안에 종료 체크포인트가 끝나지 않으면 immediate shutdown으로 넘어가고, 새 주 서버에 도달하지 못한 WAL은 잃을 수 있음
 - `temporal_visibility`는 CNPG `Database` 리소스로 만듦
 
@@ -231,6 +232,7 @@ docker compose exec -u postgres restore-check /opt/restore-check/restore-check r
 - 주 서버 장애 조치는 사람이 지켜보며 함
   - A: 업무 시간 밖에 `kubectl -n bot-platform delete pod <주 서버 파드> --force`. 새 주 서버가 뜬 시각과 쓰기가 다시 되는 시각을 적음. 자동 테스트는 `tests/cnpg-failover.sh`
   - C 서버 2대: [수동 승격 런북](../runbooks/postgres-manual-promote.md)
+- 분기마다 돌아가며 하는 장애와 기록 양식은 [리허설과 장애 기록](../runbooks/postgres/rehearsals.md)
 - 결과는 [`docs/measurements/restore-check.md`](../measurements/restore-check.md)에 한 줄씩 더함
 
 #### 리허설 이미지 고정
@@ -350,6 +352,7 @@ A는 CNPG `Pooler`(`charts/bot-platform/templates/pooler/`), B와 C는 같은 �
 | 복구 리허설이 돌지 않음 | 마지막 리허설이 8일 넘게 지남 | 티켓 | `PostgresRestoreCheckStale` |
 | 디스크 가득 참 예상 | 14일 추세로 30일 안. 자료가 14일에 못 미치면 예측하지 않음 | 티켓 | `PostgresVolumeFullWithin30Days`([산정과 비교](../measurements/postgres-capacity.md#증가-추세-경보)) |
 
+- 호출 등급의 경보마다 [런북](../runbooks/postgres/README.md#호출-경보)에 절차가 하나씩 있다. 호출 경보를 더하거나 이름을 바꾸면 런북도 같이 고친다. `tests/runbooks.sh`가 대조한다
 - 임계값은 시작값이다. 첫 달 운영 기록으로 고친다
 - 규칙은 `alerts/postgres.yaml`과 `alerts/capacity.yaml`(증가 추세), 테스트는 `alerts/tests/`. 경보마다 울리는 경우와 울리지 않는 경우를 임계값의 양쪽에서 본다
 - 차트는 자기 폴더 밖의 파일을 읽지 못해 `charts/bot-platform/alerts/`에 `alerts/`의 파일을 가리키는 심볼릭 링크를 둔다. Helm은 렌더링할 때 링크를 따라갔다고 INFO 줄을 남긴다
@@ -474,22 +477,26 @@ Compose에서 다른 점
 
 ## 장애 런북 목록
 
+경보 이름으로 찾을 때는 [런북 색인](../runbooks/postgres/README.md).
+
 | 런북 | 해당 형태 |
 |---|---|
-| 자동 장애 조치 실패, 주 서버 없음 | A |
+| [자동 장애 조치 실패, 주 서버 없음](../runbooks/postgres/primary-missing.md) | A, C(1대) |
 | [수동 승격과 옛 주 서버 격리](../runbooks/postgres-manual-promote.md) | C(2대) |
 | [서버 교체 후 원격 백업 복구](../runbooks/postgres-compose-restore.md) | C(1대) |
-| 동기 대기 없음, 동기 해제와 복원 | A, C(2대) |
-| 복제 지연과 복제 슬롯 WAL 적체 | A, C(2대) |
-| WAL 아카이브 실패 | A, C |
-| 디스크 가득 참 | A, C |
-| 연결 고갈 | A, B, C |
+| [동기 대기 없음, 동기 해제와 복원](../runbooks/postgres/sync-standby-missing.md) | A, C(2대) |
+| [복제 지연과 복제 슬롯 WAL 적체](../runbooks/postgres/replication-lag.md) | A, C(2대) |
+| [WAL 아카이브 실패](../runbooks/postgres/wal-archive-failure.md) | A, C |
+| [디스크 가득 참](../runbooks/postgres/disk-full.md) | A, C |
+| [연결 고갈](../runbooks/postgres/connections-exhausted.md) | A, B, C |
 | [잘못된 쓰기와 시점 복구](../runbooks/postgres-cnpg-restore.md) | A. B, C는 따로 |
 | [데이터센터 전환](../runbooks/postgres-dr.md) | A. C는 따로 |
-| 인증서 만료 | A, B, C |
+| [인증서 만료](../runbooks/postgres/certificate-expiry.md) | A, C. B는 [우리 쪽 확인](../runbooks/postgres/shared-pg.md)만 |
 | [Postgres와 CNPG 업그레이드](../runbooks/postgres-upgrade.md) | A |
-| CNPG 운영자 장애 | A |
-| 운영 팀 연락과 우리 쪽 확인 | B |
+| [CNPG 운영자 장애](../runbooks/postgres/operator-down.md) | A |
+| [복구 리허설 실패](../runbooks/postgres/restore-check-failed.md) | A, C |
+| [리허설 일정과 기록](../runbooks/postgres/rehearsals.md) | A, B, C |
+| [운영 팀 연락과 우리 쪽 확인](../runbooks/postgres/shared-pg.md) | B |
 
 ## 출처
 
