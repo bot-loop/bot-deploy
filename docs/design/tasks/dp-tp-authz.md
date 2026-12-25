@@ -84,11 +84,13 @@ type Grant struct {
 type Reason string
 
 const (
-	ReasonUnknownSubject  Reason = "unknown_subject"
-	ReasonUnknownAPI      Reason = "unknown_api"
-	ReasonAPINotAllowed   Reason = "api_not_allowed"
-	ReasonNamespace       Reason = "namespace_not_allowed"
-	ReasonTerminatePolicy Reason = "terminate_policy"
+	ReasonUnknownSubject    Reason = "unknown_subject"
+	ReasonUnknownAPI        Reason = "unknown_api"
+	ReasonAPINotAllowed     Reason = "api_not_allowed"
+	ReasonNamespace         Reason = "namespace_not_allowed"
+	ReasonTerminatePolicy   Reason = "terminate_policy"
+	ReasonInternalTaskQueue Reason = "internal_task_queue"
+	ReasonInternalWorkflow  Reason = "internal_workflow"
 )
 
 // 허용이면 빈 Reason. 부수 효과 없음
@@ -99,7 +101,7 @@ func NewAuthorizer(logger log.Logger, metrics metrics.Handler) authorization.Aut
 ```
 
 - `Claims.Subject`는 CN, `Claims.Extensions`는 `[]Grant`. 서버의 `Claims.System`과 `Claims.Namespaces`는 비워 둠. 기본 Authorizer로 바뀌어도 권한이 생기지 않음
-- 판정 순서: 주체 → 아는 API → 역할의 허용 목록 → 네임스페이스 → 종료 옵션. 처음 걸린 이유 하나를 돌려줌
+- 판정 순서: 주체 → 아는 API → 역할의 허용 목록 → 네임스페이스 → 종료 옵션 → 내부 큐 → 내부 워크플로. 처음 걸린 이유 하나를 돌려줌
 - 주체에 `Grant`가 여럿이면 하나라도 허용하면 허용. 모두 거부면 판정 순서에서 가장 뒤까지 간 `Grant`의 역할과 이유를 돌려줌
 - 허용 결과의 `Principal`: `system`은 `{Type: "temporal", Name: "internal"}`, 나머지는 `{Type: "mtls", Name: <CN>}`. 서버가 앞의 값으로 자기 요청인지 판단하므로 바꾸면 안 됨(소스 확인, `frontend/validators.go`와 `matching/workers/registry_impl.go`)
 - 네임스페이스가 정해진 역할이 네임스페이스가 빈 요청을 보내면 공통 API가 아닌 한 거부
@@ -162,6 +164,13 @@ func NewAuthorizer(logger log.Logger, metrics metrics.Handler) authorization.Aut
 - 이 네 메서드에서 `CallTarget.Request`가 nil이거나 다른 타입이면 검사하지 못한 것이므로 같은 이유로 거부
 - 부모가 끝날 때 자기 자식을 종료하는 `parent_close_policy`는 막지 않음
 
+### 내부 큐와 내부 워크플로 검사
+
+- 스케줄은 `bot-runtime` 안에서 서버 자신의 워크플로 `temporal-sys-scheduler:<스케줄 ID>`로 돎. 워커가 이 워크플로에 `patch`나 `update` 신호를 보내면 `TERMINATE_OTHER`로 스케줄의 실행을 종료할 수 있었음(`temporaltest`에서 확인)
+- 거부하는 이름, 자리, 역할은 [Temporal 배포](../temporal.md#서버-자신의-큐와-워크플로)의 표
+- 스케줄 워크플로의 기록에는 시스템 워커의 sticky 큐 이름이 있음. 워커가 그 이름과 `normal_name: core`로 폴링하면 스케줄의 작업을 받았음(`temporaltest`에서 확인). 그래서 기록 조회와 작업 토큰도 봄
+- `system`이 아닌 역할의 요청이 nil이거나 다른 타입이거나 토큰을 읽지 못하면 거부
+
 ### 실행 파일
 
 - `temporal-server start`. 플래그와 환경 변수는 공식 `start`와 같고 `--allow-no-auth`만 없음. 공식 이미지의 엔트리포인트를 그대로 씀
@@ -187,7 +196,7 @@ func NewAuthorizer(logger log.Logger, metrics metrics.Handler) authorization.Aut
 | 라벨 | 값 |
 |---|---|
 | `role` | `dispatcher`, `worker`, `operator`, `admin`, `system`, `unknown` |
-| `reason` | `Reason`의 다섯 값 |
+| `reason` | `Reason`의 일곱 값 |
 
 - 라벨에 CN, API, 네임스페이스를 넣지 않음. 접속하는 쪽이 정하는 값이라 시계열이 끝없이 늘 수 있음. 자세한 것은 로그에서 봄
 - 시작할 때 모든 조합을 0으로 한 번 기록. 첫 거부도 `increase`에 잡힘. 0으로 기록한 카운터가 기본 설정(tally)에서 그대로 나옴(시제품 확인). opentelemetry로 바꾸면 이름에 `_total`이 붙음
@@ -228,6 +237,8 @@ func NewAuthorizer(logger log.Logger, metrics metrics.Handler) authorization.Aut
 | 역할에 없는 API | 같음 | `api_not_allowed` |
 | 다른 네임스페이스 | 같음 | `namespace_not_allowed` |
 | 종료 옵션 | 같음 | `terminate_policy` |
+| `temporal-sys-`로 시작하는 큐 | 같음 | `internal_task_queue` |
+| `temporal-sys-`로 시작하는 워크플로 ID, 읽지 못한 요청 | 같음 | `internal_workflow` |
 
 - `authorization.Result.Reason`은 비워 둠. 채우면 서버가 오류 문구에 붙여 권한 표를 알려 주게 됨
 - `Authorize`는 오류를 돌려주지 않음. 판정하지 못하는 경우는 모두 거부
@@ -284,6 +295,7 @@ func NewAuthorizer(logger log.Logger, metrics metrics.Handler) authorization.Aut
 | `temporal-server/dynamicconfig.go`, `dynamicconfig_test.go` | 고정한 키를 가리는 클라이언트 |
 | `temporal-server/authz/policy.go` | 주체 표, 역할별 허용 목록, `Decide` |
 | `temporal-server/authz/terminate.go` | 종료 옵션 검사 |
+| `temporal-server/authz/internal.go` | 내부 큐와 내부 워크플로 검사 |
 | `temporal-server/authz/authz.go` | ClaimMapper, Authorizer, 지표와 로그 |
 | `temporal-server/authz/*_test.go`, `testdata/system-only.txt` | 아래 테스트 |
 | `temporal-server/Dockerfile` | 공식 이미지에 실행 파일을 덮어씀 |
@@ -368,6 +380,7 @@ Go 테스트는 `temporal-server/`, 나머지는 `tests/temporal-authz.sh`의 �
 | 모르는 API 거부 | 디스크립터 검사 | `TestUnknownAPIDenied`, `compose_unknown_api_is_denied` |
 | 워커의 종료 요청 거부 | `worker` 목록에 `TerminateWorkflowExecution`을 더함 | `TestWorkerCannotTerminate`, `compose_worker_cannot_terminate` |
 | 종료 옵션 거부 | 종료 옵션 검사, 또는 표의 한 줄 | `TestTerminatePolicyDenied`, `compose_child_policy_cannot_terminate` |
+| 내부 큐와 내부 워크플로 거부 | 큐나 ID 검사, 또는 한 필드 | `TestInternalRefsAreInspected`, `TestInternalAccessDenied`, `TestScheduleCannotBeHijacked`, `compose_internal_access_is_denied` |
 | 네임스페이스 제한 | 네임스페이스 검사 | `TestOtherNamespaceDenied`, `compose_other_namespace_is_denied` |
 | 역할별 최소 권한 | 허용 목록에 메서드를 더하거나 뺌 | `TestPolicyMatchesDocument` |
 | 새 API의 기본 거부 | `system-only.txt`의 한 줄 | `TestEveryAPIIsClassified` |
@@ -388,6 +401,9 @@ Go 테스트는 `temporal-server/`, 나머지는 `tests/temporal-authz.sh`의 �
 | `TestUnknownAPIDenied` | 모든 역할(`system` 포함)로 없는 메서드, 없는 서비스, 리플렉션, `Health/Watch` |
 | `TestWorkerCannotTerminate` | 종료, 취소, 삭제, 리셋, 일괄 작업, 시작, 신호 |
 | `TestTerminatePolicyDenied` | 종료 옵션 표의 모든 칸, 여러 명령 가운데 하나만 해당하는 경우, nil과 다른 타입의 요청. 옵션이 없으면 허용 |
+| `TestInternalRefsAreInspected` | `dispatcher`와 `worker`의 모든 API에서 디스크립터에 있는 큐 이름과 워크플로 ID 필드마다 내부 이름을 넣으면 거부, 봇의 이름이면 허용. 서버를 올려 새 필드가 생기면 실패함 |
+| `TestInternalAccessDenied` | 지어낸 토큰, 읽지 못한 요청, Nexus 시스템 엔드포인트, 역할별 허용 |
+| `TestScheduleCannotBeHijacked` | `temporaltest` 서버에서 워커의 `patch`·`update` 신호, 내부 큐 폴링, 기록 조회가 거부되고 스케줄의 실행은 `Running`. 시스템 워커의 폴링과 봇 사이의 신호는 됨 |
 | `TestOtherNamespaceDenied` | 다른 네임스페이스와 빈 네임스페이스. `operator`는 허용 |
 | `TestDispatcherAndWorkerRun` | `temporaltest` 서버에 이 Authorizer를 넣고 시작, 폴링, 버전 지정 배치, 스케줄이 끝까지 돎 |
 | `TestSystemPrincipal` | `system`의 `Principal` |
@@ -407,6 +423,7 @@ Go 테스트는 `temporal-server/`, 나머지는 `tests/temporal-authz.sh`의 �
   - `compose_worker_cannot_terminate`: 디스패처 인증서로 시작한 실행을 워커 인증서로 종료. `PermissionDenied`이고 실행은 `Running`
   - `compose_operator_can_terminate`: 같은 실행을 `temporal-web` 인증서로 종료하면 `Terminated`. 앞 테스트가 서버 고장으로 통과하는 것을 막음
   - `compose_child_policy_cannot_terminate`: 워커의 자식 워크플로가 `TERMINATE_IF_RUNNING`을 써도 대상이 `Running`
+  - `compose_internal_access_is_denied`: 워커의 워크플로가 스케줄 워크플로에 보내는 신호와 내부 큐 폴링이 `PermissionDenied`. 다른 봇 실행으로 가는 신호는 됨
   - `compose_unknown_subject_is_denied`: 스택의 CA로 CN `stranger` 인증서를 만들어 접속. TLS는 통과하고 요청은 `PermissionDenied`
   - `compose_unknown_api_is_denied`: 워커 인증서로 gRPC 리플렉션 스트림을 열면 거부. 서버 1.33.0은 스트림의 거부를 `Unknown`과 `Request unauthorized.`로 냄
   - `compose_other_namespace_is_denied`: 워커 인증서로 `ontology`를 폴링
@@ -444,13 +461,14 @@ git ls-files -z '*.md' | xargs -0 tests/doc-links.sh
 - 공통 CA가 다른 곳에 같은 CN을 서명하면 그 권한을 얻음. 사내 CA를 쓸 때 이 CN들의 발급을 제한해야 함
 - `temporal-frontend` 인증서는 서버 인증서와 `admin` 주체를 겸함. frontend 파드의 키가 새면 `admin` 권한도 샘
 - `temporal-worker` 인증서는 `system` 권한. 네 서버 파드와 시험용 스택 밖에 두지 않음
-- 워커는 워크플로 명령으로 같은 네임스페이스의 다른 실행에 취소와 신호를 보낼 수 있음. 이 명령을 쓰는 워크플로가 정상이라 막지 않음
-- 큐별로 나누지 않음. 워커 인증서로 `bot-runtime`의 모든 큐를 폴링할 수 있음
+- 워커는 워크플로 명령으로 같은 네임스페이스의 다른 봇 실행에 취소와 신호를 보낼 수 있음. 이 명령을 쓰는 워크플로가 정상이라 막지 않음. 서버 자신의 워크플로로 가는 것은 거부
+- 봇의 큐는 나누지 않음. 워커 인증서로 `bot-runtime`에 있는 봇의 큐를 모두 폴링할 수 있음
+- 시스템 워커의 sticky 큐 이름을 다른 길로 알아낸 워커는 스케줄의 작업을 가져가 늦출 수 있음([자세히](../temporal.md#권한의-남는-위험))
 - Web UI에 로그인이 없어 UI에 닿는 사람은 모두 `operator`. 접속은 지금처럼 port-forward로만
 
 ## 구현하면서 확인한 것
 
-- 실제 mTLS 접속에서의 판정: `tests/temporal-authz.sh`의 거부 다섯 이유와, `tests/temporal.sh`·`tests/temporal-mtls.sh`의 정상 흐름
+- 실제 mTLS 접속에서의 판정: `tests/temporal-authz.sh`의 거부 이유 일곱 가지와, `tests/temporal.sh`·`tests/temporal-mtls.sh`의 정상 흐름
 - Web UI 2.61.0: 네임스페이스, 실행 목록과 상세, 스케줄, 일괄 작업, 큐, 워커, 활동, 보관, Nexus 화면을 여는 동안 `temporal-web`의 거부 0건. 진행 중인 실행의 이벤트 기록 화면은 요청까지만 보고 그려진 화면은 보지 못함. UI의 실행 시작 요청은 `api_not_allowed`로 거부됨(Compose, 2026-12-25)
 - `temporal operator cluster describe`: `temporal-frontend`와 `temporal-web` 인증서로 성공
 - macOS와 Linux에서 빌드한 실행 파일의 sha256이 amd64, arm64 모두 같음

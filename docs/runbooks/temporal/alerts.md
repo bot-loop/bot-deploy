@@ -163,6 +163,7 @@ dc logs --since 30m temporal | grep 'Temporal API 요청 거부' | tail -20   # 
 | `unknown_subject` | `subject`가 [인증서 표](../../design/tls.md#인증서)에 있는 이름과 비슷하면 CN을 바꾼 배포를 되돌림. 처음 보는 이름이면 그 인증서를 누가 발급했는지 확인 |
 | `unknown_api` | 서버보다 새 SDK이거나 API를 훑는 접속. `subject`의 배포 이력을 봄 |
 | `api_not_allowed`, `terminate_policy` | 봇의 코드가 역할 밖의 요청을 보냄. 방금 배포했으면 되돌림. 배포가 없었으면 인증서 키가 새어 나갔을 수 있으므로 인증서를 다시 발급하고 접속한 곳을 찾음 |
+| `internal_task_queue`, `internal_workflow` | 봇이 `temporal-sys-`로 시작하는 서버 자신의 큐나 워크플로를 가리킴([규칙](../../design/temporal.md#서버-자신의-큐와-워크플로)). 정상인 봇 코드에는 없는 요청. 위 줄과 같게 하고, 최근에 `Terminated`로 끝난 스케줄 실행이 있는지 Web UI에서 봄 |
 | `namespace_not_allowed` | 봇 설정의 네임스페이스가 `bot-runtime`인지 |
 
 - 필요한 요청이면 `temporal-server/authz/policy.go`와 권한 문서를 함께 고치는 PR로 엶. 권한 검사를 끄는 설정은 없음

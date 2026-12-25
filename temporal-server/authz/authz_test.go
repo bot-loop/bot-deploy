@@ -118,7 +118,10 @@ func TestDenialIsRecorded(t *testing.T) {
 	read()
 	want := map[labels]int64{}
 	for _, role := range []string{"dispatcher", "worker", "operator", "admin", "system", "unknown"} {
-		for _, reason := range []string{"unknown_subject", "unknown_api", "api_not_allowed", "namespace_not_allowed", "terminate_policy"} {
+		for _, reason := range []string{
+			"unknown_subject", "unknown_api", "api_not_allowed", "namespace_not_allowed", "terminate_policy",
+			"internal_task_queue", "internal_workflow",
+		} {
 			want[labels{role, reason}] = 0
 		}
 	}

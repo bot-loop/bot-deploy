@@ -231,10 +231,25 @@ frontend의 API 전부. 이 역할만 부를 수 있는 API의 이름은 `tempor
 - 워크플로 코드가 이 옵션을 쓰면 그 작업의 응답이 거부되고 부모 실행은 재시도를 되풀이함. 코드를 고쳐 배포해야 풀림
 - 부모가 끝날 때 자기 자식을 종료하는 `parent_close_policy`는 막지 않음
 
+### 서버 자신의 큐와 워크플로
+
+스케줄은 서버 자신의 워크플로 `temporal-sys-scheduler:<스케줄 ID>`가 `bot-runtime`의 큐 `temporal-sys-per-ns-tq`에서 돌림. 이 워크플로에 보내는 `patch`, `update` 신호는 스케줄 변경과 같아, 막지 않으면 종료 권한 없이 돌던 실행을 종료할 수 있음. `temporal-sys-`로 시작하는 이름을 아래처럼 거부함.
+
+| 보는 것 | 자리 | 거부하는 역할 | 이유 |
+|---|---|---|---|
+| 큐 이름. sticky 큐의 `normal_name`도 봄 | 폴링, 워커 종료와 하트비트, 실행 시작(완료 콜백 포함), 스케줄 생성과 변경, 워크플로 작업 완료의 활동·자식·이어하기 명령과 sticky 속성, 조회 작업의 토큰 | `system`이 아닌 모두 | `internal_task_queue` |
+| 대상 워크플로 ID | 실행 시작과 취소, 기록 조회, `ResetStickyTaskQueue`, 스케줄이 시작할 실행, 워크플로 작업 완료의 신호·취소·자식 시작 명령, 작업 토큰 | `dispatcher`, `worker` | `internal_workflow` |
+
+- 작업 토큰은 서명이 없어 부르는 쪽이 만들 수 있음. 안에 적힌 워크플로 ID를 봄
+- 기록 조회를 막는 이유는 시스템 워커의 sticky 큐 이름. 서버는 그 이름만 맞으면 `normal_name`이 달라도 스케줄의 작업을 줌
+- Nexus 엔드포인트 `__temporal_system`을 부르는 명령은 거부함. 서버가 대신 신호를 보내는 기능이고 대상이 직렬화된 입력 안에 있음. 서버의 기본 설정에서는 꺼져 있음
+- 요청이나 토큰을 읽지 못하면 `internal_workflow`로 거부함
+- 봇 워크플로 사이의 신호와 취소, 디스패처의 스케줄 API는 그대로 됨
+
 ### 거부 기록
 
 - 부르는 쪽은 `PermissionDenied`와 `Request unauthorized.`만 받음. 스트림 요청은 서버 1.33.0이 코드를 바꾸지 않아 `Unknown`에 같은 문구. 이유는 서버에만 남음
-- 지표 `authz_denied_requests`: 라벨 `role`, `reason`. 이유는 `unknown_subject`, `unknown_api`, `api_not_allowed`, `namespace_not_allowed`, `terminate_policy`
+- 지표 `authz_denied_requests`: 라벨 `role`, `reason`. 이유는 `unknown_subject`, `unknown_api`, `api_not_allowed`, `namespace_not_allowed`, `terminate_policy`, `internal_task_queue`, `internal_workflow`
 - 로그: Warn `Temporal API 요청 거부`에 `subject`, `role`, `api`, `namespace`, `reason`. 요청 본문은 남기지 않음. 초당 10줄까지이고 넘친 거부도 지표에는 들어감
 - 경보 `TemporalRequestDenied`가 한 건이라도 울림. 볼 곳은 [절차](../runbooks/temporal/alerts.md#temporalrequestdenied)
 
@@ -248,8 +263,9 @@ frontend의 API 전부. 이 역할만 부를 수 있는 API의 이름은 `tempor
 
 - `temporal-frontend` 인증서는 서버 인증서와 `admin` 주체를 겸함. frontend 파드의 키가 새면 `admin` 권한도 샘
 - `temporal-worker` 인증서는 `system` 권한. 서버 파드와 시험용 스택 밖에 두지 않음
-- 워커는 워크플로 명령으로 같은 네임스페이스의 다른 실행에 취소와 신호를 보낼 수 있음
-- 큐별로 나누지 않음. 워커 인증서로 `bot-runtime`의 모든 큐를 폴링할 수 있음
+- 워커는 워크플로 명령으로 같은 네임스페이스의 다른 봇 실행에 취소와 신호를 보낼 수 있음. 스케줄 워크플로로 가는 신호는 [거부함](#서버-자신의-큐와-워크플로). 허용하면 스케줄이 돌리던 실행의 종료로 이어짐
+- 봇의 큐는 나누지 않음. 워커 인증서로 `bot-runtime`에 있는 봇의 큐를 모두 폴링하고, 다른 봇 실행의 작업 토큰을 만들어 응답할 수 있음
+- 시스템 워커의 sticky 큐는 이름이 `<호스트>:<UUID>`라 이름으로 가리지 못함. 그 이름을 아는 워커는 스케줄의 작업을 가져가 늦출 수 있음. 가져간 작업에 응답하는 것은 거부됨. 이름이 적힌 스케줄의 기록은 볼 수 없지만, `admin`이 만든 일괄 작업은 워크플로 ID가 `temporal-sys-`로 시작하지 않아 그 ID를 알면 기록에서 읽을 수 있음
 
 ## Web UI
 

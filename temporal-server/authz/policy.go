@@ -39,10 +39,16 @@ const (
 	ReasonAPINotAllowed   Reason = "api_not_allowed"
 	ReasonNamespace       Reason = "namespace_not_allowed"
 	ReasonTerminatePolicy Reason = "terminate_policy"
+	// 서버 자신의 큐와 워크플로를 가리키는 요청. 가리키는 곳을 읽지 못한 요청은 뒤의 이유로 거부함
+	ReasonInternalTaskQueue Reason = "internal_task_queue"
+	ReasonInternalWorkflow  Reason = "internal_workflow"
 )
 
 // 판정 순서. 뒤에 있을수록 더 많은 검사를 통과한 거부
-var reasons = []Reason{ReasonUnknownSubject, ReasonUnknownAPI, ReasonAPINotAllowed, ReasonNamespace, ReasonTerminatePolicy}
+var reasons = []Reason{
+	ReasonUnknownSubject, ReasonUnknownAPI, ReasonAPINotAllowed, ReasonNamespace, ReasonTerminatePolicy,
+	ReasonInternalTaskQueue, ReasonInternalWorkflow,
+}
 
 // 인증서의 CN마다 가진 권한. 설정으로 바꾸는 길을 두지 않음
 var subjects = map[string][]Grant{
@@ -216,8 +222,12 @@ func decideOne(grant Grant, target *authorization.CallTarget) Reason {
 	if len(grant.Namespaces) > 0 && !slices.Contains(grant.Namespaces, target.Namespace) {
 		return ReasonNamespace
 	}
-	if !apis.has(terminateAPI) && mayTerminate(target) {
+	if grant.Role == RoleSystem {
+		return ""
+	}
+	terminates := apis.has(terminateAPI)
+	if !terminates && mayTerminate(target) {
 		return ReasonTerminatePolicy
 	}
-	return ""
+	return reachesInternal(target, terminates)
 }

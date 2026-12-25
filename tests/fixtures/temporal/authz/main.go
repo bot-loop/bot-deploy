@@ -2,11 +2,12 @@
 // SDK는 접속할 때 다른 요청을 먼저 보내고 거부를 재시도로 가리므로 API를 직접 부른다.
 //
 //	authz [플래그] system-info|poll|reflection
-//	authz [플래그] start|terminate|status|child <워크플로 ID>
+//	authz [플래그] start|terminate|status|child|signal <워크플로 ID>
 //
 // status는 실행의 상태를 출력한다.
 // child는 큐의 워크플로 작업을 받아 <워크플로 ID>를 자식으로 시작하는 명령으로 답한다.
 // 첫 줄은 실행 중인 것을 종료하는 옵션을 쓴 응답, 둘째 줄은 옵션이 없는 응답의 상태다.
+// signal은 큐의 워크플로 작업을 받아 스케줄 daily의 워크플로와 <워크플로 ID>에 차례로 신호를 보내는 명령으로 답한다.
 package main
 
 import (
@@ -91,7 +92,11 @@ func run(ctx context.Context, address, serverName, tlsDir, namespace, queue, req
 		fmt.Println(got.GetWorkflowExecutionInfo().GetStatus())
 		return nil
 	case "child":
-		return child(ctx, c, namespace, taskQueue, id)
+		return answer(ctx, c, namespace, taskQueue, id,
+			child(namespace, taskQueue, id, enums.WORKFLOW_ID_REUSE_POLICY_TERMINATE_IF_RUNNING),
+			child(namespace, taskQueue, id, enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE))
+	case "signal":
+		return answer(ctx, c, namespace, taskQueue, id, signal(namespace, "temporal-sys-scheduler:daily"), signal(namespace, id))
 	default:
 		return fmt.Errorf("모르는 요청: %q", request)
 	}
@@ -119,7 +124,31 @@ func reflect(ctx context.Context, conn *grpc.ClientConn) error {
 	return err
 }
 
-func child(ctx context.Context, c workflowservice.WorkflowServiceClient, namespace string, queue *taskqueue.TaskQueue, id string) error {
+func child(namespace string, queue *taskqueue.TaskQueue, id string, policy enums.WorkflowIdReusePolicy) *command.Command {
+	return &command.Command{
+		CommandType: enums.COMMAND_TYPE_START_CHILD_WORKFLOW_EXECUTION,
+		Attributes: &command.Command_StartChildWorkflowExecutionCommandAttributes{
+			StartChildWorkflowExecutionCommandAttributes: &command.StartChildWorkflowExecutionCommandAttributes{
+				Namespace: namespace, WorkflowId: id, WorkflowIdReusePolicy: policy,
+				WorkflowType: &common.WorkflowType{Name: name}, TaskQueue: queue,
+			},
+		},
+	}
+}
+
+func signal(namespace, id string) *command.Command {
+	return &command.Command{
+		CommandType: enums.COMMAND_TYPE_SIGNAL_EXTERNAL_WORKFLOW_EXECUTION,
+		Attributes: &command.Command_SignalExternalWorkflowExecutionCommandAttributes{
+			SignalExternalWorkflowExecutionCommandAttributes: &command.SignalExternalWorkflowExecutionCommandAttributes{
+				Namespace: namespace, Execution: &common.WorkflowExecution{WorkflowId: id}, SignalName: "patch",
+			},
+		},
+	}
+}
+
+// answer는 작업 하나를 받아 명령마다 한 번씩 답하고 받은 상태를 출력한다. 받아들여진 뒤에는 작업이 없으므로 그런 명령은 마지막에 둠
+func answer(ctx context.Context, c workflowservice.WorkflowServiceClient, namespace string, queue *taskqueue.TaskQueue, id string, commands ...*command.Command) error {
 	task, err := c.PollWorkflowTaskQueue(ctx, &workflowservice.PollWorkflowTaskQueueRequest{
 		Namespace: namespace, Identity: name, TaskQueue: queue,
 	})
@@ -130,22 +159,11 @@ func child(ctx context.Context, c workflowservice.WorkflowServiceClient, namespa
 		return errors.New("받은 워크플로 작업이 없음")
 	}
 	if task.GetWorkflowExecution().GetWorkflowId() == id {
-		return errors.New("종료 대상 자신의 작업을 받음")
+		return errors.New("대상 자신의 작업을 받음")
 	}
-	for _, policy := range []enums.WorkflowIdReusePolicy{
-		enums.WORKFLOW_ID_REUSE_POLICY_TERMINATE_IF_RUNNING, enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
-	} {
+	for _, cmd := range commands {
 		_, err := c.RespondWorkflowTaskCompleted(ctx, &workflowservice.RespondWorkflowTaskCompletedRequest{
-			Namespace: namespace, TaskToken: task.GetTaskToken(), Identity: name,
-			Commands: []*command.Command{{
-				CommandType: enums.COMMAND_TYPE_START_CHILD_WORKFLOW_EXECUTION,
-				Attributes: &command.Command_StartChildWorkflowExecutionCommandAttributes{
-					StartChildWorkflowExecutionCommandAttributes: &command.StartChildWorkflowExecutionCommandAttributes{
-						Namespace: namespace, WorkflowId: id, WorkflowIdReusePolicy: policy,
-						WorkflowType: &common.WorkflowType{Name: name}, TaskQueue: queue,
-					},
-				},
-			}},
+			Namespace: namespace, TaskToken: task.GetTaskToken(), Identity: name, Commands: []*command.Command{cmd},
 		})
 		report(err)
 	}

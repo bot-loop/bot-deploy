@@ -195,6 +195,12 @@ compose_child_policy_cannot_terminate() {
   answers OK bot-dispatcher-tls start parent || return 1
   answers $'PermissionDenied\nOK' bot-worker-tls child target && status_is Running target
 }
+# 다른 테스트의 작업을 받지 않도록 큐를 따로 씀
+compose_internal_access_is_denied() {
+  answers PermissionDenied bot-worker-tls -queue temporal-sys-per-ns-tq poll &&
+    answers OK bot-dispatcher-tls -queue signal start sender &&
+    answers $'PermissionDenied\nOK' bot-worker-tls -queue signal signal target && status_is Running target
+}
 # 앞 테스트가 서버 고장으로 통과하지 않았다는 확인
 compose_operator_can_terminate() { answers OK temporal-web-tls terminate target && status_is Terminated target; }
 compose_unknown_subject_is_denied() { answers PermissionDenied stranger system-info && answers OK bot-worker-tls system-info; }
@@ -218,6 +224,8 @@ denials_recorded() {
   done <<'EOF'
 worker api_not_allowed bot-worker TerminateWorkflowExecution
 worker terminate_policy bot-worker RespondWorkflowTaskCompleted
+worker internal_task_queue bot-worker PollWorkflowTaskQueue
+worker internal_workflow bot-worker RespondWorkflowTaskCompleted
 unknown unknown_subject stranger GetSystemInfo
 worker unknown_api bot-worker ServerReflectionInfo
 worker namespace_not_allowed bot-worker PollWorkflowTaskQueue
@@ -246,7 +254,8 @@ compose_streaming_stays_authorized() {
 run static_other_server_image_is_rejected static_bypass_values_are_rejected static_compose_cannot_bypass
 if [ "$mode" = all ]; then
   run image_matches_source image_refuses_to_start_without_auth
-  for t in compose_starts compose_worker_cannot_terminate compose_child_policy_cannot_terminate compose_operator_can_terminate \
+  for t in compose_starts compose_worker_cannot_terminate compose_child_policy_cannot_terminate \
+    compose_internal_access_is_denied compose_operator_can_terminate \
     compose_unknown_subject_is_denied compose_unknown_api_is_denied compose_other_namespace_is_denied \
     compose_denial_is_recorded compose_platform_is_not_denied compose_streaming_stays_authorized; do
     before=$failed

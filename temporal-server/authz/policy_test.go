@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.temporal.io/api/taskqueue/v1"
+	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/server/common/authorization"
 )
 
@@ -60,6 +62,7 @@ func TestWorkerCannotTerminate(t *testing.T) {
 }
 
 func TestOtherNamespaceDenied(t *testing.T) {
+	request := &workflowservice.PollWorkflowTaskQueueRequest{TaskQueue: &taskqueue.TaskQueue{Name: "core"}}
 	poll := workflowPrefix + "PollWorkflowTaskQueue"
 	list := workflowPrefix + "ListWorkflowExecutions"
 	for _, namespace := range []string{"ontology", "temporal-system", "Bot-runtime", ""} {
@@ -67,7 +70,7 @@ func TestOtherNamespaceDenied(t *testing.T) {
 		wantDecision(t, grantsOf("bot-dispatcher"), &authorization.CallTarget{APIName: list, Namespace: namespace}, RoleDispatcher, ReasonNamespace)
 		wantDecision(t, grantsOf("temporal-web"), &authorization.CallTarget{APIName: list, Namespace: namespace}, RoleOperator, "")
 	}
-	wantDecision(t, grantsOf("bot-worker"), &authorization.CallTarget{APIName: poll, Namespace: "bot-runtime"}, RoleWorker, "")
+	wantDecision(t, grantsOf("bot-worker"), &authorization.CallTarget{APIName: poll, Namespace: "bot-runtime", Request: request}, RoleWorker, "")
 	// 네임스페이스가 없는 공통 API
 	for api := range commonAPIs {
 		wantDecision(t, grantsOf("bot-worker"), &authorization.CallTarget{APIName: api}, RoleWorker, "")
@@ -91,7 +94,9 @@ func TestSeveralGrants(t *testing.T) {
 		{workflowPrefix + "ListSchedules", "ontology", RoleDispatcher, ReasonNamespace},
 		{terminateAPI, "ontology", RoleDispatcher, ReasonAPINotAllowed},
 	} {
-		wantDecision(t, both, &authorization.CallTarget{APIName: tc.api, Namespace: tc.namespace}, tc.role, tc.reason)
+		wantDecision(t, both, &authorization.CallTarget{
+			APIName: tc.api, Namespace: tc.namespace, Request: &workflowservice.PollWorkflowTaskQueueRequest{},
+		}, tc.role, tc.reason)
 	}
 	wantDecision(t, []Grant{{Role: "typo"}}, &authorization.CallTarget{APIName: poll}, "typo", ReasonAPINotAllowed)
 }
