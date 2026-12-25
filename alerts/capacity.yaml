@@ -1,0 +1,44 @@
+# Postgres 볼륨이 가득 찰 날의 예상. Helm과 Compose의 Prometheus가 같은 파일을 읽음
+# 산정과 첫 달 비교: docs/measurements/postgres-capacity.md. 라벨 cluster, volume은 alerts/postgres.yaml의 pg:volume:used_ratio와 같음
+groups:
+  - name: bot-platform-postgres-capacity
+    # 14일 치를 읽으므로 기본 간격(15초)보다 드물게 계산함. 아래 표본 수 조건이 이 간격으로 셈
+    # 5분을 넘기면 다음 계산 전에 값이 사라져 보임
+    interval: 4m
+    rules:
+      - record: pg:volume:used_bytes
+        expr: |
+          max by (cluster, volume) (label_replace(label_replace(kubelet_volume_stats_used_bytes,
+            "cluster", "$1", "persistentvolumeclaim", "(.+-pg)-[0-9]+(-wal)?"),
+            "volume", "$1", "persistentvolumeclaim", "(.+)"))
+          or
+          max by (cluster, volume) (label_replace(label_replace(
+            node_filesystem_size_bytes{mountpoint=~"/volumes/.+"} - node_filesystem_free_bytes,
+            "cluster", "$1", "mountpoint", "/volumes/([^/]+)/.+"),
+            "volume", "$1", "mountpoint", "/volumes/[^/]+/(.+)"))
+      - record: pg:volume:available_bytes
+        expr: |
+          min by (cluster, volume) (label_replace(label_replace(kubelet_volume_stats_available_bytes,
+            "cluster", "$1", "persistentvolumeclaim", "(.+-pg)-[0-9]+(-wal)?"),
+            "volume", "$1", "persistentvolumeclaim", "(.+)"))
+          or
+          min by (cluster, volume) (label_replace(label_replace(node_filesystem_avail_bytes{mountpoint=~"/volumes/.+"},
+            "cluster", "$1", "mountpoint", "/volumes/([^/]+)/.+"),
+            "volume", "$1", "mountpoint", "/volumes/[^/]+/(.+)"))
+
+      # 14일 추세로 가득 찰 때까지 남은 일수. 줄어드는 볼륨과 자료가 14일에 못 미치는 볼륨에는 값이 없음
+      # - 사용량의 기울기만 써서 볼륨을 늘린 날이 추세에 섞이지 않게 함
+      # - 첫 표본이 14일보다 오래됐는지 봄. 마침 그 시각에 수집이 끊겼어도 되도록 6시간 안에서 찾음
+      # - 14일 동안 있어야 할 표본(4분 간격 5,040개)의 90%가 있는지 봄. 오래 끊긴 기록을 이어 붙여 추세로 삼지 않음
+      - record: pg:volume:days_until_full
+        expr: |
+          pg:volume:available_bytes / (deriv(pg:volume:used_bytes[14d]) > 0) / 86400
+          and last_over_time(pg:volume:used_bytes[6h] offset 14d)
+          and count_over_time(pg:volume:used_bytes[14d]) >= 4536
+
+      - alert: PostgresVolumeFullWithin30Days
+        expr: pg:volume:days_until_full < 30
+        for: 1h
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.cluster }}: 볼륨 {{ $labels.volume }}의 14일 추세가 이어지면 {{ $value | printf \"%.0f\" }}일 뒤 가득 참"

@@ -75,7 +75,13 @@ jobs:
           helm repo add langfuse https://langfuse.github.io/langfuse-k8s
           helm repo add opensearch https://opensearch-project.github.io/helm-charts
           helm dependency build charts/bot-platform
-      - run: shellcheck tests/pg-monitor.sh
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go vet ./tools/pg-capacity/...
+      - run: go test -race ./tools/pg-capacity/...
+      - run: shellcheck tests/pg-monitor.sh tools/pg-capacity/sample/measure.sh
       - run: shellcheck --shell=sh charts/bot-platform/templates/pg-monitor/_alertmanager.sh.tpl
       - run: tests/pg-monitor.sh
 

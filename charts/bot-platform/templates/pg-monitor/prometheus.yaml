@@ -26,7 +26,7 @@ spec:
     metadata:
       labels: {{- toYaml $labels | nindent 8 }}
       annotations:
-        checksum/config: {{ print (include (print $base "/_prometheus.yaml.tpl") .) (.Files.Get "alerts/postgres.yaml") (include (print .Template.BasePath "/pg-replica/metrics.yaml") .) | sha256sum }}
+        checksum/config: {{ print (include (print $base "/_prometheus.yaml.tpl") .) (.Files.Get "alerts/postgres.yaml") (.Files.Get "alerts/capacity.yaml") (include (print .Template.BasePath "/pg-replica/metrics.yaml") .) | sha256sum }}
     spec:
       serviceAccountName: prometheus
       enableServiceLinks: false

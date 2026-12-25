@@ -10,7 +10,7 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 |---|---|---|
 | `charts/bot-platform/` | 우산 Helm 차트, `values.schema.json`. 운영자와 데이터 구성요소([계약](docs/design/tasks/dp-umbrella.md)) | 일부 있음 |
 | `versions.yaml` | 차트·이미지·Postgres·Temporal 버전 고정 표 | 있음 |
-| `alerts/` | Postgres 경보 규칙과 테스트, Alertmanager 설정. Helm과 Compose가 같이 읽음([모니터링과 경보](docs/design/postgres.md#모니터링과-경보)) | 있음 |
+| `alerts/` | Postgres 경보 규칙(`postgres.yaml`, 볼륨 증가 추세 `capacity.yaml`)과 테스트, Alertmanager 설정. Helm과 Compose가 같이 읽음([모니터링과 경보](docs/design/postgres.md#모니터링과-경보)) | 있음 |
 | `charts/cert-manager-values.yaml` | 먼저 설치하는 cert-manager의 고정값 | 있음 |
 | `compose/tls/` | cert-manager `ClusterIssuer`와 Compose용 인증서 발급·검사([TLS 인증서](docs/design/tls.md)) | 있음 |
 | `compose/proxy/` | Compose 프록시의 인증서 발급·검사([웹훅 인바운드](docs/design/ingress.md)) | 있음 |
@@ -23,6 +23,7 @@ bot-loop 봇 플랫폼을 사내 쿠버네티스(Helm), 쿠버네티스 없는 �
 | `egress-allow.yaml` | 구성요소별 외부 호스트 허용 목록([아웃바운드와 네트워크 정책](docs/design/egress.md)) | 있음 |
 | `sql/roles/` | 서비스별 로그인 역할과 권한 SQL, 비상 접속 스크립트([역할과 비상 접속](docs/design/roles.md)) | 있음. CNPG 파드에서 비상 접속은 못 해 봄 |
 | `tools/migrate`, `images/migrate/` | 스키마 마이그레이션 도구와 이미지([계약](docs/design/tasks/dp-migrate.md)) | 있음. 이 도구를 쓰는 서비스는 아직 없음 |
+| `tools/pg-capacity` | 표별 첫해 용량 산정, 사내 볼륨이 산정값의 3배인지 검사, 실제 증가량과 비교([Postgres 첫해 용량](docs/measurements/postgres-capacity.md)) | 있음. 첫 달 비교는 운영 뒤 |
 | `tools/restore-check` | 매주 원격 백업을 별도 인스턴스에 복구해 확인하는 도구와 이미지([복구 리허설](docs/design/postgres.md#복구-리허설)) | 있음. 이미지 발행 전이라 꺼져 있음 |
 | `values-diff-allow.yaml`, `tools/values-diff` | 환경별 값 차이 허용 목록과 검사기 | 있음 |
 | `config/`, `tools/deploy-consistency` | 서비스별 환경 변수 키와 형식, Helm·Compose 이미지와 환경 변수 키 일치 검사 | 있음 |
@@ -101,6 +102,7 @@ go run ./tools/values-diff
 go test ./tools/deploy-consistency/...   # docker compose도 필요. 컨테이너는 띄우지 않음
 go run ./tools/deploy-consistency
 tests/argocd.sh
+go test ./tools/pg-capacity/...
 tests/pg-monitor.sh static               # promtool, amtool이 없으면 docker 필요
 tests/obs.sh                             # docker compose와 node도 필요. 컨테이너는 띄우지 않음
 tests/obs-collector.sh                   # docker 필요
