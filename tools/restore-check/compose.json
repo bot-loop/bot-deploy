@@ -1,0 +1,17 @@
+{
+  "weekday": 6,
+  "hour": 21,
+  "timeout": "4h",
+  "local": {
+    "command": "/usr/local/bin/restore-check-pg",
+    "socket": "/run/restore-check/socket",
+    "state": "/var/lib/restore-check/results",
+    "metricsFile": "/var/lib/bot-metrics/restore-check.prom"
+  },
+  "clusters": [
+    {"name": "runtime", "host": "runtime-pg-rw", "databases": ["runtime"], "secrets": "/run/restore-check/runtime"},
+    {"name": "ontology", "host": "ontology-pg-rw", "databases": ["ontology"], "secrets": "/run/restore-check/ontology"},
+    {"name": "temporal", "host": "temporal-pg-rw", "databases": ["temporal", "temporal_visibility"], "secrets": "/run/restore-check/temporal"},
+    {"name": "langfuse", "host": "langfuse-pg-rw", "databases": ["langfuse"], "secrets": "/run/restore-check/langfuse"}
+  ]
+}

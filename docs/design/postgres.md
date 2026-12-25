@@ -174,9 +174,75 @@
 
 | 주기 | 내용 | 확인 |
 |---|---|---|
-| 매주 자동 | 원격지 백업을 별도 인스턴스에 최신 시점으로 복구 | 걸린 시간, 표별 행 수, heartbeat 시각, 액션 기록 해시 연쇄, Temporal DB 열림 |
+| 매주 자동 | 원격지 백업을 별도 인스턴스에 최신 시점으로 복구 | 걸린 시간, DB 크기, 아래 확인 항목 |
 | 분기 | 임의 시각 시점 복구, 주 서버 장애 조치 | 승격 시간, 확인된 커밋 유실 0건 |
 | 반기 | 데이터센터 장애 전환 | 잃은 구간, 전환 시간 |
+
+- 매주 토요일 21시(UTC)에 `tools/restore-check`가 클러스터 넷을 하나씩 복구하고 확인한 뒤 지움. 백업(17~20시)이 끝난 뒤이고, 하나씩 하므로 여분 디스크는 가장 큰 DB 하나만큼
+- 이미지를 아직 발행하지 않아 두 대상 모두 꺼져 있음. 켜는 순서는 [이미지 고정](#리허설-이미지-고정)
+- 순서: 운영 DB의 기준을 읽음 → 그 시점의 WAL이 보관될 때까지 기다림 → 복구 → 확인 → 삭제
+- 결과는 최근 12번을 남김. 연속 실패 수는 도구가 다시 떠도 이어지고, 도중에 죽은 리허설도 실패로 셈
+
+| 확인 항목 | 실패 조건 |
+|---|---|
+| `heartbeat` | 복구한 `ops.heartbeat`의 시각이 복구를 시작한 때보다 5분 넘게 앞섬(RPO). 시점 복구는 목표보다 2분 넘게 앞서거나 목표보다 뒤 |
+| `<DB>.rows` | 표별 행 수가 기준을 벗어남. 기준을 읽은 뒤 운영에서 더하고 지운 만큼은 허용. `TRUNCATE`는 통계에 남지 않아 실패로 나옴 |
+| `ontology.action_log` | 액션 기록의 번호, 앞 행의 해시, 내용으로 계산한 해시, 머리, 운영 DB에서 읽어 둔 해시 가운데 하나라도 다름 |
+| `ontology.definitions` 등 | 운영에 적용된 마이그레이션(`bot_migrate.history`)이 복구한 DB에 없거나 내용이 다름 |
+| `runtime.inbox` | 가장 최근에 받은 이벤트가 기준보다 앞섬 |
+| `temporal.schema`, `temporal_visibility.schema` | DB가 열리지 않거나 스키마 버전이 운영과 다름 |
+
+- 표가 아직 없는 항목은 `none`으로 남기고 실패로 세지 않음. 확인이 하나도 없으면 실패
+- 시점 복구에서는 운영의 지금 상태와 비교할 수 없어 행 수를 적기만 함
+
+| | A | C |
+|---|---|---|
+| 도는 곳 | `Deployment/restore-check` | `restore-check` 컨테이너(Postgres 이미지) |
+| 복구하는 곳 | 네임스페이스 `<네임스페이스>-restore-check`의 `<클러스터>-rehearsal` | 컨테이너 안의 임시 Postgres. 데이터는 `RESTORE_CHECK_DATA` 볼륨 |
+| 읽는 백업 | 운영과 같은 원격 버킷 | 저장소 2. 원격 저장소가 없는 개인 맥은 저장소 1 |
+| 결과 | `ConfigMap/restore-check-results` | 볼륨의 `results/` |
+| 지표 | `:8080/metrics` | textfile(`pg-metrics` 볼륨) |
+
+- 운영을 덮지 못하게 한 것
+  - 복구할 곳을 고르는 인자와 설정이 없음. 이름은 도구가 붙임
+  - 운영 DB에는 읽기 전용 세션으로만 접속
+  - A: 서비스 계정의 권한이 리허설 네임스페이스에만 있음. 그 네임스페이스가 도구의 네임스페이스와 같으면 시작하지 않음. 복구한 `Cluster`에 WAL 보관과 백업 설정이 있으면 거부
+  - C: 운영의 데이터 볼륨과 소켓을 붙이지 않음. 복구한 Postgres는 `archive_mode = off`이고 TCP를 열지 않음
+- 복구한 데이터가 도구의 권한을 얻지 못하게 한 것. 컨테이너에 클러스터 넷의 비밀번호와 백업 저장소 키가 있고, 앱 DB의 뷰와 함수는 DB 소유자가 만들 수 있음
+  - 앱 DB에는 그 클러스터의 앱 역할로만 접속. 앱 역할이 superuser면 실패
+  - C: superuser 접속은 `postgres` DB의 `ops.heartbeat` 조회에만 씀. 임시 Postgres의 `pg_hba.conf`가 앱 DB의 superuser 접속을 거부
+  - 이름을 정해 두고 읽는 표(`public.inbox`, `public.action_log`, `public.action_log_head`, `public.schema_version`, `bot_migrate.history`)가 일반 표나 파티션 표가 아니면 실패
+  - 세션에 `restrict_nonsystem_relation_kind = 'view, foreign-table'`
+- B는 운영 팀이 복구한 DB의 결과를 받음. 같은 확인을 이 도구로 돌리는 연결은 복구한 인스턴스의 접속 방법이 정해진 뒤 만듦
+
+#### 분기 리허설
+
+시점 복구. 결과는 화면에만 나오고 주간 기록과 경보에는 들어가지 않음
+
+```sh
+# A
+kubectl -n bot-platform exec deployment/restore-check -- /restore-check run -cluster runtime -at 2026-12-23T09:41:00+09:00
+# C
+docker compose exec -u postgres restore-check /opt/restore-check/restore-check run -cluster runtime -at 2026-12-23T09:41:00+09:00
+```
+
+- 목표는 가장 오래된 기본 백업보다 뒤, 마지막으로 보관한 WAL보다 앞
+- 주 서버 장애 조치는 사람이 지켜보며 함
+  - A: 업무 시간 밖에 `kubectl -n bot-platform delete pod <주 서버 파드> --force`. 새 주 서버가 뜬 시각과 쓰기가 다시 되는 시각을 적음. 자동 테스트는 `tests/cnpg-failover.sh`
+  - C 서버 2대: [수동 승격 런북](../runbooks/postgres-manual-promote.md)
+- 결과는 [`docs/measurements/restore-check.md`](../measurements/restore-check.md)에 한 줄씩 더함
+
+#### 리허설 이미지 고정
+
+`tools/restore-check`가 main에 들어가면 `restore-check-image` 워크플로가 이미지를 발행하고 다이제스트를 실행 요약에 적음. 그 다이제스트로 PR 하나를 더 엶
+
+1. GHCR 패키지를 공개로 바꿈. 조직 관리자가 화면에서 한 번
+2. `charts/bot-platform/values.yaml`의 `postgres.restoreCheck.image.tag`에 `git-<커밋>@sha256:<다이제스트>`
+3. `compose/restore-check.yaml`의 `restore-check-files` 이미지를 같은 값으로 바꾸고 `compose/compose.yaml`의 `include`에 이 파일을 넣음
+4. `versions.yaml`의 `images`에 `restore-check`
+5. `values-diff-allow.yaml`의 `rendered`에 리허설용 매니페스트와 저장소 주소. `tests/render-same.sh`가 알려 줌
+6. `tests/cnpg-*.sh`처럼 `kubectl apply -n`으로 렌더링 전체를 넣는 테스트에서 리허설 네임스페이스의 리소스를 뺌
+7. 사내 서버는 `env/company.private.env`에 `RESTORE_CHECK_DATA`. 가장 큰 DB가 들어갈 디스크의 경로
 
 ## RPO·RTO 달성 여부
 
@@ -279,7 +345,8 @@ A는 CNPG `Pooler`(`charts/bot-platform/templates/pooler/`), B와 C는 같은 �
 | 기본 백업 없음 | 한 번도 없는 채 1시간 | 티켓 | `PostgresBaseBackupNeverSucceeded` |
 | 트랜잭션 ID 나이 | 10억 초과 | 티켓 | `PostgresTransactionIdAgeHigh` |
 | 지표 없음 | 위 규칙이 읽는 지표가 15분 동안 없음 | 티켓 | `PostgresMetricsMissing` |
-| 복구 리허설 | 실패 1회 / 연속 2회 | 티켓 / 호출 | #39 |
+| 복구 리허설 | 실패 1회 / 연속 2회 | 티켓 / 호출 | `PostgresRestoreCheckFailed` / `PostgresRestoreCheckFailedRepeatedly` |
+| 복구 리허설이 돌지 않음 | 마지막 리허설이 8일 넘게 지남 | 티켓 | `PostgresRestoreCheckStale` |
 | 디스크 가득 참 예상 | 14일 추세로 30일 안 | 티켓 | #27 |
 
 - 임계값은 시작값이다. 첫 달 운영 기록으로 고친다

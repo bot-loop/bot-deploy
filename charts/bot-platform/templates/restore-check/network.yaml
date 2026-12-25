@@ -1,0 +1,176 @@
+{{- /* 정책은 파드보다 먼저 있어야 해서 첫 단계에 둠. 네임스페이스가 둘이라 network/_network.tpl의 표로는 적을 수 없음 */ -}}
+{{- if and .Values.tags.operators (include "bot-platform.restore-check.enabled" .) }}
+{{- $ns := .Release.Namespace }}
+{{- $target := include "bot-platform.restore-check.namespace" . }}
+{{- $self := dict "app.kubernetes.io/name" "restore-check" "app.kubernetes.io/instance" .Release.Name | toJson }}
+{{- $operator := dict "app.kubernetes.io/name" "cloudnative-pg" "app.kubernetes.io/instance" .Release.Name | toJson }}
+{{- $prometheus := dict "app.kubernetes.io/name" "prometheus" "app.kubernetes.io/instance" .Release.Name | toJson }}
+{{- $s3 := dict "app.kubernetes.io/name" "s3" "app.kubernetes.io/instance" .Release.Name | toJson }}
+{{- $here := printf "namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: %s}}" $ns }}
+{{- $there := printf "namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: %s}}" $target }}
+{{- /* 다른 네임스페이스에 있어도 이름은 릴리스 안에서 겹치지 않게 함. 렌더링 대조가 이름으로 짝을 지음 */ -}}
+{{- $production := list }}
+{{- range $key, $_ := .Values.postgres.clusters }}{{ $production = append $production (printf "%s-pg" $key) }}{{ end }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $target }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restore-check-default-deny
+  namespace: {{ $target }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# 복구한 인스턴스. 앱에서 오는 접속은 열지 않음
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restore-check-rehearsal
+  namespace: {{ $target }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: cnpg.io/cluster, operator: Exists}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - {{ $here }}
+          podSelector: {matchLabels: {{ $operator }}}
+        - podSelector: {}
+      ports:
+        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: 8000}
+    - from:
+        - {{ $here }}
+          podSelector: {matchLabels: {{ $self }}}
+      ports:
+        - {protocol: TCP, port: 5432}
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - podSelector: {}
+      ports:
+        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: 8000}
+    - to:
+        - {{ $here }}
+          podSelector: {matchLabels: {{ $s3 }}}
+      ports:
+        - {protocol: TCP, port: 8333}
+    # API 서버는 노드 주소로 보여 파드 라벨로 고를 수 없음
+    - to:
+        - ipBlock: {cidr: 10.0.0.0/8}
+        - ipBlock: {cidr: 172.16.0.0/12}
+        - ipBlock: {cidr: 192.168.0.0/16}
+      ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 6443}
+    {{- with .Values.postgres.backup }}
+    {{- if .endpointCIDRs }}
+    - to:
+        {{- range .endpointCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: {{ regexFind ":[0-9]+$" .endpointURL | trimPrefix ":" | default (ternary 443 80 (hasPrefix "https:" .endpointURL)) }}}
+    {{- end }}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-restore-check
+  namespace: {{ $ns }}
+spec:
+  podSelector: {matchLabels: {{ $self }}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {{ $prometheus }}}
+      ports:
+        - {protocol: TCP, port: 8080}
+  egress:
+    - to:
+        - podSelector:
+            matchExpressions:
+              - {key: cnpg.io/cluster, operator: In, values: {{ $production | sortAlpha | toJson }}}
+        - {{ $there }}
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - ipBlock: {cidr: 10.0.0.0/8}
+        - ipBlock: {cidr: 172.16.0.0/12}
+        - ipBlock: {cidr: 192.168.0.0/16}
+      ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 6443}
+---
+# 아래 넷은 이미 있는 파드의 정책에 경로를 하나씩 더함
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restore-check-to-postgres
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: cnpg.io/cluster, operator: In, values: {{ $production | sortAlpha | toJson }}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {{ $self }}}
+      ports:
+        - {protocol: TCP, port: 5432}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-to-restore-check
+  namespace: {{ $ns }}
+spec:
+  podSelector: {matchLabels: {{ $prometheus }}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: {matchLabels: {{ $self }}}
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cnpg-operator-to-rehearsal
+  namespace: {{ $ns }}
+spec:
+  podSelector: {matchLabels: {{ $operator }}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - {{ $there }}
+      ports:
+        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: 8000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rehearsal-to-s3
+  namespace: {{ $ns }}
+spec:
+  podSelector: {matchLabels: {{ $s3 }}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - {{ $there }}
+      ports:
+        - {protocol: TCP, port: 8333}
+{{- end }}

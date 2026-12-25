@@ -244,6 +244,7 @@ PG_INIT=allow compose/deploy.sh env/company.env env/company.private.env     # �
 | `POSTGRES_BACKUP_BUCKET` | 빈 값 | `postgres-backup` | #28 |
 | `POSTGRES_BACKUP_RETENTION_DAYS` | `35` | `7` | #28 |
 | `POSTGRES_BACKUP_DATA` | 빈 값 | `postgres-backup-data` | #28 |
+| `RESTORE_CHECK_DATA` | 빈 값 | `restore-check-data` | #39 |
 | `OTEL_COLLECTOR_CPUS`, `OTEL_COLLECTOR_MEMORY` | `1`, `512M` | `0.5`, `384M` | #13 |
 | `LANGFUSE_WEB_CPUS`, `LANGFUSE_WEB_MEMORY` | `2`, `2560M` | `1`, `1G` | #13 |
 | `LANGFUSE_WORKER_CPUS`, `LANGFUSE_WORKER_MEMORY` | `2`, `2560M` | `1`, `1G` | #13 |
