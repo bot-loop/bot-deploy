@@ -85,8 +85,8 @@ images:
     digest: sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28
   - name: server
     repository: ghcr.io/bot-loop/temporal-server
-    tag: "1.33.0-3391ea516a11"
-    digest: sha256:e77b9e0b7920848ddb733521de9efdc9f6ce60517c5946a96d427cc1cee6d90c
+    tag: "1.33.0-53ceb09743fb"
+    digest: sha256:76a3542e7d076014ec1d314368199c8a7ecad52eab6df34f52b808e650d3df7b
   - name: admin-tools
     repository: docker.io/temporalio/admin-tools
     tag: "1.33.0"
