@@ -425,7 +425,7 @@ A는 CNPG `Pooler`(`charts/bot-platform/templates/pooler/`), B와 C는 같은 �
 ### 감사 로그
 
 - 비밀번호: 역할과 사용자 매핑 구문은 pgAudit이 `password` 뒤를 `<REDACTED>`로 바꿈. 접속 문자열을 받는 `CREATE SUBSCRIPTION` 같은 구문은 가리지 않으므로 비밀번호를 구문에 적지 않음
-- 액션 기록 표: `ontology`의 로그인할 수 없는 역할 `action_audit`이 `pgaudit.role`. `sql/roles/ontology.sql`이 배포마다 액션 기록 표 다섯에 `INSERT`, `UPDATE`, `DELETE`를 이 역할에 주고, pgAudit은 그 표의 쓰기를 누가 했든 남김. `TRUNCATE`는 객체 감사 대상이 아니고 서비스 역할에는 권한이 없음
+- 액션 기록 표: `ontology`의 로그인할 수 없는 역할 `action_audit`이 `pgaudit.role`. `sql/roles/ontology.sql`이 배포마다 액션 기록 표 다섯과 연쇄 표 셋에 `INSERT`, `UPDATE`, `DELETE`를 이 역할에 주고, pgAudit은 그 표의 쓰기를 누가 했든 남김. `TRUNCATE`는 객체 감사 대상이 아니고 서비스 역할에는 권한이 없음. 서비스가 기록을 더할 때 `SECURITY DEFINER` 트리거가 연쇄 표와 `obj_proposal.status`에 쓴 것은 남지 않고 서비스의 `INSERT`만 남음(Postgres 18.7에서 확인). 소유자가 연쇄 표에 쓴 것은 남음
 
 - 수집: 노드마다 `pg-audit` 파드(OpenTelemetry Collector)가 `/var/log/pods`에서 Postgres 로그의 pgAudit 기록만 골라 OpenSearch의 월별 색인 `pg-audit-YYYY.MM`(UTC)에 넣음
 - 보관: 월별 색인을 만든 지 428일 뒤 삭제. 월말 기록도 13개월(최대 397일)을 채우도록 31일을 더함
