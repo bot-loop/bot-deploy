@@ -284,6 +284,7 @@ A는 CNPG `Pooler`(`charts/bot-platform/templates/pooler/`), B와 C는 같은 �
 ### 비밀번호 확인
 
 - 풀은 역할 `cnpg_pooler_pgbouncer`로 `postgres` DB의 함수 `public.user_search`를 불러 접속한 역할의 비밀번호 해시를 읽음. C는 이 대신 비밀값으로 만든 사용자 목록을 씀
+- `user_search`는 superuser 권한으로 도는 `SECURITY DEFINER` 함수이고, Postgres는 새 함수의 실행 권한을 `PUBLIC`에 줌. 만든 바로 뒤에 `PUBLIC`에서 회수하고 `cnpg_pooler_pgbouncer`에만 줌. 구문이나 순서가 달라지거나 다른 역할에 권한을 주면 `tests/pool.sh render`가 실패하고, 서비스 역할이 불렀을 때의 거부는 `tests/pool.sh kind`가 확인함
 - CNPG가 역할, 함수, 인증서를 만드는 자동 통합은 쓰지 않음. 자동 통합은 클라이언트 CA의 키가 필요하고, 다른 곳에서 발급한 인증서를 `<클러스터>-pooler` Secret에 넣으면 CNPG가 역할을 만들지 않음(1.31.0, kind에서 `role "cnpg_pooler_pgbouncer" does not exist`)
 - 역할과 함수는 클러스터를 처음 만들 때 `postInitSQL`이 만듦. 이미 있는 클러스터에는 적용되지 않으므로 `templates/pooler/_helpers.tpl`의 구문을 주 서버의 `postgres` DB에서 superuser로 한 번 실행
 
