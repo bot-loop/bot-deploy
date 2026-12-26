@@ -119,7 +119,7 @@ tests/obs-collector.sh                   # docker 필요
 
 ## Helm과 Compose 일치 검사
 
-`tools/deploy-consistency`는 `helm template`과 `docker compose config`의 결과를 사내 예시 값과 로컬 값으로 각각 뽑아 비교한다. 다음 중 하나라도 있으면 실패한다(종료 코드 1). 렌더링이나 설정 파일 읽기에 실패하면 2다.
+`tools/deploy-consistency`는 `helm template`과 `docker compose config`의 결과를 사내 예시 값과 로컬 값으로 각각 뽑아 비교한다. 다음 중 하나라도 있으면 실패한다(종료 코드 1). 렌더링이나 설정 파일 읽기에 실패하면 2다. CI는 `values-diff`처럼 빌드한 실행 파일을 돌려 두 코드가 그대로 보인다.
 
 - `versions.yaml`과 다른 이미지. 태그와 다이제스트를 모두 본다
 - `config/<서비스>.schema.json`에 없는 환경 변수, 스키마에 있는데 빠진 환경 변수, 형식이 다른 값
