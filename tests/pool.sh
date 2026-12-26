@@ -624,17 +624,18 @@ kind_refuses_owner_and_plaintext() {
     # 풀로 가는 길만 연 파드
     refuses 'timeout expired' pooled ontology_api rw env PGHOST="$pg-rw" PGSSLMODE=require psql -XAtq -c 'SELECT 1'
 }
-# 서비스 역할은 풀로 postgres DB까지 접속할 수 있어 해시를 막는 것은 함수의 실행 권한뿐임
+postgres_db() { k exec "$(status currentPrimary)" -c postgres -- psql -XAtq -v ON_ERROR_STOP=1 -d postgres "$@"; }
+# 서비스 역할은 postgres DB에 접속하는 것부터 거부되므로(CNPG가 PUBLIC의 CONNECT를 회수) 접속한 뒤의 세션으로 바꿔 부름.
+# DB 소유자 ontology는 heartbeat 때문에 접속할 수 있음
 kind_service_roles_cannot_read_password_hashes() {
   local role
-  for role in ontology_api ontology_derive ontology_sync; do
-    refuses 'permission denied for function user_search' pooled "$role" rw env PGDATABASE=postgres \
-      psql -XAtq -v ON_ERROR_STOP=1 -c "SELECT usename FROM public.user_search('postgres')" || return 1
+  for role in ontology ontology_analyst ontology_api ontology_derive ontology_sync; do
+    refuses 'permission denied for function user_search' postgres_db -c "SET SESSION AUTHORIZATION $role" \
+      -c "SELECT usename FROM public.user_search('postgres')" || return 1
   done
   # 위에서 부르지 않은 역할까지. superuser는 권한 검사를 받지 않음
-  is cnpg_pooler_pgbouncer "$(k exec "$(status currentPrimary)" -c postgres -- psql -XAtq -v ON_ERROR_STOP=1 -d postgres -c \
-    "SELECT string_agg(rolname, ',' ORDER BY rolname) FROM pg_roles
-      WHERE NOT rolsuper AND has_function_privilege(rolname, 'public.user_search(text)', 'EXECUTE')")"
+  is cnpg_pooler_pgbouncer "$(postgres_db -c "SELECT string_agg(rolname, ',' ORDER BY rolname) FROM pg_roles
+    WHERE NOT rolsuper AND has_function_privilege(rolname, 'public.user_search(text)', 'EXECUTE')")"
 }
 kind_reuses_prepared_statements() { reuses_prepared_statements; }
 # 파드 둘의 상한은 5씩. 접속이 파드에 고르게 나뉘지 않으면 합계에 닿지 않을 수 있어 넘지 않는 것만 봄
