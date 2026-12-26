@@ -274,13 +274,20 @@ exporter_is_limited() {
 exporter_role_is_repaired() {
   admin 'DROP ROLE postgres_exporter' || return 1
   until_ok 60 exporter_is_limited runtime || return 1
-  admin 'ALTER ROLE postgres_exporter SUPERUSER CREATEDB CREATEROLE' 'GRANT postgres TO postgres_exporter WITH ADMIN OPTION' \
-    'GRANT pg_monitor TO postgres_exporter WITH ADMIN OPTION' || return 1
-  until_ok 60 exporter_is_limited runtime || return 1
-  [ "$(admin "SELECT rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname = 'postgres_exporter'")" = f ] || return 1
+  admin "ALTER ROLE postgres_exporter NOLOGIN NOINHERIT SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS PASSWORD 'x'" \
+    'GRANT postgres TO postgres_exporter WITH ADMIN OPTION' 'GRANT pg_monitor TO postgres_exporter WITH ADMIN OPTION' || return 1
+  until_ok 60 exporter_role_is_exact || { exporter_role_state; return 1; }
+  exporter_is_limited runtime || return 1
   # 역할을 지웠다 만든 뒤에도 exporter가 다시 접속함
   until_ok 60 collectors_succeed runtime
 }
+exporter_role_state() {
+  admin "SELECT rolcanlogin, rolinherit, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolpassword IS NULL
+    FROM pg_authid WHERE rolname = 'postgres_exporter'" "SELECT roleid::regrole, inherit_option, set_option, admin_option
+    FROM pg_auth_members WHERE member = 'postgres_exporter'::regrole"
+}
+exporter_role_is_exact() { [ "$(exporter_role_state)" = $'t|t|f|f|f|f|f|t\npg_monitor|t|f|f' ]; }
+
 # 역할을 맞추는 문장만 실패하게 멤버십 표를 잠금. 1분 넘게 이어지면 헬스체크가 알리고 풀리면 해소됨
 exporter_role_failure_is_reported() {
   local rc=0
