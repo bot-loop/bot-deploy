@@ -137,7 +137,7 @@ sql/roles/emergency.sh revoke --database runtime emergency_<임의 8자리> -- <
 | 안전장치 | 테스트 |
 |---|---|
 | 서비스 역할 사이 쓰기 거부 | `other_service_cannot_write`, `bot_approval_cannot_delete_or_ddl`, `sync_writes_only_its_columns` |
-| 다른 DB 접속 거부 | `other_database_is_closed` |
+| 다른 DB 접속 거부, 두 DB의 `PUBLIC` 권한 회수 | `other_database_is_closed` |
 | 액션 기록 수정 거부 | `action_journal_is_append_only` |
 | 권한을 거둔 뒤에도 트리거와 `erase_action()`이 동작 | `action_journal_functions_still_work` |
 | 액션 기록 쓰기의 감사 기록 | `action_journal_writes_are_audited` |

@@ -250,9 +250,13 @@ other_database_is_closed() {
   # pg_hba.conf가 먼저 막으므로 CONNECT 권한은 따로 봄
   refuses 'no pg_hba.conf entry' connect bot_approval "host=ontology-pg-rw dbname=ontology sslmode=verify-full sslrootcert=$ca" -c 'SELECT 1' &&
     refuses 'no pg_hba.conf entry' connect bot_approval "host=runtime-pg-rw dbname=postgres sslmode=verify-full sslrootcert=$ca" -c 'SELECT 1' &&
-    admin runtime -c 'CREATE ROLE outsider' &&
-    is f "$(admin runtime -c "SELECT has_database_privilege('outsider', 'runtime', 'CONNECT') OR has_schema_privilege('outsider', 'public', 'USAGE')")" &&
-    admin runtime -c 'DROP ROLE outsider'
+    public_is_revoked runtime && public_is_revoked ontology
+}
+# 권한을 받은 적 없는 역할에 남은 것은 PUBLIC의 권한. 앞이 DB의 CONNECT, 뒤가 public 스키마의 USAGE
+public_is_revoked() {
+  echo "$1: PUBLIC 권한" && admin "$1" -c 'CREATE ROLE outsider' &&
+    is 'f|f' "$(admin "$1" -c "SELECT has_database_privilege('outsider', '$1', 'CONNECT'), has_schema_privilege('outsider', 'public', 'USAGE')")" &&
+    admin "$1" -c 'DROP ROLE outsider'
 }
 
 sync_writes_only_its_columns() {
