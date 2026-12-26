@@ -69,7 +69,7 @@ roles_match_everywhere() {
     want=$(yq ".postgres.roles.$db | keys | .[]" charts/bot-platform/values.yaml | LC_ALL=C sort)
     members=$(yq ".postgres.roles.${db}[].setRole[]" charts/bot-platform/values.yaml | LC_ALL=C sort)
     file=sql/roles/create/$db.sql
-    echo "$db: CNPG" && is "$want" "$(database_roles "select(.spec.cluster.name == \"$db-pg\" and .spec.login) | .spec.name" |
+    echo "$db: CNPG" && is "$want" "$(database_roles "select(.spec.cluster.name == \"$db-pg\" and .spec.login and .spec.name != \"heartbeat\") | .spec.name" |
       LC_ALL=C sort)" || return 1
     echo "$db: SET ROLE 역할" && is "$members" "$(grep -B1 'member.sql' "$file" | sed -n 's/^.set role //p' | LC_ALL=C sort)" &&
       is "$members" "$(database_roles "select(.spec.cluster.name == \"$db-pg\" and (.spec.login | not) and
@@ -84,12 +84,15 @@ roles_match_everywhere() {
   done
   echo "감사 역할" && is 'ontology-pg false' "$(database_roles 'select(.spec.name == "action_audit") |
     .spec.cluster.name + " " + (.spec.login | tostring)')" || return 1
+  echo "heartbeat 역할" && is "$(printf '%s-pg true %s-pg-heartbeat-db\n' langfuse{,} ontology{,} runtime{,} temporal{,})" \
+    "$(database_roles 'select(.spec.name == "heartbeat") | .spec.cluster.name + " " + (.spec.login | tostring) + " " +
+      .spec.password.secret' | LC_ALL=C sort)" || return 1
   want=$(yq '.postgres.roles[] | keys | .[]' charts/bot-platform/values.yaml | LC_ALL=C sort)
   echo "PgBouncer" && is "$want" "$(role_secrets pgbouncer)" || return 1
   # 비밀값 파일은 역할 이름과 같은 Secret의 것
   want=$(sed 's/_/-/g; s/$/-db/' <<<"$want")
   is "$want" "$(yq '.secrets[] | select(.k8s == "cnpg" and .name == "*-db") | .name' secrets.schema.yaml | LC_ALL=C sort)" &&
-    is "$want" "$(database_roles 'select(.spec.login) | .spec.password.secret' | LC_ALL=C sort)"
+    is "$want" "$(database_roles 'select(.spec.login and .spec.name != "heartbeat") | .spec.password.secret' | LC_ALL=C sort)"
 }
 role_secrets() {
   yq -p=json -oy ".services.$1.secrets[].target" "$tmp/compose.json" | sed -n 's|^\(/run/secrets/\)\{0,1\}role-||p' | LC_ALL=C sort

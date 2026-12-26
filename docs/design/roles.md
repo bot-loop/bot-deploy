@@ -15,6 +15,7 @@
 | `ontology` | `ontology_sync_<출처>` 13개 | 로그인하지 않음 | 출처가 소유한 열의 쓰기 |
 | `ontology` | `action_audit` | 로그인하지 않음 | 액션 기록 표의 쓰기를 pgAudit이 남기는 기준([감사 로그](postgres.md#감사-로그)). 구성원이 없음 |
 | 둘 다 | `runtime`, `ontology` | 마이그레이션 | DB 소유자. 서비스는 이 역할로 접속하지 않음 |
+| A의 넷 모두 | `heartbeat` | `<클러스터>-pg-heartbeat` 파드 | `postgres` DB 접속과 `ops.heartbeat`의 `at` 열 `UPDATE`만([백업](postgres.md#cloudnativepg-백업)). C는 백업 컨테이너가 유닉스 소켓으로 써서 이 역할이 없음 |
 | Compose의 넷 모두 | `postgres_exporter` | 지표 수집 | `pg_monitor`만. 비밀번호가 없고 유닉스 소켓으로만 접속. 백업 컨테이너가 만듦([수집](postgres.md#수집)) |
 
 - 로그인 역할은 모두 `NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`
@@ -27,6 +28,7 @@
 | 대상 | 만드는 것 | 비밀번호 |
 |---|---|---|
 | A 쿠버네티스 | `templates/postgres/roles.yaml`의 `DatabaseRole` | CNPG가 만들어 Secret `<역할>-db`에 둠(밑줄은 붙임표로) |
+| A의 `heartbeat` | `postInitSQL`이 로그인 없이 만들고 권한을 줌. `templates/pg-backup/heartbeat.yaml`의 `DatabaseRole`이 로그인과 비밀번호를 더함 | CNPG가 만들어 Secret `<클러스터>-pg-heartbeat-db`에 둠 |
 | C Compose | 일회성 서비스 `runtime-pg-roles`, `ontology-pg-roles`가 `sql/roles/create/<클러스터>.sql`을 실행 | `.env`의 `<역할>_DB_PASSWORD` |
 | B 공용 PG | 운영 팀이 같은 SQL을 실행 | 환경 변수 `PASSWORD_<역할>` |
 
@@ -74,9 +76,11 @@ PASSWORD_runtime=... PASSWORD_bot_approval=... PASSWORD_bot_runtime=... \
 | 마이그레이션 → Postgres | `hostssl` | `bot-migrate`는 `PGSSLMODE`가 `verify-full`이 아니면 접속하기 전에 종료 코드 2 |
 | 서비스 → PgBouncer | `client_tls_sslmode = require` | 인증서 `pgbouncer-tls`, 이름은 A가 풀 이름, C가 `pgbouncer` |
 | PgBouncer → Postgres | `hostssl` | `server_tls_sslmode = verify-full` |
+| heartbeat → Postgres | `hostssl` | `PGSSLMODE=verify-full`. 파드에 `<클러스터>-pg-server-tls`의 `ca.crt`만 붙임 |
 | 비상 접속 → Postgres | `hostssl` | 접속하는 사람이 `verify-full`을 씀 |
 
 - `tests/compose.sh`가 `PGSSLMODE`나 접속 문자열의 `sslmode`가 `verify-full`이 아닌 Compose 서비스를 거부함
+- `tests/schema.sh`가 렌더링한 차트에 같은 검사를 함. `PGHOST`가 있는 컨테이너에 `PGSSLMODE`나 `PGSSLROOTCERT`가 없어도 실패. `DATABASE_HOST`로 받는 Langfuse의 접속은 이 검사가 보지 못함([보안](postgres.md#cloudnativepg의-인증서와-접속-규칙))
 - A의 마이그레이션 Job은 `migrate.databases.<DB>.caSecretName`의 `ca.crt`만 붙임. 서버 인증서의 Secret `<클러스터>-pg-server-tls`를 가리킴
 - A의 네 클러스터와 C의 네 서버 모두 `hostssl`만 받음([접속 규칙](postgres.md#cloudnativepg의-인증서와-접속-규칙))
 
@@ -128,7 +132,7 @@ sql/roles/emergency.sh revoke --database runtime emergency_<임의 8자리> -- <
 - `postgres` DB에만 붙는 명령. 앱 역할이 소유하지 않고, Postgres 15부터 소유자가 아니면 `public`에 객체를 만들지 못함
 - 앱이 붙기 전에 DB를 만드는 `compose/postgres/entrypoint.sh`
 - `tests/`, `ci/`, `loadtest/`, `tools/pg-capacity/sample/`이 시험용으로 만들고 지우는 DB
-- CronJob. heartbeat와 복구 확인은 앱 역할로 접속함
+- 파드에서 도는 작업. heartbeat는 전용 역할, 복구 확인은 앱 역할로 접속함
 
 ## 확인
 
@@ -141,7 +145,8 @@ sql/roles/emergency.sh revoke --database runtime emergency_<임의 8자리> -- <
 | 액션 기록 수정 거부 | `action_journal_is_append_only` |
 | 권한을 거둔 뒤에도 트리거와 `erase_action()`이 동작 | `action_journal_functions_still_work` |
 | 액션 기록 쓰기의 감사 기록 | `action_journal_writes_are_audited` |
-| `verify-full`이 아닌 접속 거부 | `migrate_rejects_unverified_server`, `plaintext_is_refused`, `client_refuses_unverified_server`, `pgbouncer_requires_tls_and_service_role`, `tests/compose.sh`의 `rejects_unverified_postgres_tls` |
+| `verify-full`이 아닌 접속 거부 | `migrate_rejects_unverified_server`, `plaintext_is_refused`, `client_refuses_unverified_server`, `pgbouncer_requires_tls_and_service_role`, `tests/compose.sh`의 `rejects_unverified_postgres_tls`, `tests/schema.sh`의 `postgres_clients_verify_server`와 `unverified_postgres_client_is_rejected` |
+| heartbeat 역할의 권한 | `tests/cnpg-pitr.sh`의 `heartbeat_writes_every_cluster`, `heartbeat_role_only_updates_the_time` |
 | 비상 접속의 기한, 기록, 두 사람 | `emergency_expires_and_is_recorded`, `emergency_is_revoked_on_interrupt`, `emergency_rejects_bad_requests` |
 | 비밀번호가 로그에 남지 않음 | `passwords_stay_out_of_logs` |
 | superuser가 앱 역할의 함수를 부르지 않음 | `emergency_never_calls_app_functions`, `superuser_commands_pin_search_path`, `tests/cnpg-upgrade.sh`의 `record_never_calls_app_functions`와 `upgrade_never_calls_app_functions`, `tests/compose-upgrade.sh`의 `superuser_never_calls_planted_functions` |

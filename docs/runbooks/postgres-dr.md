@@ -127,7 +127,7 @@ kubectl --context <remote> -n bot-platform get cluster
 kubectl --context <remote> -n bot-platform exec -c postgres runtime-pg-1 -- psql -c 'SELECT pg_is_in_recovery(), at FROM ops.heartbeat'   # f, 1분 안
 ```
 
-- heartbeat는 앱 역할로 `*-pg-rw`에 쓰므로, 시각이 움직이면 앱의 접속 경로와 비밀번호가 맞음
+- heartbeat는 전용 역할로 `*-pg-rw`에 `verify-full`로 접속해 쓰므로, 시각이 움직이면 접속 경로와 서버 인증서가 맞음. 역할의 비밀번호는 승격한 뒤에 CNPG가 만들어 파드가 그때까지 기다림. 앱 역할의 비밀번호는 확인하지 않음
 
 ### 5. 연결 대상 변경
 
