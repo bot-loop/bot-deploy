@@ -361,7 +361,7 @@ A는 CNPG `Pooler`(`charts/bot-platform/templates/pooler/`), B와 C는 같은 �
 
 | 항목 | A(Helm) | C(Compose) |
 |---|---|---|
-| Postgres 지표 | CNPG 인스턴스에 든 exporter(9187) | `<이름>-pg-exporter`(postgres_exporter). 유닉스 소켓으로 접속 |
+| Postgres 지표 | CNPG 인스턴스에 든 exporter(9187) | `<이름>-pg-exporter`(postgres_exporter). 유닉스 소켓에 역할 `postgres_exporter`로 접속 |
 | 볼륨 사용률 | kubelet의 `kubelet_volume_stats_*` | `node-exporter`. 데이터, WAL, 백업 볼륨을 읽기 전용으로 붙임 |
 | 기본 백업 시각 | Barman 플러그인 | 백업 컨테이너가 쓴 파일을 `node-exporter`가 읽음 |
 | 동기 대기 수 | `cnpg_collector_sync_replicas` | 위와 같음. postgres_exporter의 `pg_stat_replication_*`에는 `sync_state`가 없음 |
@@ -374,7 +374,13 @@ A는 CNPG `Pooler`(`charts/bot-platform/templates/pooler/`), B와 C는 같은 �
 - 주 서버 없음은 쓰기를 받는 인스턴스가 보이지 않고 WAL을 받는 대기도 없을 때다. 서버 2대 구성에서는 서버마다 자기 Postgres만 수집하므로 주 서버가 죽으면 대기 서버의 Alertmanager가 알린다. 대기 데이터센터에는 적용하지 않는다
 - 복제 지연 지표는 받은 WAL을 모두 재생했으면 연결이 끊긴 대기에서도 0이라 수신 상태를 함께 본다
 - 백업 컨테이너의 지표 파일은 컨테이너가 멈춰도 남는다. 2분 안에 쓴 파일만 보고, 오래되면 지표 없음 경보로 넘어간다
-- exporter의 권한: A는 CNPG가 만든 `pg_monitor` 역할. C는 비밀번호를 늘리지 않으려고 `peer` 인증으로 접속한 뒤 `pg_monitor`로 바꾸고 읽기 전용으로 둔다. 이 전환은 실수로 표를 읽거나 쓰는 것을 막을 뿐이고, 소켓을 붙인 컨테이너가 침해되면 superuser로 접속할 수 있다. 그래서 컨테이너는 `monitor` 네트워크에만 있고 바깥 경로가 없다
+- exporter의 권한: A는 CNPG가 만든 `pg_monitor` 역할. C는 `pg_monitor`에만 속한 로그인 역할 `postgres_exporter`. superuser가 아니고 비밀번호가 없다. 컨테이너는 `monitor` 네트워크에만 있고 바깥 경로가 없다
+- C의 exporter 접속
+  - 컨테이너의 uid는 9187. `pg_ident.conf`와 `pg_hba.conf`가 이 uid를 `postgres` DB의 `postgres_exporter`로만 받아들이고, 다른 역할이나 DB를 대면 거부한다. 두 파일은 시작할 때마다 `compose/postgres/entrypoint.sh`가 다시 쓴다
+  - `peer` 인증은 uid를 Postgres 컨테이너의 `/etc/passwd`에서 이름으로 바꾸므로 엔트리포인트가 사용자 `postgres_exporter`를 더한다. uid를 바꾸면 `compose/pg-exporter.yaml`과 함께 고친다
+  - 역할은 주 서버의 백업 컨테이너(`pg-ops`)가 20초마다 확인해 없으면 만들고 속성이나 멤버십이 다르면 되돌린다. 이미 초기화된 데이터 폴더, 백업에서 복구한 서버, 승격한 대기에도 적용된다. 1분 넘게 맞추지 못하면 `pg-ops health`가 실패한다
+  - 대기에는 복제로 전달된다. 이 역할이 없던 버전에서 올릴 때 대기 서버를 먼저 배포하면 주 서버를 배포할 때까지 대기의 exporter는 접속하지 못한다. 15분이 넘으면 대기 서버의 Alertmanager가 `PostgresMetricsMissing`을 보낸다
+  - `options`의 읽기 전용과 시간 제한은 세션에서 풀 수 있어 실수를 막는 용도다
 - C의 `prometheus`, `alertmanager`는 인증이 없어 `monitor` 네트워크(`internal`)에 따로 둔다. A는 `NetworkPolicy`가 Prometheus에서 오는 접속만 연다. 화면은 `kubectl port-forward`나 `docker compose exec`로 본다
 - kubelet의 인증서는 클러스터 CA로 검증한다. kubelet이 스스로 서명한 인증서를 쓰는 클러스터에서는 볼륨 지표가 들어오지 않고 지표 없음 경보가 난다. kubelet에 `serverTLSBootstrap: true`를 켜고 CSR을 승인해 고친다. 개인 맥의 kind는 이 설정이 없고 `hostPath` 볼륨의 사용률도 없어 늘 이 경보가 난다
 - kubelet을 읽는 권한은 `nodes/metrics`까지. `nodes/proxy`는 명령 실행까지 열려 주지 않는다

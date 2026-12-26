@@ -15,6 +15,7 @@
 | `ontology` | `ontology_sync_<출처>` 13개 | 로그인하지 않음 | 출처가 소유한 열의 쓰기 |
 | `ontology` | `action_audit` | 로그인하지 않음 | 액션 기록 표의 쓰기를 pgAudit이 남기는 기준([감사 로그](postgres.md#감사-로그)). 구성원이 없음 |
 | 둘 다 | `runtime`, `ontology` | 마이그레이션 | DB 소유자. 서비스는 이 역할로 접속하지 않음 |
+| Compose의 넷 모두 | `postgres_exporter` | 지표 수집 | `pg_monitor`만. 비밀번호가 없고 유닉스 소켓으로만 접속. 백업 컨테이너가 만듦([수집](postgres.md#수집)) |
 
 - 로그인 역할은 모두 `NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`
 - ontology 저장소의 설계에 있는 `ontology_migrator`는 만들지 않음. DB 소유자 `ontology`가 그 일을 함([마이그레이션 계약](tasks/dp-migrate.md#마이그레이션-역할은-db-소유자))

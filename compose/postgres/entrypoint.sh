@@ -14,9 +14,17 @@ no_archive=$root/data/no-archive
 wal=$root/wal/pg_wal
 sock=/var/run/postgresql
 
+# compose/pg-exporter.yaml의 user. peer 인증은 uid를 이 컨테이너의 passwd에서 이름으로 바꾸고, 없는 uid는 거부함
+add_exporter_user() {
+  getent passwd postgres_exporter >/dev/null ||
+    echo 'postgres_exporter:x:9187:9187::/nonexistent:/usr/sbin/nologin' >>/etc/passwd
+}
+
 write_hba() {
   {
     echo 'local all postgres peer'
+    # 역할은 ops.sh가 주 서버에 만듦
+    echo 'local postgres postgres_exporter peer map=exporter'
     for db in $PG_DATABASES; do
       echo "hostssl $db $PG_ROLE samenet scram-sha-256"
       [ -z "$PG_SERVICE_ROLES" ] || echo "hostssl $db $PG_SERVICE_ROLES samenet scram-sha-256"
@@ -25,7 +33,8 @@ write_hba() {
     done
     [ "$PG_PEER" = none ] || echo 'hostssl replication standby samenet scram-sha-256'
   } >"$1/pg_hba.conf"
-  chown postgres:postgres "$1/pg_hba.conf"
+  echo 'exporter postgres_exporter postgres_exporter' >"$1/pg_ident.conf"
+  chown postgres:postgres "$1/pg_hba.conf" "$1/pg_ident.conf"
 }
 
 # serve <데이터 폴더> <postgres 인자>...: 이 셸을 postgres로 바꿈. 뒤에 온 인자가 우선함
@@ -129,6 +138,7 @@ SQL
 chown postgres:postgres "$root/data" "$root/wal" "$sock" /var/lib/pgbackrest
 chmod 0700 "$root/data" "$root/wal" /var/lib/pgbackrest
 rm -f "$sock"/.s.PGSQL.*
+add_exporter_user
 write_backup_conf
 install -o postgres -g postgres -m 0600 /run/secrets/pg-tls-crt "$run/tls.crt"
 install -o postgres -g postgres -m 0600 /run/secrets/pg-tls-key "$run/tls.key"

@@ -315,6 +315,20 @@ standby_streams() {
     fail "TLS 복제 접속이 없음"
 }
 
+# 역할은 복제되고 접속 규칙은 대기의 엔트리포인트가 씀
+standby_accepts_exporter() {
+  until_ok 60 exporter_session b postgres_exporter || fail "대기에 접속하지 못함" || return 1
+  refused 'Peer authentication failed for user "postgres"' exporter_session b postgres
+}
+# exporter_session <서버> <역할>: exporter의 uid로 연 세션이 superuser가 아닌 대기 세션인지
+exporter_session() {
+  local uid
+  uid=$(yq '.x-exporter.user | sub(":.*", "")' compose/pg-exporter.yaml)
+  [ "$(dc "$1" exec -T runtime-pg setpriv --reuid="$uid" --regid="$uid" --clear-groups \
+    psql -XAtq -d "host=/var/run/postgresql user=$2 dbname=postgres" \
+    -c 'SELECT pg_is_in_recovery(), rolsuper FROM pg_roles WHERE rolname = session_user')" = 't|f' ]
+}
+
 missing_sync_standby_is_alerted() {
   # 대기가 붙어 있어도 sync-on 전에는 비동기
   until_ok 120 health_says a '동기 대기 없음' || fail "경보가 없음" || return 1
@@ -518,7 +532,7 @@ start_time=$SECONDS
 for t in setup empty_volume_is_refused storage_certificate_is_verified local_values_back_up_to_one_repo primary_backs_up_to_both_repos \
   second_backup_is_differential repo_is_encrypted archives_within_archive_timeout audits_ddl serves_verified_tls \
   verify_detects_corruption check_failure_is_reported \
-  sync_without_standby_is_refused only_peer_can_reach_replication_port standby_streams \
+  sync_without_standby_is_refused only_peer_can_reach_replication_port standby_streams standby_accepts_exporter \
   missing_sync_standby_is_alerted writes_stop_without_standby promote_needs_isolation \
   promotion_keeps_acked_commits pgbouncer_writes_to_new_primary new_primary_backs_up old_primary_returns_as_standby \
   records_restore_points remote_restore_recovers_latest containers_keep_secrets_out_of_inspect \

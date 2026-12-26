@@ -143,12 +143,12 @@ networks:
 
 - 이미지는 Helm과 같은 `ghcr.io/cloudnative-pg/postgresql`. 진입점과 초기화 기능이 없어(이미지 설정 확인) `compose/postgres/entrypoint.sh`를 붙임
 - 볼륨은 컨테이너마다 데이터와 WAL 둘. `initdb --waldir`로 나눔(시제품 확인)
-- superuser는 컨테이너 안 유닉스 소켓의 peer 인증만. 네트워크로는 `pg_hba.conf`에 앱 역할, 서비스 역할, 비상 역할과 그 DB만 있음(원격 superuser 거부를 시제품 확인)
+- superuser는 유닉스 소켓의 peer 인증만이고 uid 26만 통과함. 소켓을 붙인 exporter의 uid 9187은 역할 `postgres_exporter`로만 접속함([수집](../postgres.md#수집)). 네트워크로는 `pg_hba.conf`에 앱 역할, 서비스 역할, 비상 역할과 그 DB만 있음(원격 superuser 거부를 시제품 확인)
 - `stop_signal: SIGINT`(빠른 종료). 이 이미지에는 종료 신호 설정이 없어 Docker 기본값 SIGTERM이 가고 모든 접속이 끊길 때까지 기다림([PostgreSQL 문서](https://www.postgresql.org/docs/18/server-shutdown.html))
 - 빈 데이터 디렉터리 보호: `PG_INIT=deny`면 초기화를 거부. 디스크 마운트가 빠진 채 재부팅했을 때 빈 DB로 서비스가 시작되는 일을 막음. 데이터만 비고 WAL이 남아 있으면 `allow`여도 거부(둘 다 시제품 확인)
 - 초기화는 `pgdata.init`에서 끝낸 뒤 `pgdata`로 이름을 바꿈. 중간에 죽으면 다음 시작 때 지우고 처음부터 다시 함
 - `PG_INIT`은 빈 볼륨에만 쓰임. `allow`는 새 DB, `standby`는 상대 서버에서 복제, `restore`는 백업에서 복구, `deny`는 거부
-- `pg_hba.conf`는 시작할 때마다 진입 스크립트가 다시 씀. 손으로 고친 내용은 남지 않음
+- `pg_hba.conf`와 `pg_ident.conf`는 시작할 때마다 진입 스크립트가 다시 씀. 손으로 고친 내용은 남지 않음
 - `runtime-pg`와 `ontology-pg`의 역할과 비밀번호는 `<이름>-pg-roles`가 배포마다 맞춤([역할](../roles.md)). `temporal-pg`와 `langfuse-pg`는 비밀번호 파일을 바꿔도 이미 만든 역할의 비밀번호가 바뀌지 않음
 
 ### Temporal

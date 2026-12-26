@@ -11,13 +11,13 @@ x-common: &common
 x-exporter: &exporter
   <<: *common
   image: docker.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:3b8e05a84282cd1199ad2fb6c66f362738bf4c68c1547d8f4226a34a7dd6d8d7
-  # Postgres 이미지의 postgres 사용자. 유닉스 소켓의 peer 인증이 이 번호로 사람을 알아봄
-  user: "26:26"
+  # 유닉스 소켓의 peer 인증이 이 번호를 역할 postgres_exporter로만 받아들임(postgres/entrypoint.sh)
+  user: "9187:9187"
   environment:
-    # 비밀번호 없이 소켓으로만 접속하고, 접속하자마자 지표만 읽는 역할로 바꿈
+    # 비밀번호 없이 소켓으로만 접속함. 권한은 역할이 막고 options는 세션에서 풀 수 있음
     DATA_SOURCE_NAME: >-
-      host=/var/run/postgresql user=postgres dbname=postgres
-      options='-c role=pg_monitor -c default_transaction_read_only=on -c statement_timeout=10s'
+      host=/var/run/postgresql user=postgres_exporter dbname=postgres
+      options='-c default_transaction_read_only=on -c statement_timeout=10s'
   command: [--collector.database_wraparound]
   networks: [monitor]
   healthcheck:
