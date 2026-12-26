@@ -3,7 +3,7 @@
 # 사용법: tests/pg-monitor.sh [static|live]
 #   인자 없음  전부
 #   static     규칙 테스트, 설정 문법, Helm과 Compose와 대시보드의 대조. promtool과 amtool이 없으면 docker로 돌림
-#   live       Compose로 runtime-pg와 수집 쪽을 띄워 지표 이름, 경보, 웹훅까지 확인. 만든 것은 끝나면 지움
+#   live       Compose로 runtime-pg와 수집 쪽을 띄워 지표 이름, exporter의 권한, 경보, 웹훅까지 확인하고 나머지 Postgres 셋을 더 띄움. 만든 것은 끝나면 지움
 # 테스트 함수는 이름으로 부름
 # shellcheck disable=SC2329
 set -uo pipefail
@@ -209,31 +209,105 @@ rule_metrics_are_exported() {
   [ -z "$missing" ] || { echo "내지 않는 지표:$missing"; return 1; }
 }
 
-common_names_have_values() {
-  local expr
-  for expr in 'pg:instance:primary{cluster="runtime-pg",instance="runtime-pg"} == 1' \
-    'pg:instance:connections_ratio{cluster="runtime-pg"} > 0' \
-    'pg:instance:wal_archive_age_seconds{cluster="runtime-pg"} >= 0' \
-    'pg:cluster:last_backup_timestamp_seconds{cluster="runtime-pg",repo="1"} > 0' \
-    'pg:cluster:sync_required{cluster="runtime-pg",standbys="1"} == 0' \
-    'pg:cluster:xid_age{cluster="runtime-pg"} > 0' \
-    'pg:volume:used_ratio{cluster="runtime-pg",volume="data"} > 0 < 1' \
-    'pg:volume:used_ratio{cluster="runtime-pg",volume="wal"} > 0 < 1' \
+common_names_have_values() { cluster_has_values runtime; }
+# cluster_has_values <이름>
+cluster_has_values() {
+  local c=$1-pg expr
+  for expr in "pg:instance:primary{cluster=\"$c\",instance=\"$c\"} == 1" \
+    "pg:instance:connections_ratio{cluster=\"$c\"} > 0" \
+    "pg:instance:wal_archive_age_seconds{cluster=\"$c\"} >= 0" \
+    "pg:cluster:last_backup_timestamp_seconds{cluster=\"$c\",repo=\"1\"} > 0" \
+    "pg:cluster:sync_required{cluster=\"$c\",standbys=\"1\"} == 0" \
+    "pg:cluster:xid_age{cluster=\"$c\"} > 0" \
+    "pg:volume:used_ratio{cluster=\"$c\",volume=\"data\"} > 0 < 1" \
+    "pg:volume:used_ratio{cluster=\"$c\",volume=\"wal\"} > 0 < 1" \
     'pg:volume:used_ratio{cluster="postgres-backup",volume="data"} > 0 < 1' \
-    'pg:volume:used_bytes{cluster="runtime-pg",volume="data"} > 0' \
-    'pg:volume:available_bytes{cluster="runtime-pg",volume="wal"} > 0'; do
+    "pg:volume:used_bytes{cluster=\"$c\",volume=\"data\"} > 0" \
+    "pg:volume:available_bytes{cluster=\"$c\",volume=\"wal\"} > 0"; do
     until_ok 300 has "$expr" || return 1
   done
+  until_ok 60 collectors_succeed "$1"
+}
+# collectors_succeed <이름>: exporter의 수집 항목이 지금 모두 성공함. Prometheus에는 앞 주기의 값이 남아 있을 수 있어 exporter에서 읽음
+collectors_succeed() {
+  local results
+  results=$(dc exec -T "$1-pg-exporter" wget -q -O - http://127.0.0.1:9187/metrics | grep '^pg_scrape_collector_success{')
+  [ -n "$results" ] && ! grep -v ' 1$' <<<"$results"
 }
 
-# exporter의 접속이 지표를 읽는 역할로 바뀌어 표를 읽지 못함
-exporter_is_not_superuser() {
-  local out
-  out=$(dc exec -T runtime-pg bash -c "setpriv --reuid=26 --regid=26 --clear-groups psql -XAtq -d \
-    \"host=/var/run/postgresql user=postgres dbname=postgres $(yq '.x-exporter.environment.DATA_SOURCE_NAME' compose/pg-exporter.yaml |
-      grep -o "options='.*'")\" -c 'SELECT current_user' -c 'SELECT * FROM ops.heartbeat'" 2>&1)
-  echo "$out"
-  [[ $out == pg_monitor*'permission denied'* ]]
+# as_exporter <이름> <접속 문자열에 덧붙일 것> <psql 인자>...: exporter 컨테이너의 uid와 접속 문자열로 연 세션
+as_exporter() {
+  local name=$1 more=$2 user dsn
+  shift 2
+  dc config --format json >"$tmp/config.json" || return 1
+  user=$(s=$name-pg-exporter yq -p=json -oy '.services[strenv(s)].user' "$tmp/config.json")
+  dsn=$(s=$name-pg-exporter yq -p=json -oy '.services[strenv(s)].environment.DATA_SOURCE_NAME' "$tmp/config.json")
+  dc exec -T "$name-pg" setpriv --reuid="${user%:*}" --regid="${user#*:}" --clear-groups psql -XAtq -d "$dsn $more" "$@" 2>&1
+}
+# denies <문구> <명령>...: 실패하고 출력에 문구가 있음
+denies() {
+  local want=$1 out
+  shift
+  if out=$("$@"); then echo "거부하지 않음: $*"; echo "$out"; return 1; fi
+  [[ $out == *"$want"* ]] || { echo "문구가 없음: $want"; echo "$out"; return 1; }
+}
+
+exporter_is_not_superuser() { exporter_is_limited runtime; }
+# exporter_is_limited <이름>: 접속 옵션을 세션에서 풀어도 pg_monitor의 권한만 남음
+exporter_is_limited() {
+  local out writable='SET default_transaction_read_only = off'
+  out=$(as_exporter "$1" '' -c 'SET ROLE NONE' -c 'SELECT session_user, current_user, rolsuper FROM pg_roles WHERE rolname = current_user' \
+    -c 'SELECT roleid::regrole FROM pg_auth_members WHERE member = session_user::regrole')
+  [ "$out" = $'postgres_exporter|postgres_exporter|f\npg_monitor' ] || { echo "$out"; return 1; }
+  denies 'permission denied to set role "postgres"' as_exporter "$1" '' -c 'SET ROLE NONE' -c 'SET ROLE postgres' &&
+    denies 'permission denied for schema ops' as_exporter "$1" '' -c 'SELECT * FROM ops.heartbeat' &&
+    denies 'permission denied for schema public' as_exporter "$1" '' -c "$writable" -c 'CREATE TABLE public.probe (id int)' &&
+    denies 'permission denied to COPY to or from an external program' as_exporter "$1" '' -c "$writable" \
+      -c "COPY (SELECT 1) TO PROGRAM 'cat'" &&
+    # 뒤에 온 값이 앞의 값을 덮음
+    denies 'Peer authentication failed for user "postgres"' as_exporter "$1" user=postgres -c 'SELECT 1' &&
+    denies 'no pg_hba.conf entry' as_exporter "$1" "dbname=$1" -c 'SELECT 1' &&
+    denies 'no pg_hba.conf entry' as_exporter "$1" "user=$1" -c 'SELECT 1'
+}
+
+# 역할이 없는 데이터 폴더와 권한이 늘어난 역할을 백업 컨테이너가 맞춤
+exporter_role_is_repaired() {
+  admin 'DROP ROLE postgres_exporter' || return 1
+  until_ok 60 exporter_is_limited runtime || return 1
+  admin 'ALTER ROLE postgres_exporter SUPERUSER CREATEDB CREATEROLE' 'GRANT postgres TO postgres_exporter WITH ADMIN OPTION' \
+    'GRANT pg_monitor TO postgres_exporter WITH ADMIN OPTION' || return 1
+  until_ok 60 exporter_is_limited runtime || return 1
+  [ "$(admin "SELECT rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname = 'postgres_exporter'")" = f ] || return 1
+  # 역할을 지웠다 만든 뒤에도 exporter가 다시 접속함
+  until_ok 60 collectors_succeed runtime
+}
+# 역할을 맞추는 문장만 실패하게 멤버십 표를 잠금. 1분 넘게 이어지면 헬스체크가 알리고 풀리면 해소됨
+exporter_role_failure_is_reported() {
+  local rc=0
+  admin "ALTER SYSTEM SET lock_timeout = '1s'" 'SELECT pg_reload_conf()' >/dev/null || return 1
+  admin 'BEGIN' 'LOCK TABLE pg_auth_members IN ACCESS EXCLUSIVE MODE' "SET application_name = 'lock-holder'" \
+    'SELECT pg_sleep(600)' >/dev/null 2>&1 &
+  until_ok 150 health_says '지표 수집 역할을 맞추지 못함' || rc=1
+  admin "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'lock-holder'" \
+    'ALTER SYSTEM RESET lock_timeout' 'SELECT pg_reload_conf()' >/dev/null || return 1
+  wait $!
+  [ "$rc" = 0 ] && until_ok 60 dc exec -T runtime-pg-backup pg-ops health
+}
+health_says() { [[ $(dc exec -T runtime-pg-backup pg-ops health 2>&1) == *"$1"* ]]; }
+admin() {
+  local sql args=()
+  for sql in "$@"; do args+=(-c "$sql"); done
+  dc exec -T -u postgres runtime-pg psql -XAtq -v ON_ERROR_STOP=1 -d postgres "${args[@]}"
+}
+
+every_cluster_is_monitored() {
+  local name
+  dc up -d --wait --wait-timeout 300 --quiet-pull {ontology,temporal,langfuse}-pg-{backup,exporter} || { dc logs --tail 30; return 1; }
+  for name in ontology temporal langfuse; do
+    echo "$name"
+    until_ok 60 exporter_is_limited "$name" || return 1
+    cluster_has_values "$name" || return 1
+  done
 }
 
 missing_postgres_pages_the_webhook() {
@@ -288,6 +362,9 @@ if [ "$mode" != static ]; then
     run exporter_is_not_superuser
     run missing_postgres_pages_the_webhook
     run stopped_postgres_pages_and_resolves
+    run exporter_role_is_repaired
+    run exporter_role_failure_is_reported
+    run every_cluster_is_monitored
   fi
 fi
 echo "${ran}개 실행, ${failed}개 실패"

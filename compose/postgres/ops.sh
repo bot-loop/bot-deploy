@@ -62,6 +62,23 @@ FROM pg_stat_archiver;
 SQL
 }
 
+# postgres_exporter가 접속하는 역할. pg_monitor에만 속하고 비밀번호가 없음. 어긋난 것만 고치므로 평소에는 쓰지 않음
+# 초기화한 뒤에 더한 역할이라 여기서 맞춤. 옛 데이터 폴더, 복구한 서버, 승격한 대기에도 적용되고 대기에는 복제됨
+exporter_role() {
+  sql <<'SQL'
+SET synchronous_commit = local;
+SELECT 'CREATE ROLE postgres_exporter LOGIN' WHERE to_regrole('postgres_exporter') IS NULL \gexec
+SELECT 'ALTER ROLE postgres_exporter LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD NULL'
+FROM pg_authid WHERE rolname = 'postgres_exporter' AND (NOT rolcanlogin OR NOT rolinherit OR rolsuper OR rolcreatedb
+  OR rolcreaterole OR rolreplication OR rolbypassrls OR rolpassword IS NOT NULL) \gexec
+SELECT format('REVOKE %s FROM postgres_exporter GRANTED BY %s CASCADE', roleid::regrole, grantor::regrole)
+FROM pg_auth_members WHERE member = 'postgres_exporter'::regrole
+  AND (roleid <> 'pg_monitor'::regrole OR admin_option OR set_option OR NOT inherit_option) \gexec
+SELECT 'GRANT pg_monitor TO postgres_exporter WITH INHERIT TRUE, SET FALSE'
+WHERE NOT EXISTS (SELECT FROM pg_auth_members WHERE member = 'postgres_exporter'::regrole) \gexec
+SQL
+}
+
 # metric <이름> <값> [라벨]: postgres_exporter에 없는 값을 write_metrics의 입력으로 냄
 metric() { printf 'bot_platform_pg_%s{cluster="%s-pg",instance="%s-pg"%s} %s\n' "$1" "$PG_ROLE" "$PG_ROLE" "${3:+,$3}" "$2"; }
 
@@ -96,13 +113,16 @@ tick() {
     [ "$receiving" = 1 ] || text='주 서버에서 WAL을 받지 못함'
     metric wal_receiver_up "$receiving" | write_metrics
     lasting receive 60 "$text"
-    for text in sync archive backup1 backup2; do lasting "$text" 0 ''; done
+    for text in exporter sync archive backup1 backup2; do lasting "$text" 0 ''; done
     return
   fi
   lasting receive 0 ''
   row=$(primary_tick) || { lasting db 60 'heartbeat를 쓰지 못함'; return; }
   read -r sync archive_age <<<"$row"
   primary_metrics "$sync" | write_metrics
+  text=
+  exporter_role || text='지표 수집 역할을 맞추지 못함'
+  lasting exporter 60 "$text"
   text=
   # 서버 2대에서는 쓰기가 멈추므로 1분(docs/design/postgres.md)
   if [ "$PG_PEER" != none ] && [ "$sync" = 0 ]; then text='동기 대기 없음'; fi

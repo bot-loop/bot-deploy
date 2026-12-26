@@ -110,7 +110,7 @@ services:
 
   runtime-pg:
     <<: *server
-    labels: {bot-platform.config: "460ba3d4af4a"}
+    labels: {bot-platform.config: "b87797e10195"}
     environment:
       <<: *environment
       PG_ROLE: runtime
@@ -172,7 +172,7 @@ services:
 
   runtime-pg-backup:
     <<: *backup
-    labels: {bot-platform.config: "e4b3a878f2d9"}
+    labels: {bot-platform.config: "0f5e384c5dae"}
     environment:
       <<: *environment
       PG_ROLE: runtime
@@ -199,7 +199,7 @@ services:
 
   ontology-pg:
     <<: *server
-    labels: {bot-platform.config: "460ba3d4af4a"}
+    labels: {bot-platform.config: "b87797e10195"}
     environment:
       <<: *environment
       PG_ROLE: ontology
@@ -264,7 +264,7 @@ services:
 
   ontology-pg-backup:
     <<: *backup
-    labels: {bot-platform.config: "e4b3a878f2d9"}
+    labels: {bot-platform.config: "0f5e384c5dae"}
     environment:
       <<: *environment
       PG_ROLE: ontology
@@ -291,7 +291,7 @@ services:
 
   temporal-pg:
     <<: *server
-    labels: {bot-platform.config: "460ba3d4af4a"}
+    labels: {bot-platform.config: "b87797e10195"}
     environment:
       <<: *environment
       PG_ROLE: temporal
@@ -335,7 +335,7 @@ services:
 
   temporal-pg-backup:
     <<: *backup
-    labels: {bot-platform.config: "e4b3a878f2d9"}
+    labels: {bot-platform.config: "0f5e384c5dae"}
     environment:
       <<: *environment
       PG_ROLE: temporal
@@ -362,7 +362,7 @@ services:
 
   langfuse-pg:
     <<: *server
-    labels: {bot-platform.config: "460ba3d4af4a"}
+    labels: {bot-platform.config: "b87797e10195"}
     environment:
       <<: *environment
       PG_ROLE: langfuse
@@ -406,7 +406,7 @@ services:
 
   langfuse-pg-backup:
     <<: *backup
-    labels: {bot-platform.config: "e4b3a878f2d9"}
+    labels: {bot-platform.config: "0f5e384c5dae"}
     environment:
       <<: *environment
       PG_ROLE: langfuse
