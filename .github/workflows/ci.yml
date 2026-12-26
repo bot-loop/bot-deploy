@@ -236,7 +236,7 @@ jobs:
         run: |
           GOBIN=/usr/local/bin go install sigs.k8s.io/kind@v0.33.0
           GOBIN=/usr/local/bin go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
-      - run: shellcheck -x docs/runbooks/postgres-upgrade.sh tests/cnpg-upgrade.sh tests/lib/cnpg-backup.sh
+      - run: shellcheck -x docs/runbooks/postgres-upgrade.sh tests/cnpg-upgrade.sh tests/lib/cnpg-backup.sh tests/lib/planted-format.sh
       - run: tests/cnpg-upgrade.sh
 
   cnpg-replica:

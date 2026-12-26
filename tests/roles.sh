@@ -8,6 +8,8 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 # shellcheck source=tests/fixtures/migrate/lib.sh
 . tests/fixtures/migrate/lib.sh
+# shellcheck source=tests/lib/planted-format.sh
+. tests/lib/planted-format.sh
 need docker helm yq go openssl
 docker compose version >/dev/null 2>&1 || { echo "docker compose 없음" >&2; exit 2; }
 while read -r archive; do
@@ -137,6 +139,23 @@ emergency_rejects_bad_requests() {
   refuses '비상 접속 역할이 아님' sql/roles/emergency.sh revoke --database runtime bot_approval -- false &&
     refuses '발급하지 못함' issue 10 alice bob || return 1
   [ ! -e "$tmp/none" ] || { echo "비밀번호 파일이 남음"; return 1; }
+}
+
+# 문서와 스크립트에서 superuser로 앱 DB에 psql을 여는 줄. 접속 옵션은 같은 줄이나 다음 줄에 있음
+superuser_commands_pin_search_path() {
+  local found
+  found=$(git ls-files -z docs charts compose tools sql | xargs -0 awk '
+    # 역슬래시로 이은 줄은 한 명령
+    { line = held $0 }
+    /\\$/ { held = substr(line, 1, length(line) - 1); next }
+    { held = "" }
+    line ~ /(-c postgres|-u postgres|as_superuser) .*psql / && line ~ / -d / && line !~ / -d postgres/ {
+      print (line ~ /PGOPTIONS=.-c search_path=pg_catalog. |as_superuser / ? "pinned" : "open") " " FILENAME ": " line
+    }') || return 1
+  is '' "$(grep '^open' <<<"$found")" &&
+    # 찾는 규칙이 틀려 아무것도 못 찾아도 통과하지 않게 함
+    is 'docs/measurements/postgres-capacity.md docs/runbooks/compose-upgrade.sh docs/runbooks/postgres-upgrade.md docs/runbooks/postgres-upgrade.sh docs/runbooks/postgres/disk-full.md' \
+      "$(cut -d' ' -f2 <<<"$found" | tr -d : | LC_ALL=C sort -u | xargs)"
 }
 
 # --- Compose. 위에서 아래로 이어지는 한 시나리오
@@ -343,6 +362,15 @@ issue_emergency() {
   wait_until 20 "비상 역할 발급" grep -q '발급함' "$tmp/emergency.log" || { cat "$tmp/emergency.log"; return 1; }
 }
 
+superuser_sql() { admin runtime -c "$1"; }
+# 뒤의 비상 접속 시험은 모두 이 함수가 있는 DB에서 돎. 형식은 emergency.sh의 format 호출과 같음
+app_plants_functions() { plant_format runtime 'text, name' 'text, timestamptz'; }
+# 발급과 회수를 다 거친 뒤에 봄
+emergency_never_calls_app_functions() {
+  is '2 public, pg_catalog' "$(admin runtime -c "SELECT count(*) || ' ' || current_setting('search_path') FROM pg_proc
+    WHERE proname = 'format' AND pronamespace = 'public'::regnamespace")" && planted_format_is_not_called runtime
+}
+
 emergency_expires_and_is_recorded() {
   local role session log password want
   issue_emergency 1 || return 1
@@ -399,10 +427,11 @@ passwords_stay_out_of_logs() {
 make_secrets "$tmp" || exit 2
 printf '%s\n' "BOT_SECRETS_DIR=$tmp/secrets" PG_INIT=allow POSTGRES_BACKUP_ENDPOINT_URL=none >"$tmp/test.env"
 run roles_match_everywhere database_roles_are_unprivileged chart_rejects_role_attributes migrate_job_verifies_server \
-  pgbouncer_verifies_servers emergency_rejects_bad_requests \
+  pgbouncer_verifies_servers emergency_rejects_bad_requests superuser_commands_pin_search_path \
   compose_starts migrate_rejects_unverified_server migrations_apply_grants bot_approval_works \
   bot_approval_cannot_delete_or_ddl other_service_cannot_write other_database_is_closed sync_writes_only_its_columns \
   action_journal_is_append_only action_journal_writes_are_audited plaintext_is_refused client_refuses_unverified_server \
-  pgbouncer_requires_tls_and_service_role password_change_applies_on_deploy emergency_expires_and_is_recorded \
-  emergency_is_revoked_on_interrupt emergency_is_revoked_while_issuing passwords_stay_out_of_logs
+  pgbouncer_requires_tls_and_service_role password_change_applies_on_deploy app_plants_functions \
+  emergency_expires_and_is_recorded emergency_is_revoked_on_interrupt emergency_is_revoked_while_issuing \
+  emergency_never_calls_app_functions passwords_stay_out_of_logs
 finish

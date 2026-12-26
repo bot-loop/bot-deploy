@@ -20,6 +20,7 @@
 4. 넷이 모두 끝나면 PR을 병합. 이미 같은 값이라 동기화가 클러스터를 다시 바꾸지 않음
 
 - 차트의 `ValidatingAdmissionPolicy`가 스크립트를 거치지 않은 이미지 변경을 거부함. 병합을 먼저 했거나, 올리는 동안 다른 PR의 동기화가 옛 이미지를 적용하려 하면 동기화가 실패하고 클러스터는 그대로임
+- 앱 DB에 superuser로 붙는 `psql`은 스크립트와 아래 명령 모두 `search_path=pg_catalog`([이유](../design/roles.md#superuser로-앱-db에-붙을-때)). 앱의 표는 스키마를 적음
 - 같은 PR에 Postgres 설정(`postgresql.parameters`)이나 WAL 볼륨 크기 변경을 넣지 않음. `primaryUpdateMethod: switchover`에서는 운영자가 이미지와 설정을 함께 바꾸는 것을 거부함
 
 `start`는 아래 가운데 하나라도 아니면 아무것도 바꾸지 않고 멈춤.
@@ -160,7 +161,8 @@ docs/runbooks/postgres-upgrade.sh record runtime-pg-restore
 2. 새 클러스터와 복제를 만듦. 스키마를 옮기고 처음 데이터를 복사한 뒤 변경을 이어서 받음. 이때부터 전환까지 스키마를 바꾸지 않음
 
    ```sh
-   psql_on() { kubectl -n bot-platform exec -i -c postgres "$1" -- psql -qXAt -v ON_ERROR_STOP=1 -d runtime; }
+   psql_on() { kubectl -n bot-platform exec -i -c postgres "$1" -- \
+     env PGOPTIONS='-c search_path=pg_catalog' psql -qXAt -v ON_ERROR_STOP=1 -d runtime; }
    psql_on <주 서버 파드> <<<'ALTER ROLE runtime REPLICATION'
    kubectl -n bot-platform get cluster runtime-pg -o yaml |
      IMAGE=$IMAGE yq --from-file docs/runbooks/postgres-upgrade-logical.yq | kubectl apply -f -

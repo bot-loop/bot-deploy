@@ -24,7 +24,7 @@ sql 'SELECT datname, pg_size_pretty(pg_database_size(oid)) AS size FROM pg_datab
 | WAL | 아카이브가 실패 중 | 90% 아래면 [아카이브](wal-archive-failure.md)부터. 넘었으면 2를 먼저 |
 | WAL | 끊긴 대기의 슬롯이 붙잡음 | 대기를 살림([복제 지연](replication-lag.md)). WAL 볼륨의 절반을 넘으면 Postgres가 슬롯을 버림 |
 | WAL | 둘 다 아님 | 쓰기가 몰림. 2 |
-| 데이터 | 표가 커짐 | 2. 큰 표는 `k exec -c postgres "$(primary)" -- psql -X -d <DB> -c '\dt+'` |
+| 데이터 | 표가 커짐 | 2. 큰 표는 `k exec -c postgres "$(primary)" -- env PGOPTIONS='-c search_path=pg_catalog' psql -X -d <DB> -c '\dt+ public.*'` |
 
 - 대기의 WAL 볼륨도 함께 참. 대기가 먼저 가득 차면 커밋이 멈추고 [동기 대기 없음](sync-standby-missing.md)이 울림. 이때 `kubectl get cluster`는 정상으로 보임
 

@@ -167,9 +167,9 @@ tools/pg-capacity/sample/measure.sh <bot-runtime 폴더> <ontology 폴더> <결�
 
 ```sh
 # 쿠버네티스. DB마다 한 번. temporal-pg는 temporal과 temporal_visibility, 나머지는 클러스터와 같은 이름의 DB 하나
-kubectl -n bot-platform exec -i -c postgres <주 서버 파드> -- psql -XqAt -d <DB> < tools/pg-capacity/sizes.sql >> day0.csv
+kubectl -n bot-platform exec -i -c postgres <주 서버 파드> -- env PGOPTIONS='-c search_path=pg_catalog' psql -XqAt -d <DB> < tools/pg-capacity/sizes.sql >> day0.csv
 # Compose
-docker exec -i -u postgres <Postgres 컨테이너> psql -XqAt -d <DB> < tools/pg-capacity/sizes.sql >> day0.csv
+docker exec -i -u postgres -e PGOPTIONS='-c search_path=pg_catalog' <Postgres 컨테이너> psql -XqAt -d <DB> < tools/pg-capacity/sizes.sql >> day0.csv
 
 go run ./tools/pg-capacity compare kubernetes day0.csv day30.csv
 ```

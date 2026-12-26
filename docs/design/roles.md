@@ -105,6 +105,28 @@ sql/roles/emergency.sh issue --database runtime --minutes 30 --by <요청자> --
 sql/roles/emergency.sh revoke --database runtime emergency_<임의 8자리> -- <psql 명령>
 ```
 
+## superuser로 앱 DB에 붙을 때
+
+앱 역할은 DB 소유자라 `public`에 함수를 만들고 DB의 `search_path`를 바꿀 수 있음. 인자 형식이 정확히 맞는 `public.format`은 `pg_catalog.format`보다 먼저 불리므로, superuser가 `search_path`를 정하지 않고 `format`을 부르면 앱 역할이 superuser가 됨(Postgres 18.7에서 확인).
+
+- superuser로 여는 `psql`에는 `PGOPTIONS='-c search_path=pg_catalog'`를 줌. 접속 옵션은 DB와 역할의 설정보다 우선함
+- 부르는 쪽이 `psql` 명령을 넘기는 스크립트는 첫 문장에서 `SET search_path = pg_catalog`를 실행함. 그 앞에 함수를 부르는 문장을 두지 않음
+- 앱의 표, 시퀀스, 뷰에는 스키마를 적음. 이 설정에서는 `public`을 찾지 않음. `\dt`도 `\dt public.*`로 적음
+
+| 앱 DB에 superuser로 붙는 곳 | 방법 |
+|---|---|
+| `docs/runbooks/postgres-upgrade.sh`, `docs/runbooks/compose-upgrade.sh` | 접속 옵션 |
+| `sql/roles/emergency.sh` | 첫 문장 |
+| 논리 복제([업그레이드](../runbooks/postgres-upgrade.md#메이저-논리-복제)), 표 크기([디스크 가득 참](../runbooks/postgres/disk-full.md), [첫 달 비교](../measurements/postgres-capacity.md#첫-달-비교))의 명령 | 접속 옵션 |
+| 런북의 `pg_dump`, `vacuumdb` | 도구가 접속하자마자 `search_path`를 비우므로 옵션을 더하지 않음 |
+
+적용하지 않는 곳
+
+- `postgres` DB에만 붙는 명령. 앱 역할이 소유하지 않고, Postgres 15부터 소유자가 아니면 `public`에 객체를 만들지 못함
+- 앱이 붙기 전에 DB를 만드는 `compose/postgres/entrypoint.sh`
+- `tests/`, `ci/`, `loadtest/`, `tools/pg-capacity/sample/`이 시험용으로 만들고 지우는 DB
+- CronJob. heartbeat와 복구 확인은 앱 역할로 접속함
+
 ## 확인
 
 `tests/roles.sh`. 렌더링 검사 뒤에 Compose의 `runtime-pg`, `ontology-pg`, `pgbouncer`를 띄우고 역할마다 접속함.
@@ -118,6 +140,7 @@ sql/roles/emergency.sh revoke --database runtime emergency_<임의 8자리> -- <
 | `verify-full`이 아닌 접속 거부 | `migrate_rejects_unverified_server`, `plaintext_is_refused`, `client_refuses_unverified_server`, `pgbouncer_requires_tls_and_service_role`, `tests/compose.sh`의 `rejects_unverified_postgres_tls` |
 | 비상 접속의 기한, 기록, 두 사람 | `emergency_expires_and_is_recorded`, `emergency_is_revoked_on_interrupt`, `emergency_rejects_bad_requests` |
 | 비밀번호가 로그에 남지 않음 | `passwords_stay_out_of_logs` |
+| superuser가 앱 역할의 함수를 부르지 않음 | `emergency_never_calls_app_functions`, `superuser_commands_pin_search_path`, `tests/cnpg-upgrade.sh`의 `record_never_calls_app_functions`와 `upgrade_never_calls_app_functions`, `tests/compose-upgrade.sh`의 `superuser_never_calls_planted_functions` |
 
 A에서 역할이 만들어지고 생성된 비밀번호로 접속되는지는 `tests/egress-components.sh`가 kind에서 확인함.
 

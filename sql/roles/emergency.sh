@@ -43,8 +43,9 @@ psql=("$@")
 [[ $database =~ ^[a-z][a-z0-9_]*$ ]] || reject "--database 형식이 다름: $database"
 
 # superuser_sql: 표준 입력의 SQL을 대상 DB에서 실행. 비밀번호가 로그에 남지 않고 동기 대기가 없어도 멈추지 않게 함
+# 앱 역할이 public에 만든 함수를 부르지 않게 search_path를 가장 먼저 정함. 이 앞에 함수를 부르는 문장을 두지 않음
 superuser_sql() {
-  { printf '%s\n' "SET log_statement = 'none';" "SET log_min_error_statement = 'panic';" \
+  { printf '%s\n' 'SET search_path = pg_catalog;' "SET log_statement = 'none';" "SET log_min_error_statement = 'panic';" \
       'SET log_min_duration_statement = -1;' "SET synchronous_commit = 'local';"
     cat; } | "${psql[@]}" -XAtq -v ON_ERROR_STOP=1 -d "$database" -f -
 }

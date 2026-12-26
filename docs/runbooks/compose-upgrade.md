@@ -26,7 +26,7 @@
 
 - 새 이미지가 `UPGRADE_TIMEOUT`(기본 600초) 안에 정상이 되지 않으면 전 이미지의 다이제스트로 컨테이너를 다시 만들고 1로 끝남. 스크립트를 중간에 끊으면 되돌리지 않으므로 `docker compose ps`로 상태를 보고 같은 명령을 다시 실행
 - 「다른 설정도 지금 컨테이너와 다름」으로 멈추면 전 커밋에서 `compose/deploy.sh`를 실행해 설정을 맞춘 뒤 다시 실행. 첫 설치에 준 `PG_INIT=allow`나 Docker Compose 자체의 업그레이드로도 해시가 달라짐
-- 스크립트가 superuser로 여는 `psql` 접속은 모두 `search_path=pg_catalog`. 앱 역할은 DB 소유자라 `public`에 `format` 같은 이름의 함수를 만들고 DB의 `search_path`도 바꿀 수 있음. 그 함수를 superuser가 부르면 앱 역할이 superuser 권한을 얻음. 손으로 앱 DB에 superuser `psql`을 열 때도 `PGOPTIONS='-c search_path=pg_catalog'`를 줌
+- 스크립트가 superuser로 여는 `psql` 접속은 모두 `search_path=pg_catalog`. 앱 역할은 DB 소유자라 `public`에 `format` 같은 이름의 함수를 만들고 DB의 `search_path`도 바꿀 수 있음. 그 함수를 superuser가 부르면 앱 역할이 superuser 권한을 얻음. 손으로 앱 DB에 superuser `psql`을 열 때도 `PGOPTIONS='-c search_path=pg_catalog'`를 줌([규칙](../design/roles.md#superuser로-앱-db에-붙을-때))
 - 백업이 오래됐으면 `docker compose ... exec runtime-pg-backup pg-ops backup diff`
 
 ## 봇 서비스
