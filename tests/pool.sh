@@ -80,6 +80,8 @@ render_checks() {
   PYTHONUTF8=1 python3 - "$tmp/compose.json" <<'PY'
 import configparser
 import json
+import pathlib
+import re
 import subprocess
 import sys
 
@@ -101,6 +103,19 @@ POOLS = {
 BY_CNPG = {"listen_addr", "listen_port", "unix_socket_dir", "auth_type", "auth_file", "client_tls_cert_file",
            "client_tls_key_file", "server_tls_ca_file", "ignore_startup_parameters"}
 BY_POOL = {"max_db_connections", "default_pool_size"}
+# 비밀번호 해시를 읽는 함수와 그 권한. 만든 함수는 PUBLIC이 실행할 수 있으므로 회수가 생성 뒤에 와야 함
+AUTH_SQL = [
+    "CREATE ROLE cnpg_pooler_pgbouncer WITH LOGIN",
+    "GRANT CONNECT ON DATABASE postgres TO cnpg_pooler_pgbouncer",
+    "CREATE FUNCTION public.user_search(uname text) RETURNS TABLE (usename name, passwd text)"
+    " LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp"
+    " AS 'SELECT usename, passwd FROM pg_catalog.pg_shadow WHERE usename=$1;'",
+    "REVOKE ALL ON FUNCTION public.user_search(text) FROM PUBLIC",
+    "GRANT EXECUTE ON FUNCTION public.user_search(text) TO cnpg_pooler_pgbouncer",
+]
+AUTH_NAMES = r"user_search|cnpg_pooler_pgbouncer|pg_shadow"
+# 함수 이름을 적지 않고도 실행 권한을 주는 구문
+WIDE_GRANTS = r"\b(functions|routines)\s+in\s+schema\b|\bdefault\s+privileges\b"
 
 
 def check(ok, message):
@@ -200,7 +215,7 @@ def certificate_covers_every_pool():
 
 
 def pooler_has_its_client_certificate():
-    """자동 통합을 쓰지 않으므로 인증서, 역할, 함수 가운데 하나라도 없으면 풀이 모든 로그인을 거부함"""
+    """자동 통합을 쓰지 않으므로 인증서가 없으면 풀이 모든 로그인을 거부함. 역할과 함수는 아래 검사가 봄"""
     for target, args in TARGETS.items():
         docs = DOCS[target]
         certificates = {d["spec"]["secretName"]: d["spec"] for d in docs if d["kind"] == "Certificate"}
@@ -214,11 +229,40 @@ def pooler_has_its_client_certificate():
                  ("cnpg_pooler_pgbouncer", ["client auth"], certificates[ca]["issuerRef"]), f"{target} {name}")
             check(secret in first_stage, f"{target} {name}: 인증서가 Cluster보다 먼저 만들어지지 않음")
             same(spec["pgbouncer"]["authQuery"], "SELECT usename, passwd FROM public.user_search($1)", f"{target} {name}")
+
+
+def strings(node, path=""):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield from strings(value, f"{path}.{key}")
+    elif isinstance(node, list):
+        for value in node:
+            yield from strings(value, path)
+    elif isinstance(node, str):
+        yield path, node
+
+
+def only_the_pooler_reads_password_hashes():
+    checked = {".spec.bootstrap.initdb.postInitSQL", ".spec.pgbouncer.authQuery", ".spec.commonName"}
+    for target, docs in DOCS.items():
+        pooled = {spec["cluster"]["name"] for spec in poolers(docs).values()}
         for cluster, d in named(docs, "Cluster").items():
-            sql = " ".join(d["spec"]["bootstrap"]["initdb"]["postInitSQL"])
-            pooled = cluster in {spec["cluster"]["name"] for spec in poolers(docs).values()}
-            same("CREATE ROLE cnpg_pooler_pgbouncer" in sql and "CREATE FUNCTION public.user_search" in sql, pooled,
-                 f"{target} {cluster}의 비밀번호 조회용 역할과 함수")
+            sql = [" ".join(s.split()) for s in d["spec"]["bootstrap"]["initdb"]["postInitSQL"]]
+            same([s for s in sql if re.search(f"{AUTH_NAMES}|{WIDE_GRANTS}", s, re.I)],
+                 AUTH_SQL if cluster in pooled else [], f"{target} {cluster}의 비밀번호 조회 구문과 순서")
+        # 역할의 inRoles와 postInitApplicationSQL처럼 권한이 새는 다른 자리. CRD는 설명글에 함수 이름이 있음
+        same([f"{d['kind']} {d['metadata']['name']}{path}" for d in docs if d["kind"] != "CustomResourceDefinition"
+              for path, text in strings(d) if path not in checked and re.search(AUTH_NAMES, text, re.I)],
+             [], f"{target}: 비밀번호 조회용 역할이나 함수를 적은 다른 자리")
+
+
+def compose_pool_has_no_password_function():
+    """Compose의 풀은 비밀값으로 만든 사용자 목록을 씀. 조회 함수로 바꾸면 위와 같은 권한 검사를 더해야 함"""
+    same(ini["pgbouncer"]["auth_file"], "/run/pgbouncer/userlist.txt", "Compose의 사용자 목록")
+    files = [p for root in ("compose", "sql") for p in sorted(pathlib.Path(root).rglob("*")) if p.is_file()]
+    check(pathlib.Path("compose/pgbouncer.yaml") in files, "Compose의 풀 설정을 찾지 못함")
+    same([str(p) for p in files if re.search(f"auth_query|{AUTH_NAMES}", p.read_text(encoding="utf-8"), re.I)],
+         [], "비밀번호 해시를 조회하는 파일")
 
 
 def owner_cannot_use_the_pool():
@@ -274,7 +318,8 @@ def chart_rejects_bad_pool_values():
 
 TESTS = [
     pools_reach_the_right_server, server_connections_have_the_same_total, settings_match_compose,
-    certificate_covers_every_pool, pooler_has_its_client_certificate, owner_cannot_use_the_pool, direct_clients_bypass_the_pool, pods_survive_a_node,
+    certificate_covers_every_pool, pooler_has_its_client_certificate, only_the_pooler_reads_password_hashes,
+    compose_pool_has_no_password_function, owner_cannot_use_the_pool, direct_clients_bypass_the_pool, pods_survive_a_node,
     standby_site_runs_no_pool, chart_rejects_bad_pool_values,
 ]
 failed = 0
@@ -579,6 +624,19 @@ kind_refuses_owner_and_plaintext() {
     # 풀로 가는 길만 연 파드
     refuses 'timeout expired' pooled ontology_api rw env PGHOST="$pg-rw" PGSSLMODE=require psql -XAtq -c 'SELECT 1'
 }
+postgres_db() { k exec "$(status currentPrimary)" -c postgres -- psql -XAtq -v ON_ERROR_STOP=1 -d postgres "$@"; }
+# 서비스 역할은 postgres DB에 접속하는 것부터 거부되므로(CNPG가 PUBLIC의 CONNECT를 회수) 접속한 뒤의 세션으로 바꿔 부름.
+# DB 소유자 ontology는 heartbeat 때문에 접속할 수 있음
+kind_service_roles_cannot_read_password_hashes() {
+  local role
+  for role in ontology ontology_analyst ontology_api ontology_derive ontology_sync; do
+    refuses 'permission denied for function user_search' postgres_db -c "SET SESSION AUTHORIZATION $role" \
+      -c "SELECT usename FROM public.user_search('postgres')" || return 1
+  done
+  # 위에서 부르지 않은 역할까지. superuser는 권한 검사를 받지 않음
+  is cnpg_pooler_pgbouncer "$(postgres_db -c "SELECT string_agg(rolname, ',' ORDER BY rolname) FROM pg_roles
+    WHERE NOT rolsuper AND has_function_privilege(rolname, 'public.user_search(text)', 'EXECUTE')")"
+}
 kind_reuses_prepared_statements() { reuses_prepared_statements; }
 # 파드 둘의 상한은 5씩. 접속이 파드에 고르게 나뉘지 않으면 합계에 닿지 않을 수 있어 넘지 않는 것만 봄
 kind_limits_server_connections() {
@@ -718,9 +776,9 @@ diagnose() {
 kind_tests() {
   pooled() { kind_pooled "$@"; }
   admin() { kind_admin "$@"; }
-  scenario kind_starts kind_routes_to_the_right_server kind_refuses_owner_and_plaintext kind_reuses_prepared_statements \
-    kind_limits_server_connections start_streams kind_pool_survives_primary_node_isolation \
-    kind_pool_survives_primary_pod_deletion || diagnose
+  scenario kind_starts kind_routes_to_the_right_server kind_refuses_owner_and_plaintext \
+    kind_service_roles_cannot_read_password_hashes kind_reuses_prepared_statements kind_limits_server_connections \
+    start_streams kind_pool_survives_primary_node_isolation kind_pool_survives_primary_pod_deletion || diagnose
   [ ! -s "$tmp/measured" ] || cat "$tmp/measured"
 }
 

@@ -154,9 +154,9 @@ tests/cnpg-upgrade.sh render    # 클러스터가 필요 없는 검사만
 tests/cnpg-replica.sh           # 데이터센터 전환. kind 클러스터 둘과 저장소 컨테이너. 승격 거부, 계획된 전환, 데이터센터 하나를 끈 전환
 tests/cnpg-replica.sh render    # 렌더링 검사만
 tests/pool.sh                   # 연결 풀. 아래 셋 전부
-tests/pool.sh render            # 두 값 파일의 렌더링과 Compose 설정 대조
+tests/pool.sh render            # 두 값 파일의 렌더링과 Compose 설정 대조, 비밀번호 조회 함수의 권한
 tests/pool.sh compose           # prepared statement 재사용, 연결 상한에서 대기, 읽기 풀 분리
-tests/pool.sh kind              # 주·대기 라우팅, 풀을 거친 장애 조치의 재연결 시간과 실패 요청 수. 노드 4개
+tests/pool.sh kind              # 주·대기 라우팅, 서비스 역할의 비밀번호 해시 조회 거부, 풀을 거친 장애 조치의 재연결 시간과 실패 요청 수. 노드 4개
 ```
 
 사내 클러스터의 Postgres 이미지는 [업그레이드 런북](docs/runbooks/postgres-upgrade.md)대로 스크립트로 먼저 올리고 버전 PR을 나중에 병합한다. 차트의 정책이 다른 경로의 이미지 변경을 거부한다.
