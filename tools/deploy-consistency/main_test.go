@@ -6,9 +6,12 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -381,5 +384,34 @@ func TestRepoRejectsOneSidedChange(t *testing.T) {
 				t.Fatalf("종료 코드 %d, want %q\n%s", code, tc.want, strings.Join(lines, "\n"))
 			}
 		})
+	}
+}
+
+// go run은 종료 코드 2를 1로 바꾼다. CI는 README의 종료 코드가 보이도록 빌드한 실행 파일을 돌린다.
+func TestWorkflowRunsBuiltBinary(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(repoRoot, ".github/workflows/consistency.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			Steps []struct{ Run string }
+		}
+	}
+	if err := yaml.Unmarshal(data, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	goRun := regexp.MustCompile(`\bgo\s+run\b`)
+	var runs []string
+	for _, step := range workflow.Jobs["consistency"].Steps {
+		if goRun.MatchString(step.Run) {
+			t.Errorf("go run으로 실행하는 단계: %s", step.Run)
+		}
+		runs = append(runs, step.Run)
+	}
+	build := slices.Index(runs, `go build -o "$RUNNER_TEMP/deploy-consistency" ./tools/deploy-consistency`)
+	exec := slices.Index(runs, `"$RUNNER_TEMP/deploy-consistency"`)
+	if build < 0 || exec < build {
+		t.Errorf("실행 파일을 빌드한 뒤 돌리는 단계가 없음(빌드 %d, 실행 %d)", build, exec)
 	}
 }

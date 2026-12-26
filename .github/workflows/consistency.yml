@@ -28,4 +28,6 @@ jobs:
           helm dependency build charts/bot-platform
       - run: go vet ./tools/deploy-consistency/...
       - run: go test -count=1 ./tools/deploy-consistency/...
-      - run: go run ./tools/deploy-consistency
+      # go run은 종료 코드 2(검사 실패)를 1로 바꾼다.
+      - run: go build -o "$RUNNER_TEMP/deploy-consistency" ./tools/deploy-consistency
+      - run: '"$RUNNER_TEMP/deploy-consistency"'
