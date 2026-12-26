@@ -50,7 +50,9 @@ PASSWORD_runtime=... PASSWORD_bot_approval=... PASSWORD_bot_runtime=... \
 - DB 소유자로 실행하므로 superuser가 필요 없음
 - 먼저 `REVOKE ALL`을 하고 다시 줌. 앞 배포나 마이그레이션 파일이 넓게 준 권한이 남지 않음
 - `PUBLIC`의 DB 접속, 임시 표, `public` 스키마 권한을 거둠. 역할을 새로 만들어도 권한을 주기 전에는 접속하지 못함
-- 액션 기록 표(`proposal`, `proposal_event`, `approval`, `execution`, `outcome`)는 `PUBLIC`과 `ontology_*` 역할에서 `UPDATE`, `DELETE`, `TRUNCATE`를 거둠. ontology 저장소가 실수로 줘도 배포할 때 사라짐
+- 액션 기록 표(`obj_proposal`, `obj_approval`, `obj_execution`, `obj_outcome`, `proposal_event`)와 연쇄 표(`action_ref`, `action_log`, `action_log_head`)는 `PUBLIC`과 `ontology_*` 역할에서 `UPDATE`, `DELETE`, `TRUNCATE`를 거둠. ontology 저장소가 실수로 줘도 배포할 때 사라짐
+- `obj_proposal.status`와 연쇄 표를 쓰는 트리거는 `SECURITY DEFINER`이고 `erase_action()`은 DB 소유자만 실행하므로 회수한 뒤에도 동작함
+- 표 이름은 ontology 저장소의 마이그레이션과 맞춰야 함. 목록에 있는 이름의 표가 없어도 오류가 나지 않으므로, 그쪽에서 액션 기록 표를 더하거나 이름을 바꾸면 `sql/roles/ontology.sql`과 `tests/fixtures/roles/ontology/`를 같이 고침
 - 권한 SQL에 적은 역할이 DB에 없으면 마이그레이션이 실패함. 역할을 더할 때는 역할이 든 차트를 먼저 배포하고, 권한 SQL이 든 `migrate` 이미지로 올리는 PR을 그다음에 배포
 
 역할을 더하는 PR이 고치는 곳
@@ -137,6 +139,7 @@ sql/roles/emergency.sh revoke --database runtime emergency_<임의 8자리> -- <
 | 서비스 역할 사이 쓰기 거부 | `other_service_cannot_write`, `bot_approval_cannot_delete_or_ddl`, `sync_writes_only_its_columns` |
 | 다른 DB 접속 거부 | `other_database_is_closed` |
 | 액션 기록 수정 거부 | `action_journal_is_append_only` |
+| 권한을 거둔 뒤에도 트리거와 `erase_action()`이 동작 | `action_journal_functions_still_work` |
 | 액션 기록 쓰기의 감사 기록 | `action_journal_writes_are_audited` |
 | `verify-full`이 아닌 접속 거부 | `migrate_rejects_unverified_server`, `plaintext_is_refused`, `client_refuses_unverified_server`, `pgbouncer_requires_tls_and_service_role`, `tests/compose.sh`의 `rejects_unverified_postgres_tls` |
 | 비상 접속의 기한, 기록, 두 사람 | `emergency_expires_and_is_recorded`, `emergency_is_revoked_on_interrupt`, `emergency_rejects_bad_requests` |

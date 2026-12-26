@@ -264,29 +264,44 @@ sync_writes_only_its_columns() {
     denied ontology_sync 'SELECT * FROM service' && denied ontology_sync 'SET ROLE ontology_api' &&
     denied ontology_api "UPDATE service SET name = 'x'" && denied ontology_analyst "INSERT INTO service (id) VALUES ('s2')"
 }
+# ontology 저장소의 액션 기록 표. 앞의 다섯은 서비스가 더하고 뒤의 셋은 트리거만 씀
+action_records=(obj_proposal obj_approval obj_execution obj_outcome proposal_event)
+action_tables=("${action_records[@]}" action_ref action_log action_log_head)
 action_journal_is_append_only() {
   local table role
-  for table in proposal proposal_event approval execution outcome; do
-    as ontology_api "INSERT INTO $table VALUES (1, 'a')" && denied ontology_api "UPDATE $table SET note = 'x'" &&
-      denied ontology_api "DELETE FROM $table" && denied ontology_api "TRUNCATE $table" || return 1
-    for role in ontology_sync ontology_derive ontology_analyst; do
-      denied "$role" "DELETE FROM $table" || return 1
-    done
+  for table in "${action_records[@]}"; do
+    as ontology_api "INSERT INTO $table VALUES (1, 'approved')" || return 1
   done
-  denied ontology_sync 'SET ROLE ontology_sync_github' "UPDATE execution SET note = 'x'"
+  for table in "${action_tables[@]}"; do
+    for role in ontology_api ontology_derive ontology_analyst ontology_sync; do
+      denied "$role" "UPDATE $table SET note = 'x'" && denied "$role" "DELETE FROM $table" &&
+        denied "$role" "TRUNCATE $table" || return 1
+    done
+    denied ontology_sync 'SET ROLE ontology_sync_github' "UPDATE $table SET note = 'x'" || return 1
+  done
 }
-# 앞 테스트가 표마다 INSERT를 한 번씩 함. 소유자의 수정도 남아야 함
+# 서비스 역할에서 거둔 권한은 소유자로 도는 트리거와 erase_action에 영향이 없어야 함. 앞 테스트가 넣은 행을 씀
+action_journal_functions_still_work() {
+  is 'approved' "$(as ontology_api 'SELECT status FROM obj_proposal')" &&
+    is '5|5|5' "$(as ontology 'SELECT (SELECT count(*) FROM action_ref), (SELECT count(*) FROM action_log), id FROM action_log_head')" &&
+    denied ontology_api 'SELECT erase_action(1)' && as ontology 'SELECT erase_action(1)' &&
+    is '0|0|6' "$(as ontology 'SELECT (SELECT count(*) FROM obj_proposal), (SELECT count(*) FROM action_ref), id FROM action_log_head')"
+}
+# 앞의 두 테스트가 남긴 기록. 소유자의 수정도 남아야 함
+# 서비스가 부른 SECURITY DEFINER 트리거의 쓰기는 pgAudit이 남기지 않아 소유자의 쓰기로 연쇄 표를 봄
 action_journal_writes_are_audited() {
   local table
-  as ontology 'UPDATE outcome SET id = 2' 'DELETE FROM outcome' && denied ontology_api 'SET ROLE action_audit' || return 1
+  as ontology "INSERT INTO obj_outcome VALUES (2, 'a')" 'UPDATE obj_outcome SET id = 3' 'DELETE FROM obj_outcome' &&
+    denied ontology_api 'SET ROLE action_audit' || return 1
   dc logs --no-log-prefix ontology-pg >"$tmp/audit" 2>&1 || return 1
-  for table in proposal proposal_event approval execution outcome; do
-    grep -q "ontology_api@.*AUDIT: OBJECT,.*,WRITE,INSERT,TABLE,public.$table," "$tmp/audit" ||
-      { grep AUDIT "$tmp/audit" | tail -n 5; echo "INSERT의 기록이 없음: $table"; return 1; }
-  done
-  for table in UPDATE DELETE; do
-    grep -q "ontology@.*AUDIT: OBJECT,.*,WRITE,$table,TABLE,public.outcome," "$tmp/audit" || { echo "소유자의 $table 기록이 없음"; return 1; }
-  done
+  audit_has() {
+    grep -q "$1@.*AUDIT: OBJECT,.*,WRITE,$2,TABLE,public.$3," "$tmp/audit" ||
+      { grep AUDIT "$tmp/audit" | tail -n 5; echo "$1의 $2 기록이 없음: $3"; return 1; }
+  }
+  for table in "${action_records[@]}"; do audit_has ontology_api INSERT "$table" || return 1; done
+  for table in "${action_records[@]}" action_ref; do audit_has ontology DELETE "$table" || return 1; done
+  audit_has ontology UPDATE obj_outcome && audit_has ontology INSERT action_log &&
+    audit_has ontology UPDATE action_log_head || return 1
   if grep 'AUDIT: OBJECT' "$tmp/audit" | grep 'public.service'; then echo "대상이 아닌 표가 기록됨"; return 1; fi
 }
 
@@ -430,8 +445,8 @@ run roles_match_everywhere database_roles_are_unprivileged chart_rejects_role_at
   pgbouncer_verifies_servers emergency_rejects_bad_requests superuser_commands_pin_search_path \
   compose_starts migrate_rejects_unverified_server migrations_apply_grants bot_approval_works \
   bot_approval_cannot_delete_or_ddl other_service_cannot_write other_database_is_closed sync_writes_only_its_columns \
-  action_journal_is_append_only action_journal_writes_are_audited plaintext_is_refused client_refuses_unverified_server \
-  pgbouncer_requires_tls_and_service_role password_change_applies_on_deploy app_plants_functions \
+  action_journal_is_append_only action_journal_functions_still_work action_journal_writes_are_audited \
+  plaintext_is_refused client_refuses_unverified_server pgbouncer_requires_tls_and_service_role password_change_applies_on_deploy app_plants_functions \
   emergency_expires_and_is_recorded emergency_is_revoked_on_interrupt emergency_is_revoked_while_issuing \
   emergency_never_calls_app_functions passwords_stay_out_of_logs
 finish

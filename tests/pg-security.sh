@@ -456,17 +456,17 @@ passwords_are_not_logged() {
 }
 
 action_records_are_audited() {
-  client sslmode=require "CREATE TABLE outcome (id int); CREATE TABLE other_probe (id int)" || return 1
+  client sslmode=require "CREATE TABLE obj_outcome (id int); CREATE TABLE other_probe (id int)" || return 1
   # 마이그레이션 Job이 하는 일
   k exec -i "$(primary)" -c postgres -- psql -Xq1 -v ON_ERROR_STOP=1 -d "$db" -c "SET ROLE $db" -f - \
     <"sql/roles/$db.sql" || return 1
   client sslmode=require "INSERT INTO other_probe VALUES (1)" || return 1
-  client sslmode=require "INSERT INTO outcome VALUES (1)" &&
-    client sslmode=require "UPDATE outcome SET id = 2" || return 1
+  client sslmode=require "INSERT INTO obj_outcome VALUES (1)" &&
+    client sslmode=require "UPDATE obj_outcome SET id = 2" || return 1
   wait_until 30 "UPDATE의 객체 감사 기록" audited \
-    '.audit_type == "OBJECT" and .class == "WRITE" and .command == "UPDATE" and .object_name == "public.outcome"' ||
+    '.audit_type == "OBJECT" and .class == "WRITE" and .command == "UPDATE" and .object_name == "public.obj_outcome"' ||
     { tail -n 5 "$tmp/audit"; return 1; }
-  audited '.audit_type == "OBJECT" and .command == "INSERT" and .object_name == "public.outcome"' ||
+  audited '.audit_type == "OBJECT" and .command == "INSERT" and .object_name == "public.obj_outcome"' ||
     { echo "INSERT의 기록이 없음"; return 1; }
   if audited '.command == "INSERT" and .object_name == "public.other_probe"'; then
     echo "액션 기록이 아닌 표의 쓰기가 기록됨"
