@@ -253,6 +253,8 @@ unverified_postgres_client_is_rejected() {
   done
   finds_unverified "/heartbeat: PGSSLMODE=None" 'del(.env[] | select(.name == "PGSSLMODE"))' &&
     finds_unverified "/heartbeat: PGSSLROOTCERT 없음" 'del(.env[] | select(.name == "PGSSLROOTCERT"))' &&
+    # PGHOST를 envFrom으로 받는 컨테이너는 env에 PGSSLMODE만 남음
+    finds_unverified "/heartbeat: PGSSLMODE=require" 'del(.env[] | select(.name == "PGHOST")) | (.env[] | select(.name == "PGSSLMODE")).value = "require"' &&
     finds_unverified ": sslmode=require" '.command += "psql postgres://db/app?sslmode=require"' &&
     finds_unverified ": PGSSLMODE=require" '.command += "PGSSLMODE=require psql"' || return 1
   # envFrom으로 읽는 ConfigMap
