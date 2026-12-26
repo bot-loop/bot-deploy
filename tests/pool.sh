@@ -626,7 +626,7 @@ kind_refuses_owner_and_plaintext() {
 }
 postgres_db() { k exec "$(status currentPrimary)" -c postgres -- psql -XAtq -v ON_ERROR_STOP=1 -d postgres "$@"; }
 # 서비스 역할은 postgres DB에 접속하는 것부터 거부되므로(CNPG가 PUBLIC의 CONNECT를 회수) 접속한 뒤의 세션으로 바꿔 부름.
-# DB 소유자 ontology는 heartbeat 때문에 접속할 수 있음
+# DB 소유자 ontology는 복구 리허설이 heartbeat를 읽어 접속할 수 있음
 kind_service_roles_cannot_read_password_hashes() {
   local role
   for role in ontology ontology_analyst ontology_api ontology_derive ontology_sync; do

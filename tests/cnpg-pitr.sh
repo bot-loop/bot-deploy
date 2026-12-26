@@ -48,6 +48,7 @@ render_checks() {
   MAJOR=${server##*-} PYTHONUTF8=1 python3 - <<'PY'
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -147,13 +148,29 @@ def heartbeat_writes_every_cluster():
     for where, name, spec in every():
         db = name.removesuffix("-pg")
         sql = spec["bootstrap"]["initdb"]["postInitSQL"]
-        for part in ("CREATE TABLE ops.heartbeat", f"GRANT CONNECT ON DATABASE postgres TO {db}",
-                     f"GRANT SELECT, UPDATE ON ops.heartbeat TO {db}"):
-            same(any(part in s for s in sql), True, f"{where}: {part}")
-        pod = DOCS[where.split("/")[0]][f"Deployment/{name}-heartbeat"]["spec"]["template"]["spec"]
+        same(any("CREATE TABLE ops.heartbeat" in s for s in sql), True, f"{where}: 표")
+        # DB 소유자는 읽기만. 복구 리허설이 앱 역할로 시각을 읽음
+        same([s for s in sql if re.search(rf"\b(heartbeat|{db})$", s)],
+             ["CREATE ROLE heartbeat", "GRANT CONNECT ON DATABASE postgres TO heartbeat",
+              "GRANT USAGE ON SCHEMA ops TO heartbeat", "GRANT UPDATE (at) ON ops.heartbeat TO heartbeat",
+              f"GRANT CONNECT ON DATABASE postgres TO {db}", f"GRANT USAGE ON SCHEMA ops TO {db}",
+              f"GRANT SELECT ON ops.heartbeat TO {db}"], f"{where}: 권한")
+        docs = DOCS[where.split("/")[0]]
+        same(docs[f"DatabaseRole/{name}-heartbeat"]["spec"],
+             {"cluster": {"name": name}, "name": "heartbeat", "login": True, "inherit": True, "superuser": False,
+              "createdb": False, "createrole": False, "replication": False, "bypassrls": False,
+              "password": {"mode": "generate", "secret": f"{name}-heartbeat-db"}}, f"{where}: 역할")
+        pod = docs[f"Deployment/{name}-heartbeat"]["spec"]["template"]["spec"]
         env = {e["name"]: e.get("value") or e["valueFrom"]["secretKeyRef"] for e in pod["containers"][0]["env"]}
         same((env["PGHOST"], env["PGUSER"], env["PGPASSWORD"], env["PGOPTIONS"]),
-             (f"{name}-rw", db, {"name": f"{name}-app", "key": "password"}, "-c synchronous_commit=local"), where)
+             (f"{name}-rw", "heartbeat", {"name": f"{name}-heartbeat-db", "key": "password"},
+              "-c synchronous_commit=local"), where)
+        # 서버 키가 든 Secret에서 인증서만 붙임
+        same((env["PGSSLMODE"], env["PGSSLROOTCERT"], pod["containers"][0]["volumeMounts"], pod["volumes"]),
+             ("verify-full", "/run/postgres-ca/ca.crt",
+              [{"name": "postgres-ca", "mountPath": "/run/postgres-ca", "readOnly": True}],
+              [{"name": "postgres-ca", "secret": {"secretName": f"{name}-server-tls",
+                                                  "items": [{"key": "ca.crt", "path": "ca.crt"}]}}]), f"{where}: TLS")
 
 
 def external_store_is_reachable_only_when_listed():
@@ -312,6 +329,31 @@ heartbeat_moves_wal_while_idle() {
     { echo "heartbeat가 멈춤: $(sql "$pg" postgres 'SELECT at FROM ops.heartbeat')"; return 1; }
 }
 
+# heartbeat 파드의 역할, 비밀번호, CA로 접속함. 접속 권한이 있는 postgres DB에서 시각을 고치는 것 말고는 거부됨
+as_heartbeat() { k exec "deployment/$pg-heartbeat" -- psql -XAtq -v ON_ERROR_STOP=1 "$@"; }
+# denied <문구> <명령...>
+denied() {
+  local want=$1 out
+  shift
+  if out=$("$@" 2>&1); then echo "거부하지 않음: $*"; return 1; fi
+  [[ $out == *"$want"* ]] || { echo "문구가 없음: $want"; echo "$out"; return 1; }
+}
+heartbeat_role_only_updates_the_time() {
+  local got
+  got=$(as_heartbeat -c 'SELECT current_user, ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()') || return 1
+  [ "$got" = 'heartbeat|t' ] || { echo "접속한 역할: $got"; return 1; }
+  denied 'permission denied for table heartbeat' as_heartbeat -c 'SELECT at FROM ops.heartbeat' &&
+    denied 'permission denied for table heartbeat' as_heartbeat -c 'DELETE FROM ops.heartbeat' &&
+    denied 'permission denied for table heartbeat' as_heartbeat -c 'UPDATE ops.heartbeat SET one = true' &&
+    denied 'permission denied for schema ops' as_heartbeat -c 'CREATE TABLE ops.other (id int)' &&
+    # 서버 인증서에 없는 이름으로 부르면 비밀번호를 보내기 전에 끊음
+    denied 'does not match host name' as_heartbeat -d "host=other hostaddr=$(k get service "$pg-rw" -o jsonpath='{.spec.clusterIP}')" -c 'SELECT 1' &&
+    # DB 소유자는 읽기만
+    denied 'permission denied for table heartbeat' k exec "$pg-1" -c postgres -- psql -XAtq -v ON_ERROR_STOP=1 -d postgres \
+      -c "SET SESSION AUTHORIZATION $db" -c 'UPDATE ops.heartbeat SET at = clock_timestamp()' &&
+    is_true "$pg" postgres "SET SESSION AUTHORIZATION $db; SELECT count(*) = 1 FROM ops.heartbeat"
+}
+
 # 실제 스냅샷은 CSI 드라이버가 필요해 Backup 객체만 만듦. 정리는 방식이 아닌 예약 이름의 라벨로 고름
 old_snapshot_backups_are_deleted() {
   local item name phase schedule=$pg-snapshot
@@ -456,6 +498,7 @@ step create_cluster
 step base_backup_and_wal_reach_the_store
 step restores_rows_as_of_target
 step heartbeat_moves_wal_while_idle
+step heartbeat_role_only_updates_the_time
 step old_snapshot_backups_are_deleted
 step rule_metrics_are_exported
 step alert_thresholds

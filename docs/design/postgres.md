@@ -109,8 +109,23 @@
 - 저장소 쪽에서 준비할 것: 버킷의 서버 측 암호화, 버전 관리와 Object Lock. 플러그인이 만료된 백업을 지우므로 잠금 기간은 보관 기간보다 길지 않게 둠. 액션 기록의 5년 보관은 다른 버킷
 - 저장소 주소는 `postgres.backup.endpointCIDRs`에 적은 대역만 열림. 비우면 Postgres 파드는 클러스터 밖으로 나가지 못함. 저장소가 사내 CA의 인증서를 쓰면 그 CA가 든 Secret 이름을 `endpointCASecret`에 적음
 - 로컬은 클러스터 안의 SeaweedFS에 백업함. 같은 기기라 지키는 것은 없고 같은 경로를 실행해 보는 용도. 버킷 하나만 쓰는 계정을 `local/secrets.sh k8s`가 만듦
-- `heartbeat`는 클러스터마다 Deployment 하나. 앱 역할로 접속하고 `ops.heartbeat`의 `SELECT`, `UPDATE`만 받음. `synchronous_commit=local`이라 동기 대기가 없어도 WAL을 만듦
+- `heartbeat`는 클러스터마다 Deployment 하나. 전용 역할 `heartbeat`로 `verify-full` 접속하고 `ops.heartbeat`의 `at` 열 `UPDATE`만 받음([역할](roles.md#역할)). DB 소유자는 [복구 리허설](#복구-리허설)이 시각을 읽는 `SELECT`만 받음. `synchronous_commit=local`이라 동기 대기가 없어도 WAL을 만듦
 - 표와 권한은 클러스터를 처음 만들 때 `postInitSQL`이 만듦. 이미 있는 클러스터에는 적용되지 않음
+- 역할 `heartbeat`가 들어오기 전에 만든 클러스터는 차트를 올리기 전에 권한을 한 번 줌. 빠뜨리면 heartbeat가 `permission denied`로 멈추고 아카이브 나이 경보가 울림
+
+  ```sh
+  for pg in runtime ontology temporal langfuse; do
+    kubectl -n bot-platform exec -i -c postgres "$(kubectl -n bot-platform get cluster $pg-pg -o jsonpath='{.status.currentPrimary}')" -- \
+      psql -X -v ON_ERROR_STOP=1 -d postgres <<'SQL'
+  CREATE ROLE heartbeat;
+  GRANT CONNECT ON DATABASE postgres TO heartbeat;
+  GRANT USAGE ON SCHEMA ops TO heartbeat;
+  GRANT UPDATE (at) ON ops.heartbeat TO heartbeat;
+  SQL
+  done
+  ```
+
+  올린 뒤 heartbeat가 다시 움직이면 같은 방법으로 클러스터마다 `REVOKE UPDATE ON ops.heartbeat FROM <runtime 등 DB 소유자>`를 실행
 - 사내 클러스터에는 `VolumeSnapshot` CRD가 CNPG 운영자보다 먼저 있어야 함. 없으면 웹훅이 스냅샷 예약을 거부해 2단계 설치가 실패. 나중에 넣었으면 운영자를 재시작
 - `volumeSnapshotClass`가 `none`이면 스냅샷 예약을 멈춰 두고 방식을 `plugin`으로 적음. 웹훅은 멈춘 예약의 `volumeSnapshot`도 거부함
 - 스냅샷 정리는 `Backup`을 지우고 `VolumeSnapshot`은 소유 관계로 함께 지워짐. `VolumeSnapshotClass`의 `deletionPolicy`가 `Delete`여야 디스크의 스냅샷도 지워짐

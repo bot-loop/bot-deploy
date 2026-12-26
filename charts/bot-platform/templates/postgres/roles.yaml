@@ -1,10 +1,12 @@
-{{- /* 서비스의 로그인 역할. Compose와 공용 PG는 sql/roles/create/가 같은 역할을 만듦. 근거: docs/design/roles.md */ -}}
+{{- /* 서비스의 로그인 역할. Compose와 공용 PG는 sql/roles/create/가 같은 역할을 만듦. 근거: docs/design/roles.md
+  리소스 이름은 역할 이름과 같음. 여러 클러스터에 같은 이름의 역할을 두면 name을 줌 */ -}}
 {{- define "bot-platform.database-role" }}
+{{- $name := .name | default (.role | replace "_" "-") }}
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:
-  name: {{ .role | replace "_" "-" }}
+  name: {{ $name }}
   namespace: {{ .namespace }}
 spec:
   cluster:
@@ -24,7 +26,7 @@ spec:
   {{- if .login }}
   password:
     mode: generate
-    secret: {{ .role | replace "_" "-" }}-db
+    secret: {{ $name }}-db
   {{- end }}
 {{- end }}
 {{- if .Values.tags.data }}

@@ -32,9 +32,15 @@ spec:
         - CREATE SCHEMA ops
         - CREATE TABLE ops.heartbeat (one boolean PRIMARY KEY DEFAULT true CHECK (one), at timestamptz NOT NULL)
         - INSERT INTO ops.heartbeat (at) VALUES (clock_timestamp())
+        # 로그인과 비밀번호는 templates/pg-backup/heartbeat.yaml의 DatabaseRole이 더함
+        - CREATE ROLE heartbeat
+        - GRANT CONNECT ON DATABASE postgres TO heartbeat
+        - GRANT USAGE ON SCHEMA ops TO heartbeat
+        - GRANT UPDATE (at) ON ops.heartbeat TO heartbeat
+        # 복구 리허설이 복구한 클러스터에서 앱 역할로 시각을 읽음(tools/restore-check/rehearsal.go)
         - GRANT CONNECT ON DATABASE postgres TO {{ $key }}
         - GRANT USAGE ON SCHEMA ops TO {{ $key }}
-        - GRANT SELECT, UPDATE ON ops.heartbeat TO {{ $key }}
+        - GRANT SELECT ON ops.heartbeat TO {{ $key }}
         # 나이 지표를 읽는 CNPG의 cnpg_metrics_exporter는 이때 아직 없고 pg_monitor에 속함
         - GRANT USAGE ON SCHEMA ops TO pg_monitor
         - GRANT SELECT ON ops.heartbeat TO pg_monitor

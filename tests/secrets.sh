@@ -205,7 +205,7 @@ all_refs() {
 
 known_keys() {
   schema_keys '.'
-  yq -r '.certificates[] | .name as $s | .keys[] | $s + "/" + .' secrets.schema.yaml
+  yq -r '(.generated[], .certificates[]) | .name as $s | .keys[] | $s + "/" + .' secrets.schema.yaml
 }
 
 # Compose가 읽는 비밀값 파일의 "<Secret>/<키>"
@@ -259,6 +259,19 @@ schema_keys_are_read_by_chart() {
   while IFS=/ read -r s k; do
     ! grep -q "^$s " "$tmp/all" || { echo "pending을 지워야 함: $s"; return 1; }
   done < <(schema_keys 'select(has("pending"))')
+}
+
+# CNPG가 만드는 Secret은 쿠버네티스의 파드가 읽지 않으면 남겨 둘 이유가 없음
+generated_keys_are_made_and_read_by_chart() {
+  local s k n=0
+  all_refs >"$tmp/all" || return 1
+  while read -r s k; do
+    n=$((n + 1))
+    grep -qxF "$s $k" "$tmp/all" || { echo "차트가 읽지 않음: $s/$k"; return 1; }
+    [ "$(S=$s yq -N 'select(.kind == "DatabaseRole" and .spec.password.secret == strenv(S)) | .spec.password.mode' "$tmp/no-crd.yaml")" = generate ] ||
+      { echo "비밀번호를 만드는 DatabaseRole이 없음: $s"; return 1; }
+  done < <(yq -r '.generated[] | .name as $s | .keys[] | $s + " " + .' secrets.schema.yaml)
+  [ "$n" -gt 0 ] || { echo "generated가 비어 있음"; return 1; }
 }
 
 # 빠진 키는 이름을 모두 알리고 아무것도 만들지 않음
@@ -444,7 +457,7 @@ ran=0 failed=0
 for t in files_hold_every_schema_key files_hold_env_values seaweedfs_config_matches_keys \
   files_and_folders_are_private k8s_and_files_hold_same_keys k8s_s3_config_adds_backup_account external_and_k8s_hold_same_keys \
   external_template_builds_same_s3_config external_options_apply chart_refs_are_in_schema \
-  compose_refs_are_in_schema schema_keys_are_read_by_chart \
+  compose_refs_are_in_schema schema_keys_are_read_by_chart generated_keys_are_made_and_read_by_chart \
   missing_keys_are_rejected env_file_must_be_0600 check_rejects_bad_files \
   check_rejects_open_folders blocked_target_changes_nothing out_inside_repo_must_be_ignored \
   malformed_env_is_rejected output_never_contains_values \
