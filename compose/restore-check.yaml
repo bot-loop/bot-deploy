@@ -1,5 +1,5 @@
 # 매주 원격 백업을 이 컨테이너 안의 임시 Postgres에 복구해 확인함. 설명은 docs/design/postgres.md 「복구 리허설」
-# 도구 이미지를 아직 발행하지 않아 compose.yaml의 include에 없음. 발행한 뒤 넣는 순서도 같은 절에 있음
+# 발행한 도구 이미지를 아직 고정하지 않아 compose.yaml의 include에 없음. 넣는 순서는 같은 문서의 「리허설 이미지 고정」
 x-common: &common
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
